@@ -37,12 +37,38 @@ An entry looks like this:
     people: [alex, sam]
     games: [chess, tetris]
     activities: [walk, music]
+    goals: [read a page]
     ---
 
     Went for a walk by the river, then cooked dinner.
 
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
+
+## Activities and goals
+
+Each `## ` heading in `activities.md` is a group on the page, and each `- ` line under it is
+something to tap. An emoji at the start of a line becomes its icon, otherwise it gets its first
+letter. A `### ` heading makes a smaller group inside a group. Folding is remembered per device.
+
+    ## People
+    - 🎻 alex (aka Al, Lex)
+    ### Band
+    - sam (hidden)
+
+Names in `(aka ...)` count as the same person or thing everywhere, so renaming something on the
+page keeps its old name there. `(hidden)` things are off the page but still in the catalogue, the
+magnifying glass on each group, which lists and searches everything in it. All of this can be
+changed from the page too, with "Edit activities and goals".
+
+The group called `Goals` is different: it shows as a daily checklist with streaks. To carry on a
+streak from another app, put its length and the last day it covers after the name:
+
+    ## Goals
+    - 📖 read a page [12 days to 2026-01-14]
+
+If you take a group out of `activities.md`, days that used it keep their data in `entry.md`, but
+the page stops showing it.
 
 ## When a day starts
 

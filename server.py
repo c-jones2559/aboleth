@@ -50,6 +50,8 @@ def clean_entry(data):
     strings = [data[key] for key in ("version", "rating", "song", "text")]
     if not isinstance(activities, dict) or not all(isinstance(s, str) for s in strings):
         raise ValueError("That entry isn't in the right shape.")
+    if not isinstance(data.get("written", ""), str):
+        raise ValueError("That entry isn't in the right shape.")
     for values in activities.values():
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ValueError("That entry isn't in the right shape.")
@@ -125,6 +127,10 @@ def make_handler(diary, password=""):
                     return self.reply(200, diary.now(local_time(query.get("tz"))))
                 if url.path == "/api/activities":
                     return self.reply(200, diary.groups())
+                if url.path == "/api/catalogue":
+                    return self.reply(200, diary.catalogue(query["group"]))
+                if url.path == "/api/streaks":
+                    return self.reply(200, diary.streaks(parse_day(query["day"])))
                 if url.path == "/api/entry":
                     return self.reply(200, diary.read(parse_day(query["day"])))
             self.reply(404, {"error": "Not found."})
@@ -160,7 +166,8 @@ def make_handler(diary, password=""):
                     diary.set_slept(moment, bool(data["slept"]))
                     return self.reply(200, diary.now(moment))
                 if path == "/api/activities":
-                    diary.edit_activities(data["op"], data["group"], data.get("label", ""))
+                    diary.edit_activities(data["op"], data["group"], data.get("label", ""),
+                                          data.get("section", ""), data.get("item"))
                     return self.reply(200, diary.groups())
             self.reply(404, {"error": "Not found."})
 
