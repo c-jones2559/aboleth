@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -220,6 +221,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "2026-12-20 03:10"}, **write, **cookie)[0], 200)
         self.assertIn("2026-12-20 03:10", (self.root / "2026/12/20/day.md").read_text())
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "x"}, **write, **cookie)[0], 400)
+
+    def test_page_files_are_versioned(self):
+        version = re.search(r'VERSION = "(\w+)"', self.call("/worker")[2].decode())[1]
+        for page in ("/", "/login"):
+            wanted = re.findall(r'(?:href|src)="(/[^"]+)"', self.call(page)[2].decode())
+            self.assertGreater(len(wanted), 2)
+            for address in wanted:
+                self.assertTrue(address.endswith(f"?v={version}"), address)
+                self.assertEqual(self.call(address)[0], 200)
+        self.assertIn(f'"/app.js?v={version}"', self.call("/worker")[2].decode())
+        self.assertEqual(self.call("/app.js?v=old")[0], 404)
 
     def test_password_and_paths(self):
         write = {"X-Aboleth": "1"}
