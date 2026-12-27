@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from collect import Collector
 from stats import Stats
-from store import Conflict, Diary
+from store import Conflict, Diary, is_list
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -89,9 +89,13 @@ def offline_copy(diary, moment, collector=None):
     now = diary.now(moment)
     days = [date.fromisoformat(now["calendar"]) - timedelta(days=n) for n in range(OFFLINE_DAYS)]
     entries = [entry for entry in map(diary.read, days) if entry["version"]]
-    return {"now": now, "groups": diary.groups(), "from": days[-1].isoformat(), "to": days[0].isoformat(),
+    groups = diary.groups()
+    lists = [group for group in groups if is_list(group)]
+    seen = diary.catalogues([group["key"] for group in lists])
+    return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
             "facts": {day.isoformat(): diary.facts(day) for day in days},
+            "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
             "sources": collector.connected() if collector else {}}
 
 
