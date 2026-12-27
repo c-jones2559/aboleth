@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from achievements import achievements
-from collect import Collector
+from collect import Collector, NotReady
 from stats import Stats
 from store import Conflict, Diary, is_list
 from trends import trends
@@ -32,6 +32,8 @@ FILES = {
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+    "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
     "/monzo": ("monzo.html", "text/html; charset=utf-8"),
     "/monzo.js": ("monzo.js", "text/javascript; charset=utf-8"),
@@ -46,7 +48,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/map.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -88,7 +90,8 @@ def page_file(path, version):
 
 def worker_script(version):
     """sw.js, stamped with the version and the addresses of the files to keep."""
-    page = [path if path == "/" else f"{path}?v={version}" for path in FILES if not path.startswith(("/login", "/monzo"))]
+    page = [path if path == "/" else f"{path}?v={version}" for path in FILES
+            if not path.startswith(("/login", "/monzo")) and path != "/world.json"]  # none of these work offline
     stamp = f'const VERSION = "{version}";\nconst PAGE = {json.dumps(page)};\n'
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
@@ -150,7 +153,8 @@ def make_handler(diary, password="", collector=None):
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store" if kind == "application/json" else "no-cache")
+            if "Cache-Control" not in dict(headers):
+                self.send_header("Cache-Control", "no-store" if kind == "application/json" else "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
@@ -198,11 +202,20 @@ def make_handler(diary, password="", collector=None):
                 version = page_version()
                 if query.get("v", version) != version:
                     return self.reply(404, {"error": "That version of the page is gone."})
-                return self.reply(200, *page_file(url.path, version))
+                # The coastline is big and doesn't change with the rest of the page.
+                keep = [("Cache-Control", "private, max-age=604800")] if url.path == "/world.json" else []
+                return self.reply(200, *page_file(url.path, version), keep)
             # /worker has no .js on the end because proxies pick what to cache by the ending.
             # /sw.js is its first address, still asked for by devices that started with it.
             if url.path in ("/worker", "/sw.js"):
                 return self.reply(200, worker_script(page_version()), "text/javascript; charset=utf-8")
+            if url.path == "/api/map":  # outside the lock, because Dawarich can be slow
+                try:
+                    if not collector:
+                        raise NotReady("it isn't set up")
+                    return self.reply(200, collector.map(parse_day(query["from"]), parse_day(query["to"])))
+                except NotReady as error:
+                    return self.reply(200, {"problem": str(error)})
             if url.path == "/monzo/callback":
                 ours = collector and collector.monzo.finish(query)
                 return self.reply(303, b"", "text/plain", [("Location", "/monzo" if ours else "/monzo?expired")])

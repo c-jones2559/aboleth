@@ -10,6 +10,7 @@ import bisect
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import sqlite3
@@ -261,6 +262,10 @@ def dawarich(url, key, path, **params):
         404: ": check DAWARICH_URL, or Dawarich may need updating"})
 
 
+NAMELESS = ("Unknown Location", "Suggested place")  # what Dawarich calls a place it has no name for
+TRACKS_AT_ONCE = 200
+
+
 def dawarich_places(url, key, start, end):
     """[(kind, id, start, end, data)] for the visits and journeys between two times, at most 31 days apart.
 
@@ -285,8 +290,7 @@ def dawarich_places(url, key, start, end):
                 if entry.get("status") == "declined":
                     continue
                 place = clean(entry.get("name") or (entry.get("place") or {}).get("name") or "")
-                # What Dawarich calls a place it has no name for.
-                data = {"name": "" if place in ("Unknown Location", "Suggested place") else place}
+                data = {"name": "" if place in NAMELESS else place}
                 name = entry.get("visit_id")
             else:
                 mode = clean(entry.get("dominant_mode") or "unknown")
@@ -301,6 +305,78 @@ def dawarich_places(url, key, start, end):
     if odd and not found:
         raise NotReady("its answer has changed shape, so aboleth needs updating")
     return [(*which, *rest) for which, rest in found.items()]
+
+
+def simplify(points, tolerance):
+    """Drop the points of a line that are within `tolerance` metres of the line without them."""
+    if len(points) < 3:
+        return points
+    # Flat enough over the length of a journey, with a degree of longitude as wide as it is there.
+    wide = 111320 * math.cos(math.radians(points[0][0]))
+    flat = [(lon * wide, lat * 111320) for lat, lon in points]
+    keep, todo = {0, len(points) - 1}, [(0, len(points) - 1)]
+    while todo:
+        first, last = todo.pop()
+        (x, y), (x2, y2) = flat[first], flat[last]
+        dx, dy = x2 - x, y2 - y
+        size = dx * dx + dy * dy
+        worst, at = tolerance * tolerance, None
+        for i in range(first + 1, last):
+            px, py = flat[i][0] - x, flat[i][1] - y
+            t = max(0, min(1, (px * dx + py * dy) / size)) if size else 0
+            gap = (px - t * dx) ** 2 + (py - t * dy) ** 2
+            if gap > worst:
+                worst, at = gap, i
+        if at:
+            keep.add(at)
+            todo += [(first, at), (at, last)]
+    return [points[i] for i in sorted(keep)]
+
+
+def dawarich_map(url, key, start, end):
+    """Where the journeys and visits between two times were, for drawing. This must never be saved.
+
+    Returns [(start, mode, [(lat, lon)])] and [(start, end, name, lat, lon)]."""
+    def utc(moment):
+        return f"{datetime.fromtimestamp(moment, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+    lines, stops = {}, {}
+    try:
+        page = 1
+        while True:
+            batch = dawarich(url, key, "/api/v1/tracks", start_at=utc(start), end_at=utc(end),
+                             per_page=TRACKS_AT_ONCE, page=page)["features"]
+            for track in batch:
+                facts, shape = track["properties"], track["geometry"]
+                began = read_time(facts["start_at"])
+                if not shape or not start <= began < end or facts.get("dominant_mode") == "stationary":
+                    continue
+                # A privacy zone in the middle of a journey leaves it in several parts.
+                parts = shape["coordinates"] if shape["type"] == "MultiLineString" else [shape["coordinates"]]
+                lines[facts["id"]] = [
+                    (began, facts.get("dominant_mode") or "unknown", simplify([(p[1], p[0]) for p in part], 10))
+                    for part in parts if len(part) > 1]
+            if len(batch) < TRACKS_AT_ONCE:
+                break
+            page += 1
+        # It answers for 31 days at most.
+        for since in range(int(start), int(end), 28 * 86400):
+            until = min(end, since + 28 * 86400)
+            reply = dawarich(url, key, "/api/v1/timeline", start_at=utc(since), end_at=utc(until), distance_unit="km")
+            for entry in (entry for day in reply["days"] for entry in day["entries"]):
+                if entry["type"] != "visit" or entry.get("status") == "declined":
+                    continue
+                began, ended = read_time(entry["started_at"]), read_time(entry["ended_at"])
+                spot = entry.get("place") or entry.get("area") or entry.get("center") or {}
+                lat, lon = spot.get("lat"), spot.get("lng")
+                if lat is None or lon is None or ended <= start or began >= end:
+                    continue
+                name = clean(entry.get("name") or spot.get("name") or "")
+                stops[entry["visit_id"]] = (max(began, start), min(ended, end),
+                                            "" if name in NAMELESS else name, float(lat), float(lon))
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        raise NotReady("its answer has changed shape, so aboleth needs updating") from None
+    return [line for parts in lines.values() for line in parts], list(stops.values())
 
 
 def dawarich_months(url, key):
@@ -1143,6 +1219,31 @@ class Collector:
 
     def _dawarich(self):
         return self.env.get("DAWARICH_URL") or "http://dawarich_app:3000", self.env["DAWARICH_KEY"]
+
+    def map(self, first, last):
+        """What to draw on the map for these days. It's asked for each time and never saved, because
+        the diary only keeps the names of places."""
+        if not self.env.get("DAWARICH_KEY"):
+            raise NotReady("no DAWARICH_KEY in .env")
+        if not 0 <= (last - first).days <= 31:
+            raise ValueError("Ask for a month at most.")
+        starts = [self.day_start(first + timedelta(days=n)) for n in range((last - first).days + 2)]
+        start, end = starts[0], min(starts[-1], time.time())
+        if start >= end:
+            return {"lines": [], "stops": []}
+        lines, stops = dawarich_map(*self._dawarich(), start, end)
+
+        def parts(began, ended):  # a stay that runs past the start of a day counts on both
+            for n, (since, until) in enumerate(zip(starts, starts[1:])):
+                if began < until and ended > since:
+                    yield first + timedelta(days=n), round((min(ended, until) - max(began, since)) / 60)
+
+        return {
+            "lines": [[self.day_of(began).isoformat(), mode, [[round(lat, 5), round(lon, 5)] for lat, lon in points]]
+                      for began, mode, points in lines],
+            "stops": [[day.isoformat(), name, round(lat, 5), round(lon, 5), minutes]
+                      for began, ended, name, lat, lon in stops for day, minutes in parts(began, ended)],
+        }
 
     def _save_dawarich(self):
         """Look at the last few days, and at some of the older months.
