@@ -14,7 +14,7 @@ Without Docker, using Python 3.10 or newer and nothing else:
 
     ABOLETH_PASSWORD=something python3 server.py
 
-Then open `http://<your server>:8420`. On an iPhone, use Share > Add to Home Screen.
+Then open `http://<your server>:8721`. On an iPhone, use Share > Add to Home Screen.
 
 This serves plain HTTP. Keep it on your home network or a VPN such as Tailscale, or put it
 behind a reverse proxy with HTTPS. Don't open the port to the internet as it is.

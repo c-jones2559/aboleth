@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     user: "1000:1000" # your user and group id on the server, from the `id` command
     ports:
-      - "8420:8420"
+      - "8721:8721"
     volumes:
       - ./diary:/diary
     environment:

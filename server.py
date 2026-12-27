@@ -173,7 +173,7 @@ def main():
     location = (float(lat), float(lon)) if lat and lon else None
     diary = Diary(os.environ.get("ABOLETH_DIARY") or here / "diary", location)
     password = os.environ.get("ABOLETH_PASSWORD", "")
-    port = int(os.environ.get("ABOLETH_PORT") or 8420)
+    port = int(os.environ.get("ABOLETH_PORT") or 8721)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password))
     print(f"aboleth is on http://localhost:{port}, writing to {diary.root.resolve()}", flush=True)
     if not password:
