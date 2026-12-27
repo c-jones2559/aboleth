@@ -70,6 +70,17 @@ streak from another app, put its length and the last day it covers after the nam
 If you take a group out of `activities.md`, days that used it keep their data in `entry.md`, but
 the page stops showing it.
 
+## Without a signal
+
+Open the page once over HTTPS while online, and from then on it opens and works offline. Browsers
+don't allow this over plain HTTP. The last 30 days and your lists are kept on each device.
+
+What you write offline stays on the device and is sent the next time the page is open with a
+connection. iPhones don't let web pages sync while closed. If the same day was changed in two
+places, both versions are joined into one entry and the page tells you.
+
+Clearing Safari's website data or deleting the home screen icon also deletes anything not sent yet.
+
 ## When a day starts
 
 A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays
@@ -78,3 +89,4 @@ on the previous day until you tap "I've slept".
 ## Tests
 
     python3 -m unittest discover tests
+    node --test tests/test_merge.js

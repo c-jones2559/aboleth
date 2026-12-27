@@ -25,7 +25,6 @@ header {
   display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: .5rem 0;
   position: sticky; top: 0; z-index: 1; background: var(--bg);
 }
-#conflict { grid-column: 1 / -1; margin: .25rem 0 0; }
 .arrow { height: 44px; border: 0; background: none; font-size: 1.9rem; line-height: 1; color: var(--soft); }
 .day { position: relative; text-align: center; min-width: 0; border-radius: 8px; }
 .day:focus-within { outline: 2px solid var(--mark); }

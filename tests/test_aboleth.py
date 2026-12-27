@@ -5,7 +5,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -186,6 +186,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Diary(temp.name), "secret"))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -201,6 +202,24 @@ class ServerTest(unittest.TestCase):
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.headers, error.read()
+
+    def test_offline(self):
+        write = {"X-Aboleth": "1"}
+        for path in ("/", "/app.js", "/merge.js"):
+            self.assertEqual(self.call(path)[0], 200)
+        status, headers, body = self.call("/sw.js")
+        self.assertRegex(body.decode(), r'^const VERSION = "[0-9a-f]{16}";\n')
+        self.assertIn("javascript", headers["Content-Type"])
+        self.assertEqual(self.call("/api/offline")[0], 401)
+        cookie = {"Cookie": self.call("/api/login", {"password": "secret"}, **write)[1]["Set-Cookie"].split(";")[0]}
+        today = date.today()
+        self.call("/api/entry", entry(day=f"{today}", text="hi", written=f"{today} 01:00"), **write, **cookie)
+        self.call("/api/entry", entry(day=f"{today - timedelta(days=60)}", text="old"), **write, **cookie)
+        month = json.loads(self.call("/api/offline", **cookie)[2])
+        self.assertEqual([e["text"] for e in month["entries"]], ["hi"])
+        self.assertEqual(self.call("/api/slept", {"slept": True, "at": "2026-12-20 03:10"}, **write, **cookie)[0], 200)
+        self.assertIn("2026-12-20 03:10", (self.root / "2026/12/20/day.md").read_text())
+        self.assertEqual(self.call("/api/slept", {"slept": True, "at": "x"}, **write, **cookie)[0], 400)
 
     def test_password_and_paths(self):
         write = {"X-Aboleth": "1"}

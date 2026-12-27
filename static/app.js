@@ -2,28 +2,97 @@
 
 const $ = (id) => document.getElementById(id);
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const DRAFT = "aboleth-draft-";
-const FOLDED = "aboleth-folded";
 const GOALS = "goals"; // the group that is ticked daily and keeps streaks
 
-let now = null; // what the server says about today
-let groups = []; // [{name, key, sections: [name], items: [{icon, name, aliases, hidden, section}]}]
+// ---------- what this device remembers ----------
+
+const PREFIX = "aboleth-";
+let storageFull = false;
+
+function recall(name, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(PREFIX + name)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function remember(name, value) {
+  try {
+    if (value === undefined) localStorage.removeItem(PREFIX + name);
+    else localStorage.setItem(PREFIX + name, JSON.stringify(value));
+    return true;
+  } catch {
+    return false; // full or blocked; it still works until the page is closed
+  }
+}
+
+function recallDays(kind) {
+  const days = new Map();
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(PREFIX + kind)) continue;
+      const day = key.slice((PREFIX + kind).length);
+      const kept = recall(kind + day, null);
+      if (kept) days.set(day, kept);
+    }
+  } catch { /* storage blocked */ }
+  return days;
+}
+
+const drafts = recallDays("draft-"); // day -> entry with changes the server hasn't confirmed
+const copies = recallDays("copy-"); // day -> entry as the server last had it
+let server = recall("server", null); // {calendar, slept, dawn, from, to, streaks} from the last contact
+let groups = recall("groups", []); // [{name, key, sections: [name], items: [{icon, name, aliases, hidden, section}]}]
+let additions = recall("additions", []); // list additions made offline
+let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
+let joined = recall("joined", []); // days where two versions were joined, until it's been seen
+const folded = new Set(recall("folded", [])); // places folded away
+
+let now = null; // which day it is, see today()
 let streaks = {}; // {goal name: days in a row, up to the day before the one on screen}
-let folded = readFolded(); // places folded away on this device
-let entry = null; // the day on screen
-let dirty = false; // the screen has changes the server hasn't confirmed
-let edits = 0; // counts changes, to notice typing during a save
-let saving = null; // the save in progress, if any
-let saveTimer = 0;
-let retryDelay = 0;
-let theirs = null; // the other version, while a conflict is showing
+let entry = null; // the day on screen; the same object as its draft, if it has one
+let unknown = false; // the day on screen couldn't be fetched, so it may have more on the server
+let offline = false; // the last request got no answer
+let problem = ""; // why the server refused something
 let editing = false; // changing the lists instead of tapping them
 let adding = null; // place being added to (see placeOf), or "" for a new group
 let loadCount = 0;
 let retry = null;
 
+const storeFolded = () => remember("folded", [...folded]);
+
+function storeDraft(draft) {
+  drafts.set(draft.day, draft);
+  storageFull = !remember(`draft-${draft.day}`, draft);
+}
+
+function dropDraft(day) {
+  drafts.delete(day);
+  remember(`draft-${day}`, undefined);
+}
+
+function storeCopy(copy) {
+  copies.set(copy.day, copy);
+  remember(`copy-${copy.day}`, copy);
+}
+
+function dropCopy(day) {
+  copies.delete(day);
+  remember(`copy-${day}`, undefined);
+}
+
+const blank = (day) => ({ day, version: "", rating: "", song: "", text: "", activities: {}, written: "" });
+
+function content(e) {
+  const activities = Object.entries(e.activities).filter(([, names]) => names.length).sort();
+  return JSON.stringify([e.rating, e.song.trim(), e.text.replace(/^\n+|\n+$/g, ""), activities]);
+}
+const same = (a, b) => content(a) === content(b) && a.written === b.written;
+
 // ---------- talking to the server ----------
 
+// Thrown when the server answered. Anything else thrown by api() means it couldn't be reached.
 class ServerError extends Error {
   constructor(status, message) {
     super(message);
@@ -32,228 +101,299 @@ class ServerError extends Error {
 }
 
 async function api(path, body, keepalive = false) {
-  const response = await fetch(path, body && {
-    method: "POST",
-    keepalive,
-    headers: { "X-Aboleth": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, tz: TZ }),
-  });
-  if (response.status === 401) {
-    location.replace("/login");
-    throw new ServerError(401, "Sign in again.");
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 15000); // a weak signal can hang for minutes
+  try {
+    const response = await fetch(path, {
+      signal: stop.signal,
+      ...(body && {
+        method: "POST",
+        keepalive,
+        headers: { "X-Aboleth": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, tz: TZ }),
+      }),
+    });
+    const data = await response.json();
+    if (response.status === 401) location.replace("/login");
+    if (!response.ok) throw new ServerError(response.status, data.error);
+    offline = false;
+    return data;
+  } catch (error) {
+    if (!error.status) offline = true;
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  const data = await response.json();
-  if (!response.ok) throw new ServerError(response.status, data.error);
-  return data;
 }
 
-const getNow = () => api(`/api/now?tz=${encodeURIComponent(TZ)}`);
 const getEntry = (day) => api(`/api/entry?day=${day}`);
-const getStreaks = (day) => api(`/api/streaks?day=${day}`);
 
-// ---------- which groups are folded, remembered on this device ----------
+// ---------- which day it is ----------
 
-function readFolded() {
+const pad = (n) => String(n).padStart(2, "0");
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const calendarDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const stamp = (d) => `${calendarDay(d)} ${clock(d)}`;
+
+// The same rule as Diary.now in store.py, worked out here so that it holds with no signal.
+function today() {
+  const moment = new Date();
+  const calendar = calendarDay(moment);
+  const dawn = server?.dawn || "06:00";
+  const slept = sleeps[calendar]?.slept ?? (server?.calendar === calendar && server.slept);
+  const beforeDawn = clock(moment) < dawn;
+  return { calendar, dawn, slept, before_dawn: beforeDawn, day: beforeDawn && !slept ? shift(calendar, -1) : calendar };
+}
+
+// ---------- saving and syncing ----------
+
+let syncing = null; // the sync in progress, if any
+let again = false; // something changed during it
+let syncTimer = 0;
+let retryDelay = 0;
+
+function changed() {
+  // Stamped here, since the server may not hear about it for days.
+  entry.written ||= stamp(new Date());
+  storeDraft(entry);
+  problem = "";
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sync, offline ? retryDelay || 800 : 800);
+  showStatus();
+}
+
+// Sends everything the server hasn't got. Never throws.
+function sync() {
+  clearTimeout(syncTimer);
+  if (syncing) again = true;
+  else {
+    syncing = sendAll().finally(() => {
+      syncing = null;
+      showStatus();
+      if (again) {
+        again = false;
+        syncTimer = setTimeout(sync, 800);
+      }
+    });
+  }
+  return syncing;
+}
+
+async function sendAll() {
+  problem = "";
   try {
-    return new Set(JSON.parse(localStorage.getItem(FOLDED)) || []);
+    for (const [date, sleep] of Object.entries(sleeps)) {
+      const answer = await attempt(() => api("/api/slept", sleep));
+      if (answer && date === answer.calendar) rememberServer(answer);
+      if (sleeps[date] === sleep) delete sleeps[date];
+      remember("sleeps", sleeps);
+    }
+    while (additions.length) {
+      await attempt(() => api("/api/activities", additions[0]));
+      additions = additions.slice(1);
+      remember("additions", additions);
+    }
+    const days = [...drafts.keys()].sort((a, b) => (b === entry?.day) - (a === entry?.day) || (a < b ? -1 : 1));
+    for (const day of days) if (drafts.has(day)) await attempt(() => sendDraft(drafts.get(day)));
+    retryDelay = 0;
   } catch {
-    return new Set();
+    if (!offline) return; // signed out, on the way to the login page
+    retryDelay = Math.min((retryDelay || 2000) * 2, 60000);
+    syncTimer = setTimeout(sync, retryDelay);
   }
 }
 
-function storeFolded() {
+// Lets one thing the server refuses be reported without holding up the rest.
+async function attempt(action) {
   try {
-    localStorage.setItem(FOLDED, JSON.stringify([...folded]));
-  } catch { /* they'll just open unfolded next time */ }
-}
-
-// ---------- drafts: a copy on this device until the server has it ----------
-
-function storeDraft() {
-  try {
-    localStorage.setItem(DRAFT + entry.day, JSON.stringify(entry));
-  } catch { /* storage full or blocked; the server copy still works */ }
-}
-
-function readDraft(day) {
-  try {
-    return JSON.parse(localStorage.getItem(DRAFT + day));
-  } catch {
+    return await action();
+  } catch (error) {
+    if (!error.status || error.status === 401) throw error;
+    problem = error.message || "The server had a problem.";
     return null;
   }
 }
 
-function dropDraft(day) {
-  try {
-    localStorage.removeItem(DRAFT + day);
-  } catch { /* nothing stored */ }
-}
-
-function content(e) {
-  const activities = Object.entries(e.activities).filter(([, names]) => names.length).sort();
-  return JSON.stringify([e.rating, e.song.trim(), e.text.replace(/^\n+|\n+$/g, ""), activities]);
-}
-// An entry the server hasn't stamped yet has no time, which isn't a difference.
-const same = (a, b) => content(a) === content(b)
-  && (!a.written || !b.written || a.written === b.written);
-
-// ---------- saving ----------
-
-function changed() {
-  dirty = true;
-  edits += 1;
-  storeDraft();
-  if (theirs) return;
-  setStatus("Saving…");
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 800);
-}
-
-async function save() {
-  clearTimeout(saveTimer);
-  if (saving) await saving;
-  if (!dirty || theirs) return;
-  saving = sendEntry();
-  await saving;
-  saving = null;
-}
-
-async function sendEntry() {
-  const target = entry;
-  const sent = structuredClone(entry);
-  const editsWhenSent = edits;
-  try {
-    const saved = await api("/api/entry", sent);
-    target.version = saved.version;
-    if (saved.version && target.written === sent.written) target.written = saved.written;
-    retryDelay = 0;
-    if (entry !== target) return;
-    renderTime();
-    if (edits === editsWhenSent) {
-      dirty = false;
-      dropDraft(target.day);
-      setStatus(saved.version ? "Saved" : "");
-    } else {
-      storeDraft();
-      saveTimer = setTimeout(save, 800);
-    }
-  } catch (error) {
-    if (entry !== target) return;
-    if (error.status === 409) return handleConflict(target, sent);
-    if (error.status === 401) return;
-    retryDelay = Math.min((retryDelay || 2000) * 2, 60000);
-    saveTimer = setTimeout(save, retryDelay);
-    setStatus(error.status ? `Not saved: ${error.message}` : "Can't reach the server. Kept on this device, will retry.");
-  }
-}
-
-async function handleConflict(target, sent) {
-  let other;
-  try {
-    other = await getEntry(target.day);
-  } catch {
-    saveTimer = setTimeout(save, 5000);
-    return setStatus("Can't reach the server. Kept on this device, will retry.");
-  }
-  if (entry !== target) return;
-  if (same(other, sent)) {
-    // Our own earlier save got through but its answer didn't.
-    target.version = other.version;
-    saveTimer = setTimeout(save, 0);
-    return;
-  }
-  theirs = other;
-  setStatus("Not saved yet");
-  renderNotices();
-}
-
-// Send drafts left over from days that aren't on screen.
-async function sendOldDrafts() {
-  let days = [];
-  try {
-    days = Object.keys(localStorage).filter((k) => k.startsWith(DRAFT)).map((k) => k.slice(DRAFT.length));
-  } catch { /* storage blocked */ }
-  for (const day of days) {
-    const draft = readDraft(day);
-    if (!draft || day === entry?.day) continue;
+async function sendDraft(draft) {
+  for (let tries = 0; tries < 4; tries += 1) {
+    const { tried = [], ...sent } = structuredClone(draft);
+    // If the answer gets lost, this is how we'll know our own words when we next see them.
+    draft.tried = [...tried.filter((t) => t !== content(sent)), content(sent)].slice(-5);
+    storeDraft(draft);
     try {
-      await api("/api/entry", draft);
-      if (day !== entry?.day) dropDraft(day);
-    } catch { /* a conflict is offered when that day is opened; anything else retries later */ }
+      const saved = await api("/api/entry", sent);
+      storeCopy(saved);
+      draft.version = saved.version;
+      draft.tried = [];
+      if (same(draft, sent)) {
+        if (saved.version) draft.written = saved.written;
+        dropDraft(draft.day);
+      } else {
+        storeDraft(draft); // typed more while it was sending
+        again = true;
+      }
+      return;
+    } catch (error) {
+      if (error.status !== 409) throw error;
+    }
+    const other = await getEntry(draft.day);
+    if (!draft.tried.includes(content(other))) join(draft, other);
+    draft.version = other.version;
+    storeCopy(other);
+    storeDraft(draft);
   }
+  throw new ServerError(409, "This day keeps changing somewhere else.");
+}
+
+// The day was also changed somewhere else: put both versions in the draft.
+function join(draft, other) {
+  const base = draft.version ? copies.get(draft.day) : blank(draft.day);
+  Object.assign(draft, mergeEntries(base?.version === draft.version ? base : null, draft, other));
+  joined = [...new Set([...joined, draft.day])];
+  remember("joined", joined);
+  if (draft === entry) {
+    const { selectionStart, selectionEnd } = $("text");
+    render();
+    if (document.activeElement === $("text")) $("text").setSelectionRange(selectionStart, selectionEnd);
+  } else renderNotices();
+}
+
+function rememberServer(changes) {
+  server = { ...server, ...changes };
+  remember("server", server);
+}
+
+// Fetches the lists and the last month, so they're here when there's no signal.
+async function fetchMonth() {
+  const month = await api(`/api/offline?tz=${encodeURIComponent(TZ)}`);
+  rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks });
+  const listsChanged = JSON.stringify(groups) !== JSON.stringify(month.groups);
+  groups = month.groups;
+  for (const change of additions) addHere(change);
+  remember("groups", groups);
+  const found = new Map(month.entries.map((e) => [e.day, e]));
+  // A day with a draft keeps the copy the draft was based on, which joining needs.
+  for (const day of [...copies.keys()]) if (!found.has(day) && !drafts.has(day) && day <= month.to) dropCopy(day);
+  for (const [day, copy] of found) if (!drafts.has(day)) storeCopy(copy);
+  return listsChanged;
+}
+
+function showStatus() {
+  const waiting = [...drafts.keys()].filter((day) => day !== entry?.day).length;
+  const others = waiting ? `${waiting} other ${waiting === 1 ? "day" : "days"} waiting to sync` : "";
+  let text = "";
+  if (storageFull) text = "This device is out of space, so keep this page open until it says saved.";
+  else if (problem) text = `Not saved: ${problem}`;
+  else if (drafts.has(entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
+  else if (entry?.version) text = "Saved";
+  setStatus([text, others].filter(Boolean).join(" · "));
 }
 
 // ---------- opening a day ----------
 
 async function open(day) {
-  await save();
   const mine = ++loadCount;
   retry = () => open(day);
-  $("main").inert = true;
-  let loaded, counts;
+  sync();
+  const here = drafts.get(day) || structuredClone(copies.get(day));
+  if (here) show(here);
+  else $("main").inert = true;
+  let loaded = null;
   try {
-    [loaded, counts] = await Promise.all([getEntry(day), getStreaks(day)]);
+    loaded = await getEntry(day);
   } catch (error) {
-    if (mine === loadCount) showProblem(error);
-    return;
+    if (mine !== loadCount || here) return showStatus();
+    if (error.status) return showProblem(error);
   }
   if (mine !== loadCount) return;
-  clearTimeout(saveTimer);
-  entry = loaded;
+  // If it's being written here, syncing sorts out any difference.
+  if (loaded && !drafts.has(day)) storeCopy(loaded);
+  if (!here) show(loaded || blank(day), !loaded && (!server?.from || day < server.from));
+  else if (loaded && !drafts.has(day) && loaded.version !== entry.version) show(structuredClone(loaded));
+  if (server?.from && day >= server.from) return;
+  const counts = await api(`/api/streaks?day=${day}`).catch(() => null);
+  if (mine !== loadCount || !counts) return;
   streaks = counts;
-  dirty = false;
-  theirs = null;
-  retry = null;
-  const draft = readDraft(day);
-  if (draft && same(draft, loaded)) dropDraft(day);
-  else if (draft) {
-    entry = draft;
-    dirty = true;
-    edits += 1;
-    if (draft.version === loaded.version) saveTimer = setTimeout(save, 0);
-    else theirs = loaded;
-  }
-  setStatus(dirty ? "Not saved yet" : entry.version ? "Saved" : "");
+  renderGroups();
+}
+
+function show(next, couldNotFetch = false) {
+  entry = next;
+  unknown = couldNotFetch;
   render();
+  showStatus();
   $("main").inert = false;
 }
 
 function showProblem(error) {
   $("problem").hidden = false;
-  $("problem").firstElementChild.textContent =
-    error.status ? error.message : "Can't reach the server.";
+  $("problem").firstElementChild.textContent = error.status ? error.message : "Can't reach the server.";
 }
 
 async function start() {
   retry = start;
   $("problem").hidden = true;
-  try {
-    [now, groups] = await Promise.all([getNow(), api("/api/activities")]);
-  } catch (error) {
-    return showProblem(error);
+  now = today();
+  if (server) open(now.day);
+  else {
+    try {
+      await fetchMonth();
+    } catch (error) {
+      return showProblem(error);
+    }
+    now = today();
+    await open(now.day);
   }
-  await open(now.day);
-  sendOldDrafts();
+  refresh();
 }
 
-// Coming back to the page: move on if a new day has started and nothing is half-written.
+// Coming back to the page or the internet: send what's waiting, then see what's new.
 async function refresh() {
-  if (!now || !entry) return;
-  const wasOnToday = entry.day === now.day;
+  if (!entry) return retry?.();
+  worker?.update().catch(() => {});
+  if (outdated && !drafts.size) return location.reload();
+  const before = now.day;
+  now = today();
+  if (entry.day === before && now.day !== before) open(now.day);
+  else renderNotices();
+  await sync();
+  let listsChanged;
   try {
-    now = await getNow();
+    listsChanged = await fetchMonth();
   } catch {
-    return;
+    return showStatus();
   }
-  if (dirty) save();
-  else if (wasOnToday && entry.day !== now.day) return open(now.day);
-  else {
-    const shown = entry;
-    const latest = await getEntry(shown.day).catch(() => null);
-    if (latest && entry === shown && !dirty && latest.version !== shown.version) return open(shown.day);
+  if (unknown) return open(entry.day);
+  const turned = today();
+  if (turned.day !== now.day && entry.day === now.day) {
+    now = turned; // another device said the day has changed
+    return open(now.day);
   }
-  renderNotices();
-  sendOldDrafts();
+  now = turned;
+  const fetched = entry.day >= server.from && entry.day <= server.to;
+  const latest = copies.get(entry.day) || blank(entry.day);
+  if (!drafts.has(entry.day) && fetched && latest.version !== entry.version) show(structuredClone(latest));
+  else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
+  showStatus();
+}
+
+// Streaks for any day in the month kept here, counting days that haven't been sent yet.
+function countStreaks(day) {
+  if (!server?.from || day < server.from) return {};
+  const group = groups.find((g) => g.key === GOALS);
+  const counts = {};
+  for (const goal of group?.items || []) {
+    let count = server.streaks[goal.name] || 0;
+    const [, length, until] = goal.carried?.match(/^(\d+) days to (.+)$/) || [];
+    for (let d = server.from; d < day; d = shift(d, 1)) {
+      const carried = until && d <= until ? length - (asDate(until) - asDate(d)) / 86400000 : 0;
+      const ticked = (drafts.get(d) || copies.get(d))?.activities[GOALS] || [];
+      if (carried > 0) count = carried;
+      else count = ticked.some((name) => resolve(group, name) === goal) ? count + 1 : 0;
+    }
+    counts[goal.name] = count;
+  }
+  return counts;
 }
 
 // ---------- drawing ----------
@@ -284,13 +424,24 @@ function render() {
   $("song").value = entry.song;
   renderRating();
   renderTime();
+  if (!server?.from || entry.day >= server.from) streaks = countStreaks(entry.day);
+  else streaks = {};
   renderGroups();
   renderNotices();
 }
 
 function renderNotices() {
   $("problem").hidden = true;
-  $("conflict").hidden = !theirs;
+  $("unknown").hidden = !unknown;
+  const here = joined.includes(entry.day);
+  const other = here ? entry.day : joined[0];
+  $("joined").hidden = !other;
+  if (other) {
+    $("joined").firstElementChild.textContent = here
+      ? "This day was also changed somewhere else, so both versions are here."
+      : `${format(other, { weekday: "long", day: "numeric", month: "long" })} was changed in two places, so both versions were kept.`;
+    $("joined").lastElementChild.textContent = here ? "OK" : "Open it";
+  }
   $("away").hidden = entry.day === now.day;
   const night = $("night");
   night.hidden = !now.before_dawn || entry.day !== now.day;
@@ -312,11 +463,8 @@ function renderRating() {
 }
 
 function renderTime() {
-  const pad = (n) => String(n).padStart(2, "0");
-  const d = new Date();
-  const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   // A time typed into the file by hand might not be one the picker understands.
-  const [, day, time] = (entry.written || local).match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/) || [];
+  const [, day, time] = (entry.written || stamp(new Date())).match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/) || [];
   $("time").textContent = day ? `${format(day, { day: "numeric", month: "short" })} at ${time}` : entry.written;
   $("written").value = day ? `${day}T${time}` : "";
 }
@@ -524,7 +672,7 @@ async function openCatalogue(key) {
   $("search").value = "";
   renderCatalogue();
   $("catalogue").showModal();
-  await save();
+  await sync();
   const seen = await api(`/api/catalogue?group=${encodeURIComponent(key)}`).catch(() => null);
   if (browsing !== mine || !seen) return;
   mine.seen = seen;
@@ -667,9 +815,17 @@ async function tryEdit(change) {
   const before = new Set(groups.find((g) => g.name === change.group)?.items.map((i) => i.name));
   try {
     groups = await api("/api/activities", change);
-    streaks = await getStreaks(entry.day).catch(() => streaks);
+    remember("groups", groups);
+    if (change.group.toLowerCase() === GOALS) await fetchMonth().catch(() => {});
   } catch (error) {
-    return error.status ? error.message : "Can't reach the server, so the list wasn't changed.";
+    if (error.status) return error.message;
+    if (change.op !== "add") return "You need to be online to change that.";
+    addHere(change);
+    additions = [...additions, change];
+    remember("additions", additions);
+    remember("groups", groups);
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(sync, 4000);
   }
   adding = null;
   for (const group of groups) {
@@ -693,9 +849,24 @@ async function tryEdit(change) {
     const item = group.items.find((i) => !before.has(i.name)) || resolve(group, change.label);
     if (item && !isTicked(group, item)) toggle(group.key, item.name);
   }
+  if (entry.day >= server.from) streaks = countStreaks(entry.day);
   renderGroups();
   if ($("catalogue").open) renderCatalogue();
   return "";
+}
+
+// Adds to the list on this device only. The server does it properly when it hears about it.
+function addHere(change) {
+  let group = groups.find((g) => g.name === change.group);
+  if (!group) {
+    group = { name: change.group, key: change.group.toLowerCase(), sections: [], items: [] };
+    groups.push(group);
+  }
+  const label = change.label.replace(/(\s*(\(hidden\)|\(aka [^()]*\)|\[[^\]]*\]))+$/, "") || change.label;
+  const [, icon, name] = label.match(/^(\p{Extended_Pictographic}\S*)\s+(.+)$/u) || [null, "", label];
+  if (!resolve(group, name)) {
+    group.items.push({ icon, name, aliases: [], hidden: false, carried: null, section: change.section || "" });
+  }
 }
 
 // ---------- wiring ----------
@@ -749,32 +920,38 @@ $("picker").onclick = () => {
 $("picker").onchange = () => entry && $("picker").value && open($("picker").value);
 $("away").firstElementChild.onclick = () => open(now.day);
 $("problem").lastElementChild.onclick = () => retry?.();
-$("night").lastElementChild.onclick = async () => {
-  try {
-    now = await api("/api/slept", { slept: !now.slept });
-  } catch (error) {
-    return setStatus(error.status ? error.message : "Can't reach the server.");
-  }
+$("night").lastElementChild.onclick = () => {
+  sleeps[now.calendar] = { slept: !now.slept, at: stamp(new Date()) };
+  remember("sleeps", sleeps);
+  now = today();
   open(now.day);
 };
-$("keep-mine").onclick = () => {
-  entry.version = theirs.version;
-  theirs = null;
+$("joined").lastElementChild.onclick = () => {
+  if (!joined.includes(entry.day)) return open(joined[0]);
+  joined = joined.filter((day) => day !== entry.day);
+  remember("joined", joined);
   renderNotices();
-  save();
-};
-$("take-theirs").onclick = () => {
-  dropDraft(entry.day);
-  entry = theirs;
-  theirs = null;
-  dirty = false;
-  setStatus("Saved");
-  render();
 };
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refresh();
-  else if (dirty && !saving && !theirs) api("/api/entry", entry, true).catch(() => {});
+  if (document.visibilityState === "visible") return refresh();
+  const draft = drafts.get(entry?.day);
+  if (!draft || syncing) return;
+  const { tried = [], ...sent } = draft;
+  draft.tried = [...tried, content(sent)].slice(-5);
+  storeDraft(draft);
+  api("/api/entry", sent, true).catch(() => {});
 });
 window.addEventListener("online", refresh);
+
+// Browsers only allow this over HTTPS or on localhost. Without it the page still works, but
+// it can't be opened with no signal.
+let worker = null;
+let outdated = false; // a newer page has been fetched and is used from the next load
+if (navigator.serviceWorker) {
+  const first = !navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("/sw.js").then((registration) => { worker = registration; }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => { outdated = !first; });
+}
+navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low
 
 start();
