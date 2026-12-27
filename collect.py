@@ -32,6 +32,7 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
+HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
          "reminders", "spending", "weather")
@@ -880,7 +881,8 @@ def count_steps(rows):
     sources = {}
     for start, end, data in rows:
         sources.setdefault(data["source"], []).append((start, max(end, start + 1), data["qty"]))
-    order = sorted(sources, key=lambda s: ("watch" not in s.lower(), -sum(r[2] for r in sources[s])))
+    # Garmin watches go by the name of their app, Connect.
+    order = sorted(sources, key=lambda s: (not re.search("watch|connect", s.lower()), -sum(r[2] for r in sources[s])))
     counted, covered = [], []
     for source in order:
         for start, end, qty in sources[source]:
@@ -927,17 +929,23 @@ def merged(spans, gap=0):
 def sleep_blocks(rows):
     """Stretches of sleep, joined across short wake-ups: [(start, end, seconds asleep, stages)]."""
     spans = [(s, e) for s, e, d in rows if d["stage"] in ASLEEP and e > s]
-    if not spans:  # without a watch, the phone only knows about time in bed
-        spans = [(s, e) for s, e, d in rows if d["stage"] == "in bed" and e > s]
-    blocks = []
-    for start, end in merged(spans, gap=3600):
-        inside = [(s, e) for s, e in spans if start <= s < end]
-        stages = {}
-        for name in ("deep", "core", "rem"):
-            stages[name] = sum(e - s for s, e in merged(
-                (s, e) for s, e, d in rows if d["stage"] == name and start <= s < end))
-        blocks.append((start, end, sum(e - s for s, e in merged(inside)), stages))
-    return blocks
+    # On nights without a watch, the phone only knows about time in bed.
+    in_bed = [(s, e) for s, e, d in rows if d["stage"] == "in bed" and e > s]
+    asleep = merged(spans, gap=HOUR)
+    for start, end in merged(in_bed, gap=HOUR):
+        after = bisect.bisect_left(asleep, start - HOUR, key=lambda block: block[1])
+        if after == len(asleep) or asleep[after][0] > end + HOUR:
+            spans += [(s, e) for s, e in in_bed if start <= s < end]
+    # Each block picks out its own part of these by time, which keeps years of history quick.
+    kinds = {name: sorted((s, e) for s, e, d in rows if d["stage"] == name) for name in ("deep", "core", "rem")}
+    spans.sort()
+
+    def total(found, start, end):
+        first, last = (bisect.bisect_left(found, at, key=lambda span: span[0]) for at in (start, end))
+        return sum(e - s for s, e in merged(found[first:last]))
+
+    return [(start, end, total(spans, start, end), {name: total(found, start, end) for name, found in kinds.items()})
+            for start, end in merged(spans, gap=HOUR)]
 
 
 # ---------- the collector ----------
@@ -978,6 +986,8 @@ class Collector:
             CREATE TABLE IF NOT EXISTS events (kind TEXT, key TEXT, start REAL, end REAL, data TEXT,
                                                PRIMARY KEY (kind, key));
             CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, hash TEXT);
+            CREATE INDEX IF NOT EXISTS events_by_start ON events (kind, start);
+            CREATE INDEX IF NOT EXISTS events_by_end ON events (kind, end);
             CREATE TABLE IF NOT EXISTS pulse (time INTEGER PRIMARY KEY, bpm INTEGER);
             CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT);
         """)
@@ -1064,7 +1074,8 @@ class Collector:
             return
         days = {self.local(s).date() + timedelta(days=n) for kind, s, _, _ in found
                 if kind == "sleep" for n in (0, 1)}
-        before = sleep_blocks(self._events(db, "sleep"))
+        since = self.midnight(min(days) - timedelta(days=2)) if days else time.time()
+        before = sleep_blocks(self._events(db, "sleep", since))
         self._store_steps(db, [f for f in found if f[0] == "step_count"])
         # There can be thousands of these, so they get a small table of their own.
         db.executemany("INSERT OR REPLACE INTO pulse VALUES (?, ?)",
@@ -1073,7 +1084,7 @@ class Collector:
             if kind not in ("step_count", "pulse"):
                 name = data.get("title") or data.get("stage") or data.get("source", "")
                 self._add(db, kind, f"{start:.0f} {name}", start, end, data)
-        after = sleep_blocks(self._events(db, "sleep"))
+        after = sleep_blocks(self._events(db, "sleep", since))
         for day in sorted(days):
             slept = self.night_before(after, day)
             # Only when it's news, so changing day.md by hand sticks.
@@ -1756,6 +1767,22 @@ class Collector:
             points.append([(at.date() - day).days * 1440 + at.hour * 60 + at.minute,
                            low, average and round(average), high, round(steps.get(slot, 0))])
         return points
+
+    def coming(self, today):
+        """{day: [title]} of the calendar events after today, which aren't in the diary yet.
+
+        Nextcloud is only asked about the next week or so."""
+        after, days = self.day_start(today + timedelta(days=1)), {}
+        try:
+            with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
+                events = self._events(db, "nextcloud event", after)
+        except (NotReady, sqlite3.Error):
+            return {}
+        for start, _, data in events:
+            if start >= after or data["all_day"] and self.local(start).date() > today:
+                day = self.local(start).date() if data["all_day"] else self.day_of(start)
+                days.setdefault(day, []).append(data["title"])
+        return days
 
     def _calendar(self, db, since):
         days, today = {}, self.local(time.time()).date()

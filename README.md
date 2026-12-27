@@ -23,6 +23,7 @@ behind a reverse proxy with HTTPS. Don't open the port to the internet as it is.
 
     diary/
       activities.md            the things you can tap
+      timeline.md              where you lived and what you were doing
       2026/01/15/entry.md      what you wrote
       2026/01/16/day.md        when the day started, if you slept before dawn
       2026/01/15/summary.md    what Claude wrote about the day, if you set that up
@@ -69,6 +70,26 @@ causes. The sums are in `trends.py`.
 
 Offline, both show what they did when last opened with a connection: the current week, month and year,
 and the last trends you looked at.
+
+## Where life was
+
+The top of each day on the Day tab says where life was: your age, where you lived and what you were
+doing, then the places, weather, people, games, music, mood, sleep and steps around that day, and what was coming up.
+It's worked out from the files each time, for old days too, and leaves out anything it has nothing on.
+"Around then" and "Into" cover the four weeks around the day. "Next up" skips calendar events that
+had also been in the 60 days before, because those are routine.
+
+aboleth can't work out where you lived or what you were doing, so those come from the life timeline.
+Tap "Timeline" there to fill it in. It's kept in `diary/timeline.md`, which you can edit by hand too:
+
+    Born: 2000-01-31
+
+    - 2023-09 to 2024-06: Living: student house, Leeds
+    - 2023-09 to now: Doing: university
+    - 2024-06-14: Milestone: passed the driving test
+
+Dates can be a year, a month or a day. The word before the second colon can be anything, and
+gets a line of its own. Something with one date is a one-off, and shows only on that day, month or year.
 
 ## Achievements
 

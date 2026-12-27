@@ -21,17 +21,21 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from stats import Stats, period
+from status import Status
 from store import GOALS, Diary, dump_scalar, settler, split_document, summary_key
+from timeline import Timeline
 
 RECENT = 7  # days in which late data, such as sleep, gets a summary rewritten. After that only the entry does
 USUAL_DAYS = 90  # what "usual" is worked out from
 USUAL_LEAST = 10  # and how many of those days need a number
 A_WHILE = 60  # days since something last happened that make it unusual
+ELSEWHERE = {"That day", "Weather", "Body", "Next up"}  # parts of the status block that the rest covers, or that hadn't happened
 MOST_LINES = 40  # of any one file, such as a calendar
 TRIES = 3  # how many nights something that goes wrong is tried
 PATIENCE = 300  # seconds to wait for one summary
 
 SPANS = ("day", "week", "month", "year")
+BACKGROUND = "Background, to make sense of the rest. Only mention it where something changed:"
 BELOW = {"week": "day", "month": "day", "year": "month"}  # what each is written from
 
 
@@ -311,7 +315,7 @@ class Summariser:
         most = [f"{name}, {n} plays" for name, n in artists.most_common(1) if n >= 3]
         return "; ".join(filter(None, [facts.get("song"), *most]))
 
-    def day_material(self, day):
+    def day_material(self, day, today):
         entry, facts = self.diary.read(day), self.entries[day]
         parts = [long_day(day)]
         if entry["text"].strip():
@@ -338,6 +342,9 @@ class Summariser:
         unusual = self._unusual(day)
         if unusual:
             parts.append("Unusual:\n" + "\n".join(f"- {line}" for line in unusual))
+        background = [f"{name}: {text}" for name, text in Status(self.stats).rows(day, today) if name not in ELSEWHERE]
+        if background:
+            parts.append(f"{BACKGROUND}\n" + "\n".join(background))
         return "\n\n".join(parts)
 
     # the material for longer
@@ -388,6 +395,10 @@ class Summariser:
                 points = [f"{key}: {text}" for key, text in found["points"]]
                 head = "\n".join([f"{head}: {found['title']}".rstrip(": "), *found["paragraphs"], *points])
             parts.append(head)
+        life = [f"{p.start}{'' if p.event else f' to {p.end}'}: {p.kind}: {p.text}"
+                for p in Timeline(self.diary.root).periods() if p.first <= last and p.last >= first]
+        if life:
+            parts.append(f"{BACKGROUND}\n" + "\n".join(life))
         parts.append(f"The numbers for this {span}:\n{self._numbers(span, first, today)}")
         if any(d < first for d in self.entries):
             before = first - timedelta(days=1)
@@ -441,7 +452,7 @@ class Summariser:
         key = summary_key(span, day)
         wrote, everything = self._source(span, day)
         before = self._current(span, day)
-        material = self.day_material(day) if span == "day" else self.period_material(span, day, today)
+        material = self.day_material(day, today) if span == "day" else self.period_material(span, day, today)
         what, points = ASKS[span]
         written = f"{datetime.now():%Y-%m-%d %H:%M}"
         declined = False
@@ -571,7 +582,7 @@ def main():
         summariser = Summariser(diary)
         if wanted.show not in summariser.entries:
             sys.exit("Nothing is written on that day.")
-        print(summariser.day_material(wanted.show))
+        print(summariser.day_material(wanted.show, today))
         return
 
     lock_path = diary.root / ".aboleth" / "summaries.lock"

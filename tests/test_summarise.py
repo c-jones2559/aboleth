@@ -149,11 +149,21 @@ class SummariseTest(unittest.TestCase):
         for n in range(99):
             self.log(start + timedelta(days=n), rating=5, extra="people: [sam]\n" if n == 10 else "")
         self.log(TODAY - timedelta(days=1), rating=9, extra="people: [sam, alex]\n")
-        text = Summariser(self.diary, self.ask).day_material(TODAY - timedelta(days=1))
+        text = Summariser(self.diary, self.ask).day_material(TODAY - timedelta(days=1), TODAY)
         self.assertIn("Rating out of 10: 9 (usually 5)", text)
         self.assertIn('first "sam" since 20 December 2025', text)
         self.assertIn('first time "alex" has been logged', text)
         self.assertIn("highest rating so far", text)
+
+    def test_the_timeline_is_background(self):
+        (self.root / "timeline.md").write_text("- 2025-09 to now: Living: a flat, Leeds\n- 2020 to 2021: Doing: old job\n")
+        for n in (4, 5):
+            self.log(TODAY - timedelta(days=n))
+        summariser = Summariser(self.diary, self.ask)
+        self.assertIn("Living: a flat, Leeds", summariser.day_material(TODAY - timedelta(days=5), TODAY))
+        week = summariser.period_material("week", TODAY - timedelta(days=5), TODAY)
+        self.assertIn("2025-09 to now: Living: a flat, Leeds", week)
+        self.assertNotIn("old job", week)
 
     def test_sample(self):
         for n in range(1, 400, 3):

@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from achievements import achievements  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats, period  # noqa: E402
+from status import Status  # noqa: E402
 from store import Conflict, Diary, civil_dawn  # noqa: E402
+from timeline import Timeline  # noqa: E402
 from trends import trends  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
@@ -588,6 +590,94 @@ class AchievementsTest(FolderTest):
         self.assertEqual([t["value"] for t in self.tracks("2026-01-05").values()], [0])
 
 
+class LifeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.diary = Diary(self.root)
+        self.timeline = Timeline(self.root)
+        self.path = self.root / "timeline.md"
+
+    def write(self, day, name, text):
+        self.diary.folder(day).mkdir(parents=True, exist_ok=True)
+        (self.diary.folder(day) / f"{name}.md").write_text(text)
+
+    def rows(self, day=DAY, today=date(2027, 6, 1), collector=None):
+        return dict(Status(Stats(self.diary), collector).rows(day, today))
+
+    def test_timeline_file(self):
+        self.assertEqual(self.timeline.read(), {"born": "", "unread": [], "periods": []})
+        self.timeline.add("2024-06", "now", "Living", "flat: top floor")
+        self.timeline.set_born("2000-01-31")
+        self.assertEqual(self.path.read_text(),
+                         "# Life timeline\n\nBorn: 2000-01-31\n\n- 2024-06 to now: Living: flat: top floor\n")
+        self.path.write_text(self.path.read_text() + "a note\n- 2024-13: Doing: x\n2023 to now: Doing: work\n")
+        read = self.timeline.read()
+        self.assertEqual(read["unread"], ["- 2024-13: Doing: x"])
+        self.assertEqual([(p["from"], p["to"], p["kind"], p["text"]) for p in read["periods"]],
+                         [("2023", "now", "Doing", "work"), ("2024-06", "now", "Living", "flat: top floor")])
+        self.timeline.add("2025-01-05", "now", "Living", "house", ends=read["periods"][1]["line"])
+        self.timeline.change("2023 to now: Doing: work", "2023", "2024", "Doing", "job")
+        self.timeline.set_born("")
+        self.assertEqual(self.path.read_text(), "# Life timeline\n\n\n- 2024-06 to 2025-01-05: Living: flat: top floor\n"
+                         "a note\n- 2024-13: Doing: x\n- 2023 to 2024: Doing: job\n- 2025-01-05 to now: Living: house\n")
+        self.timeline.remove("- 2023 to 2024: Doing: job")
+        before = self.path.read_text()
+        for bad in (("2024-02-30", "now", "a", "b"), ("2024", "2023", "a", "b"), ("2024", "now", "a:b", "c"),
+                    ("2024", "now", "a", " "), ("", "now", "a", "b")):
+            with self.assertRaises(ValueError):
+                self.timeline.add(*bad)
+        with self.assertRaises(ValueError):
+            self.timeline.remove("a note")
+        self.assertEqual(self.path.read_text(), before)
+
+    def test_nothing_to_say(self):
+        self.assertEqual(Status(Stats(self.diary)).markdown(DAY, DAY), "")
+
+    def test_status(self):
+        self.path.write_text("Born: 2000-12-26\n- 2026-09 to now: Living: flat\n- 2024 to 2026-12: Doing: course\n"
+                             "- 2027-02 to now: Living: house\n- 2026-12-25: Milestone: a swim\n")
+        self.diary.edit_activities("add_group", "Places")
+        for n in range(-45, 20):
+            day = DAY + timedelta(days=n)
+            self.diary.save(day, entry(rating="8" if n > -30 else "5", activities={
+                "people": ["alex"] if n % 2 else ["sam"], "places": ["park", "shop"]}), NOW)
+            self.write(day, "calendar", "- 18:00 to 19:00 Practice\n" + ("- all day: Trip\n" if n in (9, 10) else ""))
+            self.write(day, "games", "- Tetris (1h 0m, between about 18:00 and 19:00)\n")
+            self.write(day, "music", "- 14:02 Song by Band\n")
+            if n < 0:
+                self.write(day, "places", "- 20:00 to 23:00 12 High Street (3h 0m)\n")
+        self.assertEqual(self.rows()["That day"], "park and shop")
+        self.write(DAY, "places", "- 06:00 to 10:00 12 High Street (4h 0m)\n- 10:30 to 11:00 Unnamed place (30m)\n"
+                                  "- 11:30 to 12:00 Cafe (big) (30m)\n- 18:10 to 23:00 12 High Street (4h 50m)\n")
+        self.write(DAY, "weather", "---\nweather: light rain\nhigh_c: 4.4\nlow_c: -1.2\n---\n")
+        self.write(DAY, "sleep", "---\nslept: 6h 10m\n---\n")
+        self.write(DAY, "health", "---\nsteps: 4200\n---\n")
+        self.assertEqual(Status(Stats(self.diary)).markdown(DAY, date(2027, 6, 1)), """\
+## Where life was
+- **Age:** 25
+- **Living:** flat, since September
+- **Doing:** course, until December
+- **Milestone:** a swim
+- **That day:** Home and Cafe (big). Home by 18:10
+- **Weather:** −1° to 4°, light rain
+- **Around then:** mostly seeing alex and sam
+- **Into:** Tetris (28 hours), Band (28 plays) in four weeks
+- **Mood lately:** 8.0 average, up from 5.0 the month before
+- **Body:** 6h 10m sleep, 4,200 steps
+- **Next up:** Trip in 9 days; house (living) in February""")
+        self.assertEqual(self.rows(DAY + timedelta(days=1))["Age"], "26, today")
+
+    def test_days_ahead(self):
+        class Collector:
+            def coming(self, today):
+                return {today + timedelta(days=1): ["Practice"], today + timedelta(days=3): ["Party"]}
+        self.write(DAY, "calendar", "- 18:00 to 19:00 Practice\n")
+        self.assertEqual(self.rows(today=DAY, collector=Collector())["Next up"], "Party in 3 days")
+        self.assertEqual(self.rows(DAY + timedelta(days=2), DAY, Collector()), {"Next up": "Party tomorrow"})
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -608,6 +698,17 @@ class ServerTest(unittest.TestCase):
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.headers, error.read()
+
+    def test_timeline(self):
+        write = {"X-Aboleth": "1"}
+        self.assertEqual(self.call("/api/timeline")[0], 401)
+        write["Cookie"] = self.call("/api/login", {"password": "secret"}, **write)[1]["Set-Cookie"].split(";")[0]
+        period = {"op": "add", "from": "2023-09", "to": "now", "kind": "Living", "text": "flat"}
+        self.assertEqual(self.call("/api/timeline", period, **write)[0], 200)
+        self.assertEqual(self.call("/api/timeline", {**period, "from": "soon"}, **write)[0], 400)
+        self.assertEqual(self.call("/api/timeline", {"op": "born", "born": "2000-01-31"}, **write)[0], 200)
+        rows = json.loads(self.call("/api/facts?day=2024-01-30", **write)[2])[-1]["rows"]
+        self.assertEqual(rows, [["Age", "23"], ["Living", "flat, since September"]])
 
     def test_offline(self):
         write = {"X-Aboleth": "1"}

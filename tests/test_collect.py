@@ -511,6 +511,7 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(11, "calendar").endswith("- all day: Away\n- all day: Trip\n"))
         self.assertTrue(self.file(12, "calendar").endswith("events: 1\n---\n\n- 06:00 to 15:00 Trip\n"))
         self.assertIsNone(self.file(17, "calendar"))
+        self.assertEqual(collector.coming(date(2026, 7, 16)), {date(2026, 7, 17): ["Tomorrow"]})
         self.assertIn("13:00 to 13:30 Old", (self.root / "2024/05/01/calendar.md").read_text())
         self.assertTrue((self.root / "2024/03/27/calendar.md").exists())
         self.assertFalse((self.root / "2024/03/24").exists())
@@ -852,6 +853,18 @@ travel: "driving 10.0 km, walking 4.2 km"
             {"date": "2026-07-15", "Min": 50, "Avg": 80, "Max": 150}]}]}}).encode())
         self.collector.run()
         self.assertIn("lowest: 65\naverage: 68\nhighest: 72\nreadings: 2\n", self.file(15, "heart"))
+
+    def test_nights_without_a_watch(self):
+        """Time in bed only counts on the nights when nothing knew about sleep."""
+        hour = 3600
+        rows = [(0, 8 * hour, {"stage": "in bed"}), (hour, 7 * hour, {"stage": "core"}),
+                (24 * hour, 27 * hour, {"stage": "in bed"}), (27.5 * hour, 31 * hour, {"stage": "in bed"})]
+        self.assertEqual([block[:3] for block in collect.sleep_blocks(rows)],
+                         [(hour, 7 * hour, 6 * hour), (24 * hour, 31 * hour, 6.5 * hour)])
+
+    def test_a_garmin_watch_goes_first(self):
+        rows = [(0, 100, {"qty": 500, "source": "iPhone"}), (0, 100, {"qty": 90, "source": "Connect"})]
+        self.assertEqual(sum(qty for _, qty in collect.count_steps(rows)), 90)
 
     def test_steps_match_a_slow_count(self):
         random = __import__("random").Random(1)

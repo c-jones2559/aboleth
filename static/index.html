@@ -76,6 +76,38 @@
   <div class="head"><h2 id="achievements-title">Achievements</h2><button class="plain" data-close>Done</button></div>
   <div id="achieved"></div>
 </dialog>
+<dialog id="timeline" aria-labelledby="timeline-title">
+  <div class="head"><h2 id="timeline-title">Life timeline</h2><button class="plain" data-close>Done</button></div>
+  <div class="form">
+    <label>Birthday<input id="born" type="date"></label>
+    <p id="born-problem" class="wrong" role="alert"></p>
+  </div>
+  <div id="periods"></div>
+  <button id="period-add" class="main-button">Add to the timeline</button>
+</dialog>
+<dialog id="period-editor" aria-labelledby="period-title">
+  <form id="period-form" class="form">
+    <h2 id="period-title"></h2>
+    <div><label>What it's about<input id="period-kind" autocomplete="off" required></label>
+      <div id="period-kinds" class="chips"></div></div>
+    <label>What it was<input id="period-text" autocomplete="off" placeholder="Student house, Leeds" required></label>
+    <fieldset><legend>From</legend><div class="date-parts">
+      <input id="period-from-day" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="Day" aria-label="Day, if you know it">
+      <select id="period-from-month" aria-label="Month, if you know it"></select>
+      <input id="period-from-year" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Year" aria-label="Year">
+    </div></fieldset>
+    <label>Until<select id="period-ending"><option value="now">Still going</option><option value="date">A date</option><option value="once">It was a one-off</option></select></label>
+    <fieldset id="period-until"><legend>Ended</legend><div class="date-parts">
+      <input id="period-to-day" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="Day" aria-label="Day, if you know it">
+      <select id="period-to-month" aria-label="Month, if you know it"></select>
+      <input id="period-to-year" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Year" aria-label="Year">
+    </div></fieldset>
+    <label class="check" hidden><input id="period-ends" type="checkbox"><span></span></label>
+    <p id="period-problem" class="wrong" role="alert"></p>
+    <div class="ends"><button id="period-remove" type="button" class="plain">Remove</button>
+      <button type="button" class="plain" data-close>Cancel</button><button class="main-button">Save</button></div>
+  </form>
+</dialog>
 <dialog id="editor" aria-labelledby="editor-title">
   <form id="editor-form" class="form">
     <h2 id="editor-title"></h2>
@@ -109,6 +141,7 @@
 <script src="/merge.js"></script>
 <script src="/arrange.js"></script>
 <script src="/day.js"></script>
+<script src="/timeline.js"></script>
 <script src="/overview.js"></script>
 <script src="/trends.js"></script>
 <script src="/map.js"></script>

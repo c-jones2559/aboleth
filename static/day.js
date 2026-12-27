@@ -401,7 +401,11 @@ function renderDay() {
   if (box.hidden || !entry) return;
   const facts = kept.get(entry.day);
   const files = Object.fromEntries((facts || []).map((file) => [file.name, file]));
-  box.replaceChildren(...[summaryCard(files.summary?.summary), writtenCard()].filter(Boolean));
+  const status = files[".status"]?.rows || [];
+  const summary = files.summary?.summary;
+  delete files[".status"];
+  delete files.summary;
+  box.replaceChildren(...[facts && statusCard(status), summaryCard(summary), writtenCard()].filter(Boolean));
   const rows = glance(files);
   if (rows.length) {
     const list = make("dl", "facts group");
@@ -410,7 +414,7 @@ function renderDay() {
   }
   const order = Object.keys(TITLES);
   const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
-  const cards = (facts || []).filter(({ name, lines }) => ![...AT_A_GLANCE, "summary"].includes(name) && (lines.length || name === "places" || !SOURCES[name]));
+  const cards = Object.values(files).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || name === "places" || !SOURCES[name]));
   for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) {
     box.append(file.name === "heart" ? heartCard(entry.day, file, files.health) : factCard(entry.day, file));
   }
@@ -439,7 +443,7 @@ function dropFacts(test = () => true) {
 
 async function fetchFacts(day) {
   try {
-    storeFacts(day, await api(`/api/facts?day=${day}`));
+    storeFacts(day, await api(`/api/facts?day=${day}&tz=${encodeURIComponent(TZ)}`));
   } catch {
     if (day === entry?.day) renderDay();
   }
