@@ -584,6 +584,26 @@ class Diary:
             blocks.insert(i + 1, [f"## {name}", *taken[1:]])
         return [*join_blocks(blocks), ""]
 
+    # everything else in a day's folder
+
+    def facts(self, day):
+        """What was collected for a day: [{name, fields, lines}], one for each file."""
+        found = []
+        for path in sorted(self.folder(day).glob("*.md")):
+            if path.name.startswith(".") or path.stem in ("entry", "day"):
+                continue
+            try:
+                fields, body = split_document(path.read_text(encoding="utf-8", errors="replace"))
+            except FileNotFoundError:
+                continue  # the collector took it away just now
+            lines = (re.sub(r"^([-*]|#+)\s+", "", line.strip()) for line in body.split("\n"))
+            found.append({
+                "name": path.stem,
+                "fields": {key: load_scalar(raw[0].split(":", 1)[1]) for key, raw in fields.items() if key},
+                "lines": [line for line in lines if line],
+            })
+        return found
+
     # streaks
 
     @staticmethod

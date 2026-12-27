@@ -26,6 +26,7 @@ FILES = {
     "/merge.js": ("merge.js", "text/javascript; charset=utf-8"),
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
+    "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -36,7 +37,7 @@ PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manif
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/sw.js", "/worker"}
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/sw.js", "/worker"}
 
 
 def local_time(tz_name):
@@ -81,13 +82,15 @@ def worker_script(version):
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
 
-def offline_copy(diary, moment):
+def offline_copy(diary, moment, collector=None):
     """Everything the page needs to carry on without the server."""
     now = diary.now(moment)
     days = [date.fromisoformat(now["calendar"]) - timedelta(days=n) for n in range(OFFLINE_DAYS)]
     entries = [entry for entry in map(diary.read, days) if entry["version"]]
     return {"now": now, "groups": diary.groups(), "from": days[-1].isoformat(), "to": days[0].isoformat(),
-            "streaks": diary.streaks(days[-1]), "entries": entries}
+            "streaks": diary.streaks(days[-1]), "entries": entries,
+            "facts": {day.isoformat(): diary.facts(day) for day in days},
+            "sources": collector.connected() if collector else {}}
 
 
 def clean_entry(data):
@@ -175,7 +178,7 @@ def make_handler(diary, password="", collector=None):
                 return self.reply(200, worker_script(page_version()), "text/javascript; charset=utf-8")
             with lock:
                 if url.path == "/api/offline":
-                    return self.reply(200, offline_copy(diary, local_time(query.get("tz"))))
+                    return self.reply(200, offline_copy(diary, local_time(query.get("tz")), collector))
                 if url.path == "/api/now":
                     return self.reply(200, diary.now(local_time(query.get("tz"))))
                 if url.path == "/api/activities":
@@ -184,6 +187,8 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(200, diary.catalogue(query["group"]))
                 if url.path == "/api/streaks":
                     return self.reply(200, diary.streaks(parse_day(query["day"])))
+                if url.path == "/api/facts":
+                    return self.reply(200, diary.facts(parse_day(query["day"])))
                 if url.path == "/api/entry":
                     return self.reply(200, diary.read(parse_day(query["day"])))
             self.reply(404, {"error": "Not found."})

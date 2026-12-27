@@ -45,6 +45,12 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
+## The two tabs
+
+**Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
+then sleep, weather, calendar, music, films, games and anything else collected for it. Any other
+`.md` file you put in a day's folder shows up there too.
+
 ## Activities and goals
 
 Each `## ` heading in `activities.md` is a group on the page, and each `- ` line under it is
@@ -85,7 +91,8 @@ the page stops showing it.
 ## Without a signal
 
 Open the page once over HTTPS while online, and from then on it opens and works offline. Browsers
-don't allow this over plain HTTP. The last 30 days and your lists are kept on each device.
+don't allow this over plain HTTP. The last 30 days, with what was collected for them, and your lists are kept on each
+device.
 
 What you write offline stays on the device and is sent the next time the page is open with a
 connection. iPhones don't let web pages sync while closed. If the same day was changed in two

@@ -1,0 +1,248 @@
+"use strict";
+// The Day tab: what was written, plus everything collected for that day. It only reads.
+// Any markdown file in the day's folder shows up here, so a new source needs no change to this
+// file unless it wants a nicer title or a place in the order. Loaded before app.js, whose
+// helpers these functions use.
+
+const TITLES = {
+  calendar: "Calendar", reminders: "Reminders done", watching: "Films and TV", music: "Music",
+  games: "Games", github: "GitHub", health: "Workouts",
+};
+const SOURCES = {
+  sleep: "sleep", health: "steps and workouts", calendar: "calendar", reminders: "reminders",
+  watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
+};
+const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
+const SHORT_LIST = 6;
+
+const count = (n, one, many = `${one}s`) => `${Number(n).toLocaleString("en-GB")} ${Number(n) === 1 ? one : many}`;
+const upperFirst = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const listed = (names) => names.join(", ").replace(/, ([^,]*)$/, names.length > 2 ? ", and $1" : " and $1");
+
+// "20:10 Some Film (1h 42m)" -> {time: "20:10", text: "Some Film", detail: "1h 42m"}
+function readLine(line) {
+  const [, time, until, timed] = line.match(/^(\d\d:\d\d)(?: to (\d\d:\d\d))?,? (.+)$/) || [];
+  const [, allDay] = line.match(/^all day: (.+)$/) || [];
+  const rest = timed || allDay || line;
+  // Brackets that start with a length of time are ours. Others belong to the name.
+  const [, text, detail] = rest.match(/^(.+) \(((?:\d+h )?\d+m\b[^()]*)\)$/) || [];
+  return {
+    time: allDay ? "All day" : time || "",
+    text: text || rest,
+    detail: [until && `until ${until}`, detail].filter(Boolean).join(", "),
+  };
+}
+
+function factRow(name, value, detail) {
+  const row = make("div", "fact");
+  const words = make("dd", "", value);
+  if (detail) words.append(make("span", "small", detail));
+  row.append(make("dt", "", name), words);
+  return row;
+}
+
+function glance(files) {
+  const rows = [];
+  const { sleep, weather, health } = files;
+  if (sleep) {
+    const stretches = sleep.lines.map((line) => line.replace(/, (?:\d+h )?\d+m(?= \(|$)/, ""));
+    rows.push(factRow("Slept", sleep.fields.slept || "", stretches.join("\n")));
+  }
+  if (weather) {
+    const { weather: sky, high_c: high, low_c: low, rain_mm: rain, sunrise, sunset } = weather.fields;
+    const degrees = (value) => `${Math.round(value)}°`.replace("-", "−");
+    const range = high && low && `${degrees(low)} to ${degrees(high)}`;
+    rows.push(factRow("Weather", upperFirst([sky, range].filter(Boolean).join(", ")), [
+      Number(rain) > 0 && `${rain} mm of rain or snow`,
+      sunrise && sunset && `sunrise ${sunrise}, sunset ${sunset}`,
+    ].filter(Boolean).join("\n")));
+  }
+  if (health?.fields.steps) rows.push(factRow("Steps", Number(health.fields.steps).toLocaleString("en-GB")));
+  if (health?.fields.resting_heart_rate) rows.push(factRow("Resting heart rate", `${health.fields.resting_heart_rate} bpm`));
+  return rows;
+}
+
+function total(name, fields) {
+  if (name === "music" && fields.plays) return count(fields.plays, "play");
+  if (name === "github" && fields.commits) return count(fields.commits, "commit");
+  return { watching: fields.watched, games: fields.played }[name] || "";
+}
+
+function lineRow({ time, text, detail }, timed) {
+  const row = make("li", timed ? "timed" : "");
+  if (timed) row.append(make("span", "when", time));
+  const words = make("span", "", text);
+  if (detail) words.append(make("span", "small", detail));
+  row.append(words);
+  return row;
+}
+
+// A long list of songs starts as the most played ones, since the first few say little.
+function mostPlayed(lines) {
+  const plays = new Map();
+  for (const { text } of lines) plays.set(text, (plays.get(text) || 0) + 1);
+  return [...plays].sort((a, b) => b[1] - a[1]).slice(0, SHORT_LIST - 1)
+    .map(([text, n]) => ({ text, detail: n > 1 ? `${n} times` : "" }));
+}
+
+const opened = new Set(); // "day/name" of lists shown in full
+
+function factCard(day, { name, fields, lines }) {
+  const card = make("section", "group");
+  const title = make("h2", "", TITLES[name] || upperFirst(name.replace(/[-_]/g, " ")));
+  const sum = total(name, fields);
+  if (sum) title.append(make("span", "tally", sum));
+  const head = make("div", "head");
+  head.append(title);
+  card.append(head);
+  if (!SOURCES[name]) { // something we don't know, such as a file added by hand
+    const extra = Object.entries(fields).filter(([key, value]) => value && !["day", "source"].includes(key));
+    if (extra.length) {
+      const facts = make("dl", "facts");
+      for (const [key, value] of extra) facts.append(factRow(upperFirst(key.replace(/_/g, " ")), value));
+      card.append(facts);
+    }
+  }
+  const read = lines.map(readLine);
+  const place = `${day}/${name}`;
+  const long = read.length > SHORT_LIST;
+  const full = !long || opened.has(place);
+  const rows = full ? read : name === "music" ? mostPlayed(read) : read.slice(0, SHORT_LIST - 1);
+  const timed = rows.some((row) => row.time);
+  const list = make("ul", "lines");
+  for (const row of rows) list.append(lineRow(row, timed));
+  if (rows.length) card.append(list);
+  if (long) {
+    const more = plainButton(full ? "Show less" : `Show all ${read.length}`, () => {
+      if (full) opened.delete(place);
+      else opened.add(place);
+      const next = factCard(day, { name, fields, lines });
+      card.replaceWith(next);
+      next.querySelector("[aria-expanded]").focus({ preventScroll: true });
+    });
+    more.setAttribute("aria-expanded", String(full));
+    card.append(more);
+  }
+  return card;
+}
+
+// What was logged, laid out for reading.
+function writtenCard() {
+  const card = make("section", "group written");
+  const today = entry.day === now.day;
+  const activities = groups.map((group) => [group, entry.activities[group.key] || []]).filter(([, names]) => names.length);
+  const empty = !entry.text.trim() && !entry.rating && !entry.song.trim() && !activities.length;
+  const head = make("div", "head");
+  const title = make("h2", "", empty ? (today ? "Nothing logged yet" : "Nothing logged") : "Your log");
+  const edit = plainButton(empty ? (today ? "Log today" : "Log this day") : "Edit", () => showTab("log"));
+  if (entry.rating) {
+    const known = /^([1-9]|10)$/.test(entry.rating);
+    const rating = make("span", `score ${known ? `mood-${entry.rating}` : ""}`, entry.rating);
+    rating.setAttribute("role", "img");
+    rating.setAttribute("aria-label", `Rated ${entry.rating}`);
+    head.append(rating);
+  }
+  head.append(title, edit);
+  card.append(head);
+  if (entry.text.trim()) card.append(make("p", "prose", entry.text.trim()));
+  const facts = make("dl", "facts");
+  if (entry.song.trim()) facts.append(factRow("Song", entry.song.trim()));
+  for (const [group, names] of activities) {
+    facts.append(factRow(group.name, names.map((name) => [resolve(group, name)?.icon, name].filter(Boolean).join(" ")).join(", ")));
+  }
+  if (facts.children.length) card.append(facts);
+  return card;
+}
+
+// Says what's missing, so an empty day doesn't look broken. Setup only matters for today.
+function footnotes(files, facts) {
+  const notes = [];
+  const say = (text) => notes.push(make("p", "hint", text));
+  const sources = server?.sources || {};
+  const named = (test) => Object.keys(sources).filter((name) => test(sources[name], name)).map((name) => SOURCES[name] || name);
+  if (!facts) {
+    say(offline ? "Offline, and this day's collected data isn't on this device." : "Getting the rest of this day…");
+    return notes;
+  }
+  const quiet = named((state, name) => state === "on" && !files[name]);
+  if (quiet.length) say(`Nothing${entry.day === now.day ? " yet" : ""} from ${listed(quiet)}.`);
+  if (entry.day === now.day) {
+    for (const [name, state] of Object.entries(sources)) {
+      if (!["on", "off"].includes(state)) say(`${upperFirst(SOURCES[name] || name)} isn't working: ${state}.`);
+    }
+    const off = named((state) => state === "off");
+    if (off.length) say(`Not connected: ${listed(off)}.`);
+  } else if (!quiet.length && !Object.keys(files).length) say("Nothing else was collected for this day.");
+  if (files.weather?.fields.source) {
+    const credit = make("p", "hint", "Weather from ");
+    const link = make("a", "", "Open-Meteo");
+    link.href = "https://open-meteo.com/";
+    credit.append(link, ".");
+    notes.push(credit);
+  }
+  return notes;
+}
+
+function renderDay() {
+  const box = $("day");
+  if (box.hidden || !entry) return;
+  const facts = kept.get(entry.day);
+  const files = Object.fromEntries((facts || []).map((file) => [file.name, file]));
+  box.replaceChildren(writtenCard());
+  const rows = glance(files);
+  if (rows.length) {
+    const list = make("dl", "facts group");
+    list.append(...rows);
+    box.append(list);
+  }
+  const order = Object.keys(TITLES);
+  const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
+  const cards = (facts || []).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || !SOURCES[name]));
+  for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) box.append(factCard(entry.day, file));
+  box.append(...footnotes(files, facts));
+}
+
+// ---------- fetching and keeping ----------
+
+const kept = new Map(); // day -> [{name, fields, lines}] as last collected
+
+function recallFacts() {
+  for (const [day, files] of recallDays("facts-")) kept.set(day, files);
+}
+
+function storeFacts(day, files) {
+  const changed = JSON.stringify(kept.get(day)) !== JSON.stringify(files);
+  kept.set(day, files);
+  if (changed) remember(`facts-${day}`, files);
+  if (changed && day === entry?.day) renderDay();
+}
+
+// The server has these, so they make way when a phone is too full to keep what was typed.
+function dropFacts(test = () => true) {
+  for (const day of recallDays("facts-").keys()) if (test(day)) remember(`facts-${day}`, undefined);
+}
+
+async function fetchFacts(day) {
+  try {
+    storeFacts(day, await api(`/api/facts?day=${day}`));
+  } catch {
+    if (day === entry?.day) renderDay();
+  }
+}
+
+const scrolls = {};
+
+function showTab(name) {
+  const before = $("day").hidden ? "log" : "day";
+  if (name === before) return window.scrollTo({ top: 0 });
+  scrolls[before] = [entry?.day, window.scrollY];
+  $("day").hidden = name !== "day";
+  $("main").hidden = name !== "log";
+  for (const button of $("tabs").children) {
+    if (button.dataset.tab === name) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  renderDay();
+  const [day, top] = scrolls[name] || [];
+  window.scrollTo({ top: day === entry?.day ? top : 0 });
+}

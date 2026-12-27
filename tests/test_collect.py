@@ -196,6 +196,16 @@ class CollectTest(unittest.TestCase):
         self.assertIn("weather: light rain\nhigh_c: 20.5\nlow_c: 11\nrain_mm: 2.5\nsunrise: \"05:02\"",
                       self.file(16, "weather"))
 
+    def test_connected(self):
+        self.assertEqual(set(self.collector.connected().values()), {"off"})
+        (self.sources / "jellyfin").mkdir()
+        self.navidrome(("sam", "a", "2026-07-16T10:00"))
+        self.collector.receive(b"reminder | 2026-07-16T12:05:00+01:00 | Post the parcel")
+        self.collector.said = self.collector.run()
+        states = self.collector.connected()
+        self.assertEqual([states[n] for n in ("music", "reminders", "sleep", "games")], ["on", "on", "off", "off"])
+        self.assertIn("no playback_reporting.db", states["watching"])
+
     def test_calendar_and_reminders(self):
         result = self.collector.receive(
             "event | 2026-07-15T18:00:00+01:00 | 2026-07-15T19:00:00+01:00 | No | Pub | quiz 🍺\n"

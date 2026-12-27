@@ -54,6 +54,11 @@
     <button id="edit" class="plain">Edit activities</button>
   </section>
 </main>
+<div id="day" hidden inert></div>
+<nav id="tabs" aria-label="Views">
+  <button data-tab="day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Day</button>
+  <button data-tab="log" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Log</button>
+</nav>
 <dialog id="catalogue" aria-labelledby="catalogue-title">
   <div class="head"><h2 id="catalogue-title"></h2><button class="plain" data-close>Done</button></div>
   <input id="search" type="search" autocomplete="off" enterkeyhint="search">
@@ -87,6 +92,7 @@
 <script src="/rules.js"></script>
 <script src="/merge.js"></script>
 <script src="/arrange.js"></script>
+<script src="/day.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
