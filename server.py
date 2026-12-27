@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from achievements import achievements
-from collect import Collector
+from collect import Collector, NotReady
 from stats import Stats
 from store import Conflict, Diary, is_list
 from trends import trends
@@ -32,6 +32,8 @@ FILES = {
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+    "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -43,7 +45,7 @@ PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manif
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/map.js", "/achievements.js",
            "/sw.js", "/worker"}
 
 
@@ -84,7 +86,8 @@ def page_file(path, version):
 
 def worker_script(version):
     """sw.js, stamped with the version and the addresses of the files to keep."""
-    page = [path if path == "/" else f"{path}?v={version}" for path in FILES if not path.startswith("/login")]
+    page = [path if path == "/" else f"{path}?v={version}" for path in FILES
+            if not path.startswith("/login") and path != "/world.json"]  # the map needs a connection anyway
     stamp = f'const VERSION = "{version}";\nconst PAGE = {json.dumps(page)};\n'
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
@@ -196,6 +199,13 @@ def make_handler(diary, password="", collector=None):
             # /sw.js is its first address, still asked for by devices that started with it.
             if url.path in ("/worker", "/sw.js"):
                 return self.reply(200, worker_script(page_version()), "text/javascript; charset=utf-8")
+            if url.path == "/api/map":  # outside the lock, because Dawarich can be slow
+                try:
+                    if not collector:
+                        raise NotReady("it isn't set up")
+                    return self.reply(200, collector.map(parse_day(query["from"]), parse_day(query["to"])))
+                except NotReady as error:
+                    return self.reply(200, {"problem": str(error)})
             with lock:
                 if url.path == "/api/offline":
                     return self.reply(200, offline_copy(diary, local_time(query.get("tz")), collector))

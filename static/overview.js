@@ -631,6 +631,7 @@ function renderOverview(trouble = "") {
       moodCard(data),
       extremes(data),
       tiles(data),
+      mapCard(data),
       goalsCard(data),
       ...data.groups.map((group, i) => bubbleCard(group, usual, !i && usual !== null)),
       rankedCard("places", "📍 Where you went", "", data.places.top, days),
