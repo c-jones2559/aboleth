@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""aboleth: a small web page for writing a markdown diary. Python standard library only."""
+
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+from datetime import date, datetime
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
+
+from store import Conflict, Diary
+
+STATIC = Path(__file__).parent / "static"
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/login": ("login.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icon.png": ("icon.png", "image/png"),
+    "/manifest.json": ("manifest.json", "application/manifest+json"),
+}
+PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/manifest.json"}
+MAX_BODY = 5_000_000
+
+
+def local_time(tz_name):
+    """The time where the person writing is, using the timezone their browser reports."""
+    try:
+        return datetime.now(ZoneInfo(tz_name))
+    except (KeyError, ValueError, OSError, TypeError):
+        return datetime.now().astimezone()
+
+
+def parse_day(text):
+    day = date.fromisoformat(text)
+    if day.isoformat() != text:
+        raise ValueError("Dates look like 2026-12-25.")
+    return day
+
+
+def clean_entry(data):
+    activities = data["activities"]
+    strings = [data[key] for key in ("version", "rating", "song", "text")]
+    if not isinstance(activities, dict) or not all(isinstance(s, str) for s in strings):
+        raise ValueError("That entry isn't in the right shape.")
+    for values in activities.values():
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ValueError("That entry isn't in the right shape.")
+    return data
+
+
+def make_handler(diary, password=""):
+    lock = threading.Lock()
+    login_lock = threading.Lock()
+    token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body, kind="application/json", headers=()):
+            if not isinstance(body, bytes):
+                body = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store" if kind == "application/json" else "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+            for name, value in headers:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def signed_in(self):
+            if not password:
+                return True
+            try:
+                cookie = SimpleCookie(self.headers.get("Cookie", "")).get("aboleth")
+            except CookieError:
+                return False
+            return bool(cookie) and hmac.compare_digest(cookie.value.encode(), token.encode())
+
+        def handle_safely(self, action):
+            try:
+                action()
+            except Conflict:
+                self.reply(409, {"error": "This day was changed somewhere else."})
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                self.reply(400, {"error": str(error) or "Bad request."})
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+            except OSError as error:
+                print(f"disk error: {error}", flush=True)
+                self.reply(500, {"error": "The server couldn't reach the diary folder."})
+
+        def do_GET(self):
+            self.handle_safely(self.get)
+
+        def do_POST(self):
+            self.handle_safely(self.post)
+
+        def get(self):
+            url = urlsplit(self.path)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path not in PUBLIC and not self.signed_in():
+                if url.path.startswith("/api/"):
+                    return self.reply(401, {"error": "Sign in again."})
+                return self.reply(303, b"", "text/plain", [("Location", "/login")])
+            if url.path in FILES:
+                name, kind = FILES[url.path]
+                return self.reply(200, (STATIC / name).read_bytes(), kind)
+            with lock:
+                if url.path == "/api/now":
+                    return self.reply(200, diary.now(local_time(query.get("tz"))))
+                if url.path == "/api/activities":
+                    return self.reply(200, diary.groups())
+                if url.path == "/api/entry":
+                    return self.reply(200, diary.read(parse_day(query["day"])))
+            self.reply(404, {"error": "Not found."})
+
+        def post(self):
+            # Browsers won't send this header from another site without asking first,
+            # so other pages can't write to the diary.
+            if self.headers.get("X-Aboleth") != "1":
+                return self.reply(403, {"error": "Missing header."})
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= MAX_BODY:
+                return self.reply(413, {"error": "That's too big to save."})
+            data = json.loads(self.rfile.read(length))
+            path = urlsplit(self.path).path
+
+            if path == "/api/login":
+                with login_lock:  # one guess at a time, one second each
+                    if not hmac.compare_digest(str(data["password"]).encode(), password.encode()):
+                        time.sleep(1)
+                        return self.reply(401, {"error": "Wrong password."})
+                cookie = f"aboleth={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
+                if self.headers.get("X-Forwarded-Proto") == "https":
+                    cookie += "; Secure"
+                return self.reply(200, {}, headers=[("Set-Cookie", cookie)])
+
+            if not self.signed_in():
+                return self.reply(401, {"error": "Sign in again."})
+            moment = local_time(data.get("tz"))
+            with lock:
+                if path == "/api/entry":
+                    return self.reply(200, diary.save(parse_day(data["day"]), clean_entry(data), moment))
+                if path == "/api/slept":
+                    diary.set_slept(moment, bool(data["slept"]))
+                    return self.reply(200, diary.now(moment))
+                if path == "/api/activities":
+                    diary.edit_activities(data["op"], data["group"], data.get("label", ""))
+                    return self.reply(200, diary.groups())
+            self.reply(404, {"error": "Not found."})
+
+    return Handler
+
+
+def main():
+    here = Path(__file__).parent
+    lat, lon = os.environ.get("ABOLETH_LAT"), os.environ.get("ABOLETH_LON")
+    location = (float(lat), float(lon)) if lat and lon else None
+    diary = Diary(os.environ.get("ABOLETH_DIARY") or here / "diary", location)
+    password = os.environ.get("ABOLETH_PASSWORD", "")
+    port = int(os.environ.get("ABOLETH_PORT") or 8420)
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password))
+    print(f"aboleth is on http://localhost:{port}, writing to {diary.root.resolve()}", flush=True)
+    if not password:
+        print("No ABOLETH_PASSWORD set: anyone who can reach this port can read the diary.", flush=True)
+    if not location:
+        print("No ABOLETH_LAT/ABOLETH_LON set: treating 06:00 as dawn.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

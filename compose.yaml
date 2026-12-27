@@ -1,0 +1,13 @@
+services:
+  aboleth:
+    build: .
+    restart: unless-stopped
+    user: "1000:1000" # your user and group id on the server, from the `id` command
+    ports:
+      - "8420:8420"
+    volumes:
+      - ./diary:/diary
+    environment:
+      ABOLETH_PASSWORD: "${ABOLETH_PASSWORD:-}"
+      ABOLETH_LAT: "${ABOLETH_LAT:-}"
+      ABOLETH_LON: "${ABOLETH_LON:-}"

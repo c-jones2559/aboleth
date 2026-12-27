@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="aboleth">
+<meta name="theme-color" content="#edf0ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121c1c" media="(prefers-color-scheme: dark)">
+<title>aboleth</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <button id="prev" class="arrow" aria-label="Previous day">‹</button>
+  <label class="day">
+    <h1 id="title">&nbsp;</h1>
+    <input id="picker" type="date" aria-label="Choose a day">
+  </label>
+  <button id="next" class="arrow" aria-label="Next day">›</button>
+  <p id="status" role="status"></p>
+  <p id="conflict" class="notice" hidden>
+    <span>This day was changed somewhere else.</span>
+    <button id="keep-mine">Keep what's on this screen</button>
+    <button id="take-theirs">Load the other version</button>
+  </p>
+</header>
+
+<div id="notices">
+  <p id="night" class="notice" hidden><span></span> <button></button></p>
+  <p id="away" class="notice" hidden><button>Go to today</button></p>
+  <p id="problem" class="notice" hidden><span></span> <button>Try again</button></p>
+</div>
+
+<main id="main" inert>
+  <section class="write">
+    <fieldset class="rating">
+      <legend>Rating</legend>
+      <div id="rating"></div>
+    </fieldset>
+    <div class="grow"><textarea id="text" aria-label="Diary entry" placeholder="What happened today?"></textarea></div>
+    <label class="song"><span>Song</span><input id="song" autocomplete="off" enterkeyhint="done"></label>
+  </section>
+  <section class="tap" aria-label="Activities">
+    <div id="groups"></div>
+    <button id="edit" class="plain">Edit activities</button>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
