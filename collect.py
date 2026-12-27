@@ -5,8 +5,10 @@ Every source is optional and gets its own markdown file in the day's folder, nev
 Run this file by itself to check which sources are working. Python standard library only.
 """
 
+import base64
 import bisect
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ElementTree
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +34,8 @@ FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "pl
          "weather")
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 UNNAMED = "Unnamed place"
+RECENT_EVENTS = 31 * 86400  # how far back a changed calendar is looked at straight away
+LOCKED_OUT = 6 * 3600  # how long to leave Nextcloud alone after it refuses the password
 
 WEATHER = {
     0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
@@ -45,6 +50,10 @@ WEATHER = {
 
 class NotReady(Exception):
     """A source can't be read right now, with the reason in words."""
+
+
+class Refused(NotReady):
+    """The password is wrong, so trying again soon won't help."""
 
 
 # ---------- small helpers ----------
@@ -309,6 +318,188 @@ def weather_days(location, zone_name):
     return {day: {name: daily[name][i] for name in names} for i, day in enumerate(daily.get("time", []))}
 
 
+# ---------- Nextcloud calendars ----------
+
+XML = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "cs": "http://calendarserver.org/ns/"}
+
+
+class Nextcloud:
+    """Reads calendars over CalDAV. Nothing here can change them."""
+
+    def __init__(self, url, user, password, zone):
+        url = url if "://" in url else f"https://{url}"
+        # People paste the address of whatever page they had open.
+        self.url = re.split(r"/(?:index\.php|remote\.php|apps|login|settings)(?=[/?#]|$)", url)[0].rstrip("/")
+        self.key = base64.b64encode(f"{user}:{password}".encode()).decode()
+        self.zone = zone
+
+    def ask(self, method, path, depth, tag, body):
+        """The parsed XML reply. `path` is relative to the address, or starts with / if Nextcloud gave it."""
+        attributes = " ".join(f'xmlns:{short}="{name}"' for short, name in XML.items())
+        try:
+            # Only ever the host in NEXTCLOUD_URL, since the password goes with it.
+            address = self.url + path if path == "/remote.php/dav/" else \
+                "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(self.url)) + path
+            request = urllib.request.Request(address, f"<{tag} {attributes}>{body}</{tag}>".encode(), {
+                "User-Agent": "aboleth", "Authorization": f"Basic {self.key}", "Depth": str(depth),
+                "Content-Type": "application/xml; charset=utf-8",
+                # Without this, calendars it subscribes to are listed but come back empty.
+                "X-NC-CalDAV-Webcal-Caching": "On"}, method=method)
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                text = reply.read()
+            # Control characters that calendars can hold but XML can't.
+            return ElementTree.fromstring(re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", text))
+        except urllib.error.HTTPError as error:
+            moved = ": it sends people to another address, so put that one in NEXTCLOUD_URL"
+            hint = {301: moved, 302: moved, 307: moved, 308: moved,
+                    400: ": its trusted_domains has to include the address in NEXTCLOUD_URL",
+                    401: ": check NEXTCLOUD_USER, and that NEXTCLOUD_PASSWORD is an app password",
+                    403: ": something in front of it may be blocking aboleth",
+                    404: ": check NEXTCLOUD_URL", 405: ": check NEXTCLOUD_URL",
+                    429: ": too many tries, will try again", 503: ": it may be in maintenance mode"}
+            kind = Refused if error.code == 401 else NotReady
+            raise kind(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
+        except ElementTree.ParseError:
+            raise NotReady("that address isn't Nextcloud's; check NEXTCLOUD_URL") from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
+
+    def calendars(self):
+        """{path: {name, version, events, tasks}} for every calendar, and the person's own addresses.
+
+        The version changes whenever anything in the calendar does.
+        """
+        def look(path, depth, *names):
+            wanted = "".join(f"<{name}/>" for name in names)
+            return self.ask("PROPFIND", path, depth, "d:propfind", f"<d:prop>{wanted}</d:prop>")
+
+        me = look("/remote.php/dav/", 0, "d:current-user-principal").findtext(
+            ".//d:current-user-principal/d:href", "", XML)
+        if not me:
+            raise NotReady("it didn't say whose calendars these are; check NEXTCLOUD_USER")
+        home = look(me, 0, "c:calendar-home-set", "c:calendar-user-address-set")
+        path = home.findtext(".//c:calendar-home-set/d:href", "", XML)
+        if not path:
+            raise NotReady("it didn't say where the calendars are")
+        mine = {(e.text or "").strip().lower() for e in home.iterfind(".//c:calendar-user-address-set/d:href", XML)}
+        reply = look(path, 1, "d:resourcetype", "d:displayname", "cs:getctag", "c:supported-calendar-component-set")
+        found = {}
+        for item in reply.iterfind("d:response", XML):
+            href = item.findtext("d:href", "", XML)
+            if item.find(".//d:resourcetype/c:calendar", XML) is None:
+                continue  # the inbox, the bin and so on
+            kinds = {c.get("name") for c in item.iterfind(".//c:supported-calendar-component-set/c:comp", XML)}
+            name = clean(item.findtext(".//d:displayname", "", XML))
+            found[href] = {"name": name or href.rstrip("/").rpartition("/")[2],
+                           "version": item.findtext(".//cs:getctag", "", XML),
+                           "events": not kinds or "VEVENT" in kinds, "tasks": "VTODO" in kinds}
+        return found, mine
+
+    def _query(self, path, data, kind):
+        reply = self.ask("REPORT", path, 1, "c:calendar-query", f"<d:prop>{data}</d:prop><c:filter>"
+                         f'<c:comp-filter name="VCALENDAR">{kind}</c:comp-filter></c:filter>')
+        for text in reply.iterfind(".//c:calendar-data", XML):
+            yield from ical_items(text.text or "")
+
+    def events(self, path, start, end, mine=()):
+        """[(key, start, end, data)] for what happens between two times, each repeat on its own.
+
+        Nextcloud works out repeats, changed and cancelled dates and timezones itself, with `expand`.
+        """
+        # All-day events have no timezone, so ask for a little more and trim it here.
+        begin, until = (f"{datetime.fromtimestamp(moment, timezone.utc):%Y%m%dT%H%M%SZ}"
+                        for moment in (start - 172800, end + 172800))
+        span = f'start="{begin}" end="{until}"'
+        found = {}
+        for kind, item in self._query(path, f"<c:calendar-data><c:expand {span}/></c:calendar-data>",
+                                      f'<c:comp-filter name="VEVENT"><c:time-range {span}/></c:comp-filter>'):
+            try:
+                if kind != "VEVENT" or first(item, "STATUS").upper() == "CANCELLED" or any(
+                        params.get("PARTSTAT", "").upper() == "DECLINED" and who.strip().lower() in mine
+                        for params, who in item.get("ATTENDEE", ())):
+                    continue
+                began, all_day = ical_time(*item["DTSTART"][0], self.zone)
+                if "DTEND" in item:
+                    ended = ical_time(*item["DTEND"][0], self.zone)[0]
+                elif "DURATION" in item:
+                    ended = began + ical_length(first(item, "DURATION"))
+                else:
+                    ended = began + timedelta(days=1 if all_day else 0)
+                began, ended = began.timestamp(), max(began, ended).timestamp()
+            except (KeyError, ValueError, OverflowError):
+                continue  # one odd event mustn't hide the rest
+            if began < end and max(ended, began + 1) > start:
+                key = f"{path} {first(item, 'UID')} {began:.0f}"
+                found[key] = (key, began, ended, {"title": clean(ical_text(first(item, "SUMMARY"))) or "Untitled event",
+                                                  "all_day": all_day})
+        return list(found.values())
+
+    def tasks(self, path):
+        """[(id, when it was finished or None, whether it repeats, title)] for every task in a list."""
+        found = []
+        for kind, item in self._query(path, "<c:calendar-data/>", '<c:comp-filter name="VTODO"/>'):
+            if kind != "VTODO":
+                continue
+            done = None
+            try:
+                if "COMPLETED" in item and first(item, "STATUS").upper() in ("", "COMPLETED"):
+                    done = ical_time(*item["COMPLETED"][0], self.zone)[0].timestamp()
+            except (ValueError, OverflowError):
+                pass
+            found.append((first(item, "UID"), done, "RRULE" in item,
+                          clean(ical_text(first(item, "SUMMARY"))) or "Untitled task"))
+        return found
+
+
+def ical_items(text):
+    """(kind, {property: [(parameters, value)]}) for each event and task in a calendar file."""
+    inside, item = [], {}
+    for line in re.sub(r"\r?\n[ \t]", "", text).split("\n"):
+        parts = re.match(r'([\w-]+)((?:"[^"]*"|[^":])*):(.*)', line.rstrip("\r"), re.DOTALL)
+        if not parts:
+            continue
+        name, params, value = parts[1].upper(), parts[2], parts[3]
+        if name == "BEGIN":
+            inside.append(value.upper())
+            if value.upper() in ("VEVENT", "VTODO"):
+                item = {}
+        elif name == "END":
+            if inside and inside.pop() in ("VEVENT", "VTODO"):
+                yield value.upper(), item
+        elif inside and inside[-1] in ("VEVENT", "VTODO"):  # and not in an alarm inside one
+            item.setdefault(name, []).append((
+                {k.upper(): v.strip('"') for k, v in re.findall(r';([\w-]+)=("[^"]*"|[^;]*)', params)}, value))
+
+
+def first(item, name):
+    return item[name][0][1] if name in item else ""
+
+
+def ical_text(text):
+    return re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], text, flags=re.DOTALL)
+
+
+def ical_time(params, value, zone):
+    """The time, and whether it's only a date."""
+    if re.fullmatch(r"\d{8}", value):
+        return datetime.strptime(value, "%Y%m%d").replace(tzinfo=zone), True
+    moment = datetime.strptime(value.removesuffix("Z"), "%Y%m%dT%H%M%S")
+    if value.endswith("Z"):
+        return moment.replace(tzinfo=timezone.utc), False
+    try:
+        return moment.replace(tzinfo=ZoneInfo(params["TZID"])), False
+    except (KeyError, ValueError, OSError):
+        return moment.replace(tzinfo=zone), False
+
+
+def ical_length(text):
+    parts = re.fullmatch(r"\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", text)
+    if not parts:
+        raise ValueError(f"Can't read the length {text[:40]!r}")
+    weeks, days, hours, minutes, seconds = (int(n or 0) for n in parts.groups())
+    return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+
+
 # ---------- what the phone sends ----------
 
 ASLEEP = {"asleep", "core", "deep", "rem", "unspecified"}
@@ -529,6 +720,7 @@ class Collector:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.said = {}
+        self.locked_out = 0  # when Nextcloud last refused the password
 
     def _zone(self, setting, fallback):
         name = self.env.get(setting) or fallback
@@ -707,6 +899,14 @@ class Collector:
                 report["Dawarich"] = f"not working: {error}"
             except Exception as error:
                 report["Dawarich"] = f"not working: {type(error).__name__}: {error}"
+        if self._nextcloud():
+            try:
+                self._save_nextcloud()
+                report["Nextcloud"] = "working"
+            except NotReady as error:
+                report["Nextcloud"] = f"not working: {error}"
+            except Exception as error:
+                report["Nextcloud"] = f"not working: {type(error).__name__}: {error}"
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -803,6 +1003,142 @@ class Collector:
             if changed:
                 first = self.local(min(row[1] for row in changed)).date() - timedelta(days=1)
                 self._redo(db, first, ("places",))
+
+    def _nextcloud(self):
+        settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
+        return Nextcloud(*settings, self.zone) if all(settings) else None
+
+    def _leave_out(self, calendars):
+        """The paths of the calendars in NEXTCLOUD_LEAVE_OUT, and what's in it that isn't a calendar."""
+        left, out = self.env.get("NEXTCLOUD_LEAVE_OUT", ""), set()
+        for path, calendar in sorted(calendars.items(), key=lambda c: -len(c[1]["name"])):
+            # Not split at the commas, because a name can have one in it.
+            name = re.compile(rf"(?:^|(?<=,))\s*{re.escape(calendar['name'])}\s*(?=,|$)", re.IGNORECASE)
+            if name.search(self.env.get("NEXTCLOUD_LEAVE_OUT", "")):
+                out.add(path)
+                left = name.sub("", left)
+        return out, [clean(name) for name in left.split(",") if name.strip()]
+
+    def _first_day(self):
+        """The day the diary starts, which is as far back as calendars are read."""
+        for path in sorted(self.diary.root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/entry.md")):
+            try:
+                return date(*map(int, path.parts[-4:-1]))
+            except ValueError:
+                continue
+        return self.local(time.time()).date()
+
+    def _save_nextcloud(self):
+        """Look at calendars that changed: the last month straight away, and the years before once a day."""
+        now = time.time()
+        if now - self.locked_out < LOCKED_OUT:
+            # Nextcloud slows down everyone at an address that keeps getting passwords wrong.
+            raise NotReady("it refused the password. Check NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env, "
+                           "then restart aboleth")
+        nextcloud = self._nextcloud()
+        try:
+            calendars, mine = nextcloud.calendars()
+        except Refused:
+            self.locked_out = now
+            raise
+        out, _ = self._leave_out(calendars)
+        began = self._first_day()
+        with self.lock, closing(self._open()) as db, db:
+            state = self._note(db, "nextcloud")
+            if state is None:  # the phone's events give way to these, however old
+                state = {"calendars": {}}
+                db.execute("DELETE FROM notes WHERE name IN ('from calendar', 'from reminders')")
+            began = min(began, date.fromisoformat(state.get("from", began.isoformat())))  # it only moves back
+            if state.get("from") != began.isoformat():
+                self._redo(db, began, ("calendar", "reminders"))
+            for path in out:
+                self._swap_events(db, path, 0, float("inf"), [])
+                if db.execute("DELETE FROM events WHERE kind = 'nextcloud task' AND substr(key, 1, ?) = ?",
+                              (len(path) + 1, path + " ")).rowcount:
+                    self._redo(db, began, ("reminders",))
+                state["calendars"].pop(path, None)
+            state.update({"from": began.isoformat(), "until": now})
+            self._set_note(db, "nextcloud", state)
+        trouble = []
+        for path, calendar in calendars.items():
+            if path in out:
+                continue
+            known = state["calendars"].setdefault(path, {})
+            try:
+                if calendar["events"]:
+                    self._save_calendar(nextcloud, path, calendar["version"], known, began, mine)
+                if calendar["tasks"] and self._wants_tasks() and (
+                        not calendar["version"] or known.get("tasks") != calendar["version"]):
+                    self._save_tasks(path, nextcloud.tasks(path))
+                    known["tasks"] = calendar["version"]
+            except NotReady as error:
+                trouble.append(f"{calendar['name']}: {error}")
+            with self.lock, closing(self._open()) as db, db:
+                self._set_note(db, "nextcloud", state)
+        if trouble:
+            raise NotReady("; ".join(trouble))
+
+    def _wants_tasks(self):
+        return self.env.get("NEXTCLOUD_TASKS", "").lower() in ("yes", "true", "1", "on")
+
+    def _save_calendar(self, nextcloud, path, version, known, began, mine):
+        now = time.time()
+        recent = now - RECENT_EVENTS
+        if not version or known.get("version") != version or known.get("until", 0) < now + 86400:
+            ahead = now + 8 * 86400  # so that a quiet calendar isn't asked again for a week
+            events = nextcloud.events(path, recent, ahead, mine)
+            with self.lock, closing(self._open()) as db, db:
+                self._swap_events(db, path, recent, ahead, events)
+            known.update(version=version, until=ahead)
+        walked = known.get("walked", {})
+        # The first time, when the diary turns out to start earlier, and when something has changed.
+        if walked.get("from", "9") <= began.isoformat() and (
+                (version and walked["version"] == version) or now - walked["at"] < 86400):
+            return
+        if now - known.get("failed", 0) < 3600:
+            return
+        end, start = recent, self.midnight(began)
+        known["failed"] = now  # until it has worked
+        while end > start:
+            begin = max(start, end - 365 * 86400)
+            events = nextcloud.events(path, begin, end, mine)
+            if events:  # a whole year going missing is more likely a mistake than a change
+                with self.lock, closing(self._open()) as db, db:
+                    self._swap_events(db, path, begin, end, events)
+            end = begin
+        del known["failed"]
+        known["walked"] = {"version": version, "from": began.isoformat(), "at": now}
+
+    def _swap_events(self, db, path, start, end, events):
+        """Swap what's known about a stretch of one calendar for what Nextcloud says now."""
+        inside = ("FROM events WHERE kind = 'nextcloud event' AND substr(key, 1, ?) = ? "
+                  "AND start < ? AND max(end, start + 1) > ?")
+        which = (len(path) + 1, path + " ", end, start)
+        before = set(db.execute(f"SELECT start, end, data {inside}", which))
+        db.execute(f"DELETE {inside}", which)
+        for key, began, ended, data in events:
+            self._add(db, "nextcloud event", key, began, ended, data)
+        changed = before ^ set(db.execute(f"SELECT start, end, data {inside}", which))
+        if changed:
+            self._redo(db, self.local(min(row[0] for row in changed)).date() - timedelta(days=1), ("calendar",))
+
+    def _save_tasks(self, path, tasks):
+        """Note what's finished. Tasks that are gone stay, because clearing finished ones is normal."""
+        with self.lock, closing(self._open()) as db, db:
+            for uid, done, repeats, title in tasks:
+                key = f"{path} {uid} "
+                old = {k: (s, d) for k, s, d in db.execute(
+                    "SELECT key, start, data FROM events WHERE kind = 'nextcloud task' AND substr(key, 1, ?) = ?",
+                    (len(key), key))}
+                new = {f"{key}{done:.0f}": (done, json.dumps({"title": title}, ensure_ascii=False))} if done else {}
+                if repeats:
+                    new = {**old, **new}
+                if new != old:
+                    db.executemany("DELETE FROM events WHERE kind = 'nextcloud task' AND key = ?", [(k,) for k in old])
+                    for name, (moment, data) in new.items():
+                        self._add(db, "nextcloud task", name, moment, moment, json.loads(data))
+                    first_change = min(moment for moment, _ in [*old.values(), *new.values()])
+                    self._redo(db, self.local(first_change).date() - timedelta(days=1), ("reminders",))
 
     def _save_steam(self, db, games):
         """Steam only gives totals, so what was played is the change since last time."""
@@ -1038,24 +1374,49 @@ class Collector:
         return points
 
     def _calendar(self, db, since):
-        days = {}
-        for start, end, data in self._events(db, "event", since):
+        days, today = {}, self.local(time.time()).date()
+
+        def put(day, order, line):
+            days.setdefault(day, set()).add((order, line))  # the same event can be in two calendars
+
+        state = self._note(db, "nextcloud", {"from": "0001-01-01", "until": float("-inf")})
+        began = date.fromisoformat(state["from"])
+        # The phone has the same calendars as Nextcloud, so it only counts from when that was turned off.
+        turned_off = float("inf") if self._nextcloud() and "calendars" in state else state["until"]
+        events = [e for e in self._events(db, "event", since) if e[0] >= turned_off]
+        for start, end, data in self._events(db, "nextcloud event", since) + events:
             if data["all_day"]:
                 day, last = self.local(start).date(), self.local(max(start, end - 1)).date()
-                last = min(last, day + timedelta(days=366))
-                while day <= last:
-                    days.setdefault(day, []).append((0, f"- all day: {data['title']}"))
-                    day += timedelta(days=1)
-            else:
-                days.setdefault(self.day_of(start), []).append(
-                    (start, f"- {self.clock(start)} to {self.clock(end)} {data['title']}"))
+                for n in range((min(last, today) - max(day, began)).days + 1):
+                    put(max(day, began) + timedelta(days=n), 0, f"- all day: {data['title']}")
+                continue
+            day = self.day_of(start)
+            if end - start < 86400:  # one that runs past midnight stays with the day it began
+                until = f" to {self.clock(end)}" if end > start else ""
+                put(day, start, f"- {self.clock(start)}{until} {data['title']}")
+                continue
+            day = max(day, began)
+            while day <= today and (begins := self.day_start(day)) < end:
+                ends = self.day_start(day + timedelta(days=1))
+                if start <= begins and end >= ends:
+                    put(day, 0, f"- all day: {data['title']}")
+                else:
+                    put(day, max(start, begins), f"- {self.clock(max(start, begins))} to "
+                        f"{self.clock(min(end, ends))} {data['title']}")
+                day += timedelta(days=1)
         return {day: document({"day": day.isoformat(), "source": "Calendar", "events": len(rows)},
-                              [line for _, line in sorted(rows)]) for day, rows in days.items()}
+                              [line for _, line in sorted(rows)]) for day, rows in days.items() if day >= began}
 
     def _reminders(self, db, since):
-        return {day: document({"day": day.isoformat(), "source": "Reminders", "finished": len(rows)},
-                              [f"- {self.clock(start)} {data['title']}" for start, _, data in rows])
-                for day, rows in self._by_day(self._events(db, "reminder", since)).items()}
+        began = self._note(db, "nextcloud", {"from": "0001-01-01"})["from"]
+        rows = [(start, data["title"]) for start, _, data in self._events(db, "nextcloud task", since)
+                if self.day_of(start).isoformat() >= began]
+        rows += [(start, data["title"]) for start, _, data in self._events(db, "reminder", since)]
+        # A list that the phone and Nextcloud share sends each one twice.
+        rows = sorted({(int(start // 60), title): (start, title) for start, title in rows}.values())
+        return {day: document({"day": day.isoformat(), "source": "Reminders", "finished": len(done)},
+                              [f"- {self.clock(start)} {title}" for start, title in done])
+                for day, done in self._by_day(rows).items()}
 
     def _weather(self, db, since):
         pages = {}
@@ -1098,6 +1459,8 @@ class Collector:
             "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
             "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
             "weather": state("Weather", bool(self.diary.location)),
+            **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
+            **({"reminders": "on"} if self._nextcloud() and "nextcloud task" in kinds else {}),
         }
 
     def check(self):
@@ -1148,6 +1511,23 @@ class Collector:
             attempt("Dawarich", try_dawarich)
         else:
             report["Dawarich"] = "off: no DAWARICH_KEY in .env"
+        nextcloud = self._nextcloud()
+        if nextcloud:
+            def try_nextcloud():
+                calendars, _ = nextcloud.calendars()
+                out, unknown = self._leave_out(calendars)
+                used = [c["name"] for path, c in calendars.items() if path not in out]
+                for path in calendars.keys() - out:
+                    if calendars[path]["events"]:
+                        nextcloud.events(path, time.time() - 86400, time.time())
+                        break
+                return "; ".join(filter(None, [
+                    f"working, {len(used)} calendars: {', '.join(used)}",
+                    out and f"left out: {', '.join(sorted(calendars[path]['name'] for path in out))}",
+                    unknown and f"NEXTCLOUD_LEAVE_OUT has {', '.join(unknown)}, which isn't the name of a calendar"]))
+            attempt("Nextcloud", try_nextcloud)
+        else:
+            report["Nextcloud"] = "off: needs NEXTCLOUD_URL, NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env"
         if self.diary.location:
             attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
         else:
