@@ -35,6 +35,7 @@ FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "pl
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 UNNAMED = "Unnamed place"
 RECENT_EVENTS = 31 * 86400  # how far back a changed calendar is looked at straight away
+SAME_TASK = 600  # seconds between two apps noting that the same thing was finished
 LOCKED_OUT = 6 * 3600  # how long to leave Nextcloud alone after it refuses the password
 
 WEATHER = {
@@ -99,8 +100,10 @@ def fetch_json(url, params, headers=(), hints=()):
         hint = {401: ": check the key, it may have run out", 403: ": check the key and what it's allowed to do", 429: ": too busy, will try again",
                 **dict(hints)}
         raise NotReady(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
-    except (OSError, ValueError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
+    except ValueError:
+        raise NotReady("what answered wasn't it; check the address") from None
 
 
 # ---------- databases that belong to other apps ----------
@@ -316,6 +319,32 @@ def weather_days(location, zone_name):
         "daily": ",".join(names), "timezone": zone_name, "past_days": REDO_DAYS, "forecast_days": 1})
     daily = reply.get("daily", {})
     return {day: {name: daily[name][i] for name in names} for i, day in enumerate(daily.get("time", []))}
+
+
+def vikunja_tasks(url, key, since):
+    """[(id, when it was last finished or None, whether it repeats, title)] for tasks changed since a time."""
+    url = url if "://" in url else f"https://{url}"
+    # People paste the address of whatever page they had open.
+    url = re.split(r"/(?:api|projects|tasks|labels|teams|filters|login|user)(?=[/?#]|$)", url)[0].rstrip("/")
+    found, page, pages = {}, 1, 1
+    while page <= pages:
+        reply = fetch_json(f"{url}/api/v2/tasks", {
+            "filter": f"updated >= {datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+            "sort_by": "id", "page": page}, {"Authorization": f"Bearer {key}"}, {
+            401: ": check VIKUNJA_KEY; it may have run out, or not be allowed to read all tasks",
+            404: ": check VIKUNJA_URL, and that Vikunja is 2.4 or newer"})
+        try:
+            pages = reply["total_pages"]
+            for task in reply["items"] or []:
+                # A repeating task is open again as soon as it's finished, but keeps the time. The year 1 is never.
+                done = task["done_at"] or ""
+                found[task["id"]] = (task["id"], None if done.startswith("0001") or not done else read_time(done),
+                                     bool(task["repeat_after"] or task["repeat_mode"]),
+                                     clean(task["title"]) or "Untitled task")
+        except (KeyError, ValueError, TypeError):
+            raise NotReady("its answer has changed shape, so aboleth needs updating") from None
+        page += 1
+    return list(found.values())
 
 
 # ---------- Nextcloud calendars ----------
@@ -907,6 +936,14 @@ class Collector:
                 report["Nextcloud"] = f"not working: {error}"
             except Exception as error:
                 report["Nextcloud"] = f"not working: {type(error).__name__}: {error}"
+        if self._vikunja():
+            try:
+                self._save_vikunja()
+                report["Vikunja"] = "working"
+            except NotReady as error:
+                report["Vikunja"] = f"not working: {error}"
+            except Exception as error:
+                report["Vikunja"] = f"not working: {type(error).__name__}: {error}"
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -1139,6 +1176,41 @@ class Collector:
                         self._add(db, "nextcloud task", name, moment, moment, json.loads(data))
                     first_change = min(moment for moment, _ in [*old.values(), *new.values()])
                     self._redo(db, self.local(first_change).date() - timedelta(days=1), ("reminders",))
+
+    def _vikunja(self):
+        settings = self.env.get("VIKUNJA_URL"), self.env.get("VIKUNJA_KEY")
+        return settings if all(settings) else None
+
+    def _save_vikunja(self):
+        """Note what's finished, from the tasks that changed lately, and from all of them once a day.
+
+        Vikunja only knows the last time a repeating task was finished, so the times before are kept
+        here. Tasks that are gone stay too, because deleting finished ones is normal.
+        """
+        now = time.time()
+        with self.lock, closing(self._open()) as db:
+            state = self._note(db, "vikunja", {"all": 0, "last": 0})
+        # All of them, for the ones that turn up without changing, such as when a project gets shared.
+        everything = now - state["all"] >= 86400
+        # The day's overlap is in case its clock is different.
+        tasks = vikunja_tasks(*self._vikunja(), 0 if everything else state["last"] - 86400)
+        began = min(self._first_day().isoformat(), state.get("from", "9"))  # it only moves back
+        with self.lock, closing(self._open()) as db, db:
+            if state.get("from") != began:
+                self._redo(db, date.fromisoformat(began), ("reminders",))
+            for number, done, repeats, title in tasks:
+                old = {k: (s, json.loads(d)) for k, s, d in db.execute(
+                    "SELECT key, start, data FROM events WHERE kind = 'vikunja task' AND key >= ? AND key < ?",
+                    (f"{number} ", f"{number}!"))}  # "!" is what comes after a space
+                new = {f"{number} {done:.0f}": (done, {"title": title, "repeats": repeats})} if done else {}
+                new.update({k: row for k, row in old.items() if row[1]["repeats"]})
+                if new != old:
+                    db.executemany("DELETE FROM events WHERE kind = 'vikunja task' AND key = ?", [(k,) for k in old])
+                    for key, (moment, data) in new.items():
+                        self._add(db, "vikunja task", key, moment, moment, data)
+                    first_change = min(moment for moment, _ in [*old.values(), *new.values()])
+                    self._redo(db, self.local(first_change).date() - timedelta(days=1), ("reminders",))
+            self._set_note(db, "vikunja", {"all": now if everything else state["all"], "last": now, "from": began})
 
     def _save_steam(self, db, games):
         """Steam only gives totals, so what was played is the change since last time."""
@@ -1408,12 +1480,18 @@ class Collector:
                               [line for _, line in sorted(rows)]) for day, rows in days.items() if day >= began}
 
     def _reminders(self, db, since):
-        began = self._note(db, "nextcloud", {"from": "0001-01-01"})["from"]
-        rows = [(start, data["title"]) for start, _, data in self._events(db, "nextcloud task", since)
-                if self.day_of(start).isoformat() >= began]
-        rows += [(start, data["title"]) for start, _, data in self._events(db, "reminder", since)]
-        # A list that the phone and Nextcloud share sends each one twice.
-        rows = sorted({(int(start // 60), title): (start, title) for start, title in rows}.values())
+        rows, seen = [], {}
+        for app, kind in (("vikunja", "vikunja task"), ("nextcloud", "nextcloud task"), ("", "reminder")):
+            began = (self._note(db, app) or {}).get("from", "")
+            # A list that two of them share sends each one twice.
+            new = {(int(start // 60), data["title"]): (start, data["title"])
+                   for start, _, data in self._events(db, kind, since)
+                   if self.day_of(start).isoformat() >= began
+                   and all(abs(start - other) > SAME_TASK for other in seen.get(data["title"].lower(), ()))}
+            for start, title in new.values():
+                seen.setdefault(title.lower(), []).append(start)
+            rows += new.values()
+        rows.sort()
         return {day: document({"day": day.isoformat(), "source": "Reminders", "finished": len(done)},
                               [f"- {self.clock(start)} {title}" for start, title in done])
                 for day, done in self._by_day(rows).items()}
@@ -1461,6 +1539,7 @@ class Collector:
             "weather": state("Weather", bool(self.diary.location)),
             **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
             **({"reminders": "on"} if self._nextcloud() and "nextcloud task" in kinds else {}),
+            **({"reminders": state("Vikunja", True)} if self._vikunja() else {}),
         }
 
     def check(self):
@@ -1528,6 +1607,12 @@ class Collector:
             attempt("Nextcloud", try_nextcloud)
         else:
             report["Nextcloud"] = "off: needs NEXTCLOUD_URL, NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env"
+        if self._vikunja():
+            attempt("Vikunja", lambda: "working, {} tasks finished in the last week".format(sum(
+                1 for task in vikunja_tasks(*self._vikunja(), time.time() - 7 * 86400)
+                if task[1] and task[1] >= time.time() - 7 * 86400)))
+        else:
+            report["Vikunja"] = "off: needs VIKUNJA_URL and VIKUNJA_KEY in .env"
         if self.diary.location:
             attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
         else:
