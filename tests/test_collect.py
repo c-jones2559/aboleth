@@ -853,6 +853,18 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.collector.run()
         self.assertIn("lowest: 65\naverage: 68\nhighest: 72\nreadings: 2\n", self.file(15, "heart"))
 
+    def test_nights_without_a_watch(self):
+        """Time in bed only counts on the nights when nothing knew about sleep."""
+        hour = 3600
+        rows = [(0, 8 * hour, {"stage": "in bed"}), (hour, 7 * hour, {"stage": "core"}),
+                (24 * hour, 27 * hour, {"stage": "in bed"}), (27.5 * hour, 31 * hour, {"stage": "in bed"})]
+        self.assertEqual([block[:3] for block in collect.sleep_blocks(rows)],
+                         [(hour, 7 * hour, 6 * hour), (24 * hour, 31 * hour, 6.5 * hour)])
+
+    def test_a_garmin_watch_goes_first(self):
+        rows = [(0, 100, {"qty": 500, "source": "iPhone"}), (0, 100, {"qty": 90, "source": "Connect"})]
+        self.assertEqual(sum(qty for _, qty in collect.count_steps(rows)), 90)
+
     def test_steps_match_a_slow_count(self):
         random = __import__("random").Random(1)
         rows = []
