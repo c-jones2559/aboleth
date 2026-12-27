@@ -312,7 +312,7 @@ function showStatus() {
   if (storageFull) text = "This device is out of space, so keep this page open until it says saved.";
   else if (problem) text = `Not saved: ${problem}`;
   else if (drafts.has(entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
-  else if (entry?.version && !overviewing() && !trending()) text = "Saved";
+  else if (entry?.version && !overviewing() && !dayless()) text = "Saved";
   setStatus([text, others].filter(Boolean).join(" · "));
 }
 
@@ -410,6 +410,7 @@ async function refresh() {
   showStatus();
   if (overviewing()) fetchOverview();
   if (trending()) fetchTrends();
+  if (asking()) checkAsk();
   checkAchievements();
 }
 
@@ -492,12 +493,14 @@ function setStatus(text) {
   $("status").textContent = text;
 }
 
+const dayless = () => trending() || asking(); // the tabs that aren't about one day or period
+
 // The title and arrows, which are for a day, or for a whole week, month or year on the Overview tab.
 function renderHead() {
   const whole = overviewing();
-  $("notices").hidden = (whole || trending()) && Boolean(entry);
-  for (const id of ["prev", "next"]) $(id).classList.toggle("unused", trending());
-  $("picker").hidden = trending();
+  $("notices").hidden = (whole || dayless()) && Boolean(entry);
+  for (const id of ["prev", "next"]) $(id).classList.toggle("unused", dayless());
+  $("picker").hidden = dayless();
   $("prev").setAttribute("aria-label", `Previous ${whole ? period.span : "day"}`);
   $("next").setAttribute("aria-label", `Next ${whole ? period.span : "day"}`);
   $("next").disabled = whole && range().to >= now.day;
@@ -506,8 +509,8 @@ function renderHead() {
     $("picker").value = period.day;
     return;
   }
-  if (trending()) {
-    $("title").textContent = "Trends";
+  if (dayless()) {
+    $("title").textContent = trending() ? "Trends" : "Ask";
     return;
   }
   if (!entry) return;
@@ -1191,5 +1194,6 @@ setUpTimeline();
 recallFacts();
 recallOverviews();
 recallTrends();
+setUpAsk();
 recallAchievements();
 start();

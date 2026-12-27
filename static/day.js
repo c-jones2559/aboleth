@@ -460,6 +460,7 @@ function showTab(name) {
   $("day").hidden = name !== "day";
   $("overview").hidden = name !== "overview";
   $("trends").hidden = name !== "trends";
+  $("ask").hidden = name !== "ask";
   $("main").hidden = name !== "log";
   for (const button of $("tabs").children) {
     if (button.dataset.tab === name) button.setAttribute("aria-current", "page");
@@ -467,6 +468,7 @@ function showTab(name) {
   }
   if (name === "overview") enterOverview();
   else if (name === "trends") enterTrends();
+  else if (name === "ask") enterAsk();
   else {
     renderHead();
     renderDay();

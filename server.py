@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from achievements import achievements
+from ask import Asker, Helper
 from collect import Collector, NotReady
 from stats import Stats
 from status import Status
@@ -35,6 +36,7 @@ FILES = {
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
+    "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
@@ -51,7 +53,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/map.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -159,11 +161,12 @@ def edit_timeline(timeline, data):
         raise ValueError("Unknown change.")
 
 
-def make_handler(diary, password="", collector=None):
+def make_handler(diary, password="", collector=None, claude=None):
     lock = threading.Lock()
     stats = Stats(diary)
     status = Status(stats, collector)
     timeline = Timeline(diary.root)
+    asker = Asker(diary, stats, claude, lock)
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 
@@ -242,6 +245,8 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(200, collector.map(parse_day(query["from"]), parse_day(query["to"])))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
+            if url.path == "/api/ask":  # also outside the lock, because Asker holds it while it searches
+                return self.reply(200, asker.result(query["id"]) if "id" in query else {"ready": asker.ready()})
             if url.path == "/monzo/callback":
                 ours = collector and collector.monzo.finish(query)
                 return self.reply(303, b"", "text/plain", [("Location", "/monzo" if ours else "/monzo?expired")])
@@ -319,6 +324,10 @@ def make_handler(diary, password="", collector=None):
                 collector.monzo.disconnect()
                 return self.reply(200, collector.monzo.status())
             moment = local_time(data.get("tz"))
+            if path == "/api/ask":
+                with lock:
+                    today = date.fromisoformat(diary.now(moment)["day"])
+                return self.reply(200, {"id": asker.start(data["question"], data.get("earlier", []), today)})
             with lock:
                 if path == "/api/entry":
                     return self.reply(200, diary.save(parse_day(data["day"]), clean_entry(data), moment))
@@ -343,8 +352,9 @@ def main():
     diary = Diary.from_env(os.environ)
     collector = Collector(diary, os.environ)
     password = os.environ.get("ABOLETH_PASSWORD", "")
+    claude = Helper(Path(os.environ.get("ABOLETH_LINK") or Path(__file__).parent / "link") / "claude.sock")
     port = int(os.environ.get("ABOLETH_PORT") or 8721)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password, collector))
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password, collector, claude))
     print(f"aboleth is on http://localhost:{port}, writing to {diary.root.resolve()}", flush=True)
     if not password:
         print("No ABOLETH_PASSWORD set: anyone who can reach this port can read the diary.", flush=True)
