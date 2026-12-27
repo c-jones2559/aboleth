@@ -11,12 +11,14 @@ from pathlib import Path
 
 RESERVED = {"day", "written", "updated", "rating", "song"}
 FALLBACK_DAWN = time(6, 0)
+GOALS = "goals"  # the group in activities.md that is ticked daily and keeps streaks
 
 DEFAULT_ACTIVITIES = """\
 # Activities
 
 The things you can tap on the diary page. Edit this file or use the page.
-An emoji at the start of a line becomes the icon.
+An emoji at the start of a line becomes the icon. A ### heading makes a smaller group inside a
+group. After a name, (aka Al, Lex) adds other names for it and (hidden) keeps it off the page.
 
 ## People
 
@@ -31,6 +33,8 @@ An emoji at the start of a line becomes the icon.
 - 🛒 shopping
 - 💼 work
 - 🛋️ rest
+
+## Goals
 """
 
 
@@ -109,6 +113,57 @@ def split_document(text):
             current = match.group(1).strip()
         fields.setdefault(current, []).append(line)
     return fields, "\n".join(lines[end + 1:]).strip("\n")
+
+
+# What can follow a name in activities.md, in any order:
+#   (aka Al, Lex)              other names for the same thing
+#   (hidden)                   kept in the catalogue but off the page
+#   [12 days to 2026-01-14]    goals only: a streak brought from another app
+_NOTE = re.compile(r"\s*(?:\((hidden)\)|\(aka ([^()]*)\)|\[(\d+) days? to (\d{4}-\d\d-\d\d)\])\s*$")
+_ITEM_LINE = re.compile(r"\s*[-*]\s+\S")
+
+
+def parse_item(line):
+    label = line.strip()[1:].strip()
+    item = {"icon": "", "name": "", "aliases": [], "hidden": False, "carried": None}
+    while match := _NOTE.search(label):
+        if not label[:match.start()].strip():
+            break
+        label = label[:match.start()]
+        if match[1]:
+            item["hidden"] = True
+        elif match[2] is not None:
+            item["aliases"] = [a.strip() for a in match[2].split(",") if a.strip()]
+        else:
+            item["carried"] = f"{match[3]} days to {match[4]}"
+    head, _, tail = label.partition(" ")
+    if tail and ord(max(head)) > 0x2000 and not any(c.isalpha() for c in head):
+        item["icon"], label = head, tail
+    item["name"] = label.strip()
+    return item
+
+
+def format_item(item):
+    parts = ["-", item["icon"], item["name"]]
+    if item["aliases"]:
+        parts.append(f"(aka {', '.join(item['aliases'])})")
+    if item["hidden"]:
+        parts.append("(hidden)")
+    if item["carried"]:
+        parts.append(f"[{item['carried']}]")
+    return " ".join(part for part in parts if part)
+
+
+def resolver(items):
+    """A function that swaps aliases for the real names in a list, dropping repeats."""
+    names = {item["name"] for item in items}
+    table = {}
+    for item in items:
+        for alias in item["aliases"]:
+            table.setdefault(alias.lower(), item["name"])
+    table.update((name.lower(), name) for name in names)
+    return lambda found: list(dict.fromkeys(
+        name if name in names else table.get(name.lower(), name) for name in found))
 
 
 def group_key(name):
@@ -201,63 +256,186 @@ class Diary:
     def _activity_lines(self):
         return self.activities_path.read_text(encoding="utf-8").split("\n")
 
-    @staticmethod
-    def _parse_activity(line):
-        label = line.strip()[1:].strip()
-        head, _, tail = label.partition(" ")
-        if tail and ord(max(head)) > 0x2000 and not any(c.isalpha() for c in head):
-            return {"icon": head, "name": tail.strip()}
-        return {"icon": "", "name": label}
-
     def groups(self):
-        groups = []
-        for line in self._activity_lines():
-            if line.startswith("## "):
-                name = line[3:].strip()
-                key = group_key(name)
-                if key and key not in RESERVED:
-                    groups.append({"name": name, "key": key, "items": []})
-            elif re.match(r"\s*[-*]\s+\S", line) and groups:
-                groups[-1]["items"].append(self._parse_activity(line))
-        return groups
+        return self._read_groups(self._activity_lines())
 
-    def edit_activities(self, op, group, label=""):
-        group, label = (" ".join(str(v).split()) for v in (group, label))
+    @staticmethod
+    def _read_groups(lines):
+        """`## ` headings are groups, and `### ` headings divide a group into sections."""
+        groups, section = [], ""
+        for line in lines:
+            if line.startswith("## "):
+                name, section = line[3:].strip(), ""
+                key = group_key(name)
+                groups.append({"name": name, "key": key, "sections": [], "items": []})
+            elif not groups:
+                continue
+            elif line.startswith("### "):
+                section = line[4:].strip()
+                if section and section not in groups[-1]["sections"]:
+                    groups[-1]["sections"].append(section)
+            elif _ITEM_LINE.match(line):
+                groups[-1]["items"].append({**parse_item(line), "section": section})
+        return [g for g in groups if g["key"] and g["key"] not in RESERVED]
+
+    @staticmethod
+    def _bounds(lines, key):
+        start = next((i for i, line in enumerate(lines)
+                      if line.startswith("## ") and group_key(line[3:]) == key), None)
+        if start is None:
+            return None, None
+        return start, next((i for i in range(start + 1, len(lines))
+                            if lines[i].startswith("## ")), len(lines))
+
+    def _insert(self, lines, key, section, text):
+        """Put an item at the end of a section, or of the part above the sections."""
+        start, end = self._bounds(lines, key)
+        if start is None:
+            raise ValueError("That group no longer exists.")
+        if section:
+            start = next((i for i in range(start + 1, end)
+                          if lines[i].startswith("### ") and lines[i][4:].strip() == section), None)
+            if start is None:
+                raise ValueError("That section no longer exists.")
+        end = next((i for i in range(start + 1, end) if lines[i].startswith("### ")), end)
+        last = max((i for i in range(start + 1, end) if _ITEM_LINE.match(lines[i])), default=start)
+        lines.insert(last + 1, text)
+
+    @staticmethod
+    def _check_free(items, wanted, but=None):
+        """Two things in one group can't answer to the same name."""
+        for item in items:
+            taken = {n.lower() for n in (item["name"], *item["aliases"])}
+            clash = next((n for n in wanted if n.lower() in taken), None)
+            if clash and item["name"] != but:
+                raise ValueError(f"{clash} is already used by {item['name']}.")
+
+    def edit_activities(self, op, group, label="", section="", item=None):
+        group, label, section = (" ".join(str(v).split()) for v in (group, label, section))
         key = group_key(group)
         if not key or key in RESERVED:
             raise ValueError("That group name can't be used.")
         lines = self._activity_lines()
-        start = next((i for i, line in enumerate(lines)
-                      if line.startswith("## ") and group_key(line[3:]) == key), None)
-        if op == "add_group":
-            if start is None:
-                while lines and not lines[-1].strip():
-                    lines.pop()
-                lines += ["", f"## {group}", ""]
-        else:
-            if start is None:
-                raise ValueError("That group no longer exists.")
-            end = next((i for i in range(start + 1, len(lines))
-                        if lines[i].startswith("## ")), len(lines))
-            items = {self._parse_activity(lines[i])["name"].lower(): i
-                     for i in range(start + 1, end)
-                     if re.match(r"\s*[-*]\s+\S", lines[i])}
-            if op == "add":
-                name = self._parse_activity(f"- {label}")["name"]
-                if not name:
-                    raise ValueError("Type a name first.")
-                if name.lower() not in items:
-                    lines.insert(max(items.values(), default=start) + 1, f"- {label}")
-            elif op == "remove":
-                if label.lower() in items:
-                    del lines[items[label.lower()]]
-            elif op == "remove_group":
-                if items:
-                    raise ValueError("Remove the activities in it first.")
-                del lines[start]
-            else:
-                raise ValueError("Unknown change.")
+        start, end = self._bounds(lines, key)
+        if start is None and (op == "add_group" or (op == "add" and key == GOALS)):
+            while lines and not lines[-1].strip():
+                lines.pop()
+            start = len(lines) + 1
+            lines += ["", f"## {group}", ""]
+            end = len(lines)
+        if start is None:
+            raise ValueError("That group no longer exists.")
+        items = next(g["items"] for g in self._read_groups(lines) if g["key"] == key)
+        rows = {parse_item(lines[i])["name"]: i
+                for i in range(start + 1, end) if _ITEM_LINE.match(lines[i])}
+
+        if op == "add":
+            name = parse_item(f"- {label}")["name"]
+            if not name:
+                raise ValueError("Type a name first.")
+            if resolver(items)([name])[0] not in rows:
+                self._insert(lines, key, section, f"- {label}")
+        elif op == "remove":
+            if label in rows:
+                del lines[rows[label]]
+        elif op == "update":
+            if label not in rows:
+                raise ValueError("That's no longer on the list.")
+            self._update(lines, key, rows[label], item)
+        elif op == "add_section":
+            sections = {lines[i][4:].strip().lower() for i in range(start, end)
+                        if lines[i].startswith("### ")}
+            if not section:
+                raise ValueError("Type a name first.")
+            if section.lower() not in sections:
+                while end > start + 1 and not lines[end - 1].strip():
+                    end -= 1
+                lines[end:end] = ["", f"### {section}"]
+        elif op == "remove_section":
+            if any(i["section"] == section for i in items):
+                raise ValueError("Move the things in it first.")
+            lines[start:end] = [line for line in lines[start:end]
+                                if not (line.startswith("### ") and line[4:].strip() == section)]
+        elif op == "remove_group":
+            if items:
+                raise ValueError("Remove the activities in it first.")
+            lines[start:end] = [line for line in lines[start + 1:end] if not line.startswith("### ")]
+        elif op != "add_group":
+            raise ValueError("Unknown change.")
         self._write(self.activities_path, "\n".join(lines))
+
+    def _update(self, lines, key, row, change):
+        old = parse_item(lines[row])
+        name, icon, section = (" ".join(change[k].split()) for k in ("name", "icon", "section"))
+        aliases = [" ".join(a.split()) for a in change["aliases"]]
+        if name.lower() != old["name"].lower():
+            aliases.append(old["name"])  # so days that used the old name still match
+        unique = {a.lower(): a for a in aliases if a and a.lower() != name.lower()}
+        new = {**old, "name": name, "icon": icon, "aliases": list(unique.values()),
+               "hidden": bool(change["hidden"])}
+        text = format_item(new)
+        if not name or parse_item(text) != new:
+            raise ValueError("Icons have to be an emoji, and names can't end in brackets or have commas in aliases.")
+        target = group_key(change["group"])
+        groups = {g["key"]: g for g in self._read_groups(lines)}
+        if target not in groups:
+            raise ValueError("That group no longer exists.")
+        self._check_free(groups[target]["items"], [name, *new["aliases"]],
+                         but=old["name"] if target == key else None)
+        here = next(i["section"] for i in groups[key]["items"] if i["name"] == old["name"])
+        if (target, section) == (key, here):
+            lines[row] = text
+        else:
+            del lines[row]
+            self._insert(lines, target, section, text)
+
+    # goals
+
+    def _names(self, path, key, resolve):
+        """What one entry lists under a key, with aliases resolved."""
+        try:
+            fields = split_document(path.read_text(encoding="utf-8"))[0]
+        except FileNotFoundError:
+            return []
+        return resolve(load_list(fields[key])) if key in fields else []
+
+    def streaks(self, day):
+        """For each goal, how many days in a row it was done, up to the day before this one."""
+        goals = [item for g in self.groups() if g["key"] == GOALS for item in g["items"]]
+        resolve = resolver(goals)
+        counts = {goal["name"]: 0 for goal in goals}
+        carried = {}
+        for goal in goals:
+            if goal["carried"]:
+                length, until = goal["carried"].split(" days to ")
+                try:
+                    carried[goal["name"]] = int(length), date.fromisoformat(until)
+                except ValueError:
+                    pass  # not a real date
+        running = set(counts)
+        while running and day > date.min:
+            day -= timedelta(days=1)
+            for name in running & carried.keys():
+                length, until = carried[name]
+                left = length - (until - day).days
+                if day <= until and left > 0:
+                    counts[name] += left
+                    running.discard(name)
+            if running:
+                running &= set(self._names(self.folder(day) / "entry.md", GOALS, resolve))
+            for name in running:
+                counts[name] += 1
+        return counts
+
+    def catalogue(self, key):
+        """How many days each thing in a group appears on, and the last of them."""
+        resolve = resolver([i for g in self.groups() if g["key"] == key for i in g["items"]])
+        seen = {}
+        for path in sorted(self.root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/entry.md")):
+            for name in self._names(path, key, resolve):
+                days = seen.get(name, {"days": 0})["days"] + 1
+                seen[name] = {"days": days, "last": "-".join(path.parts[-4:-1])}
+        return seen
 
     # entries
 
@@ -280,7 +458,7 @@ class Diary:
             "song": scalar("song"),
             "written": scalar("written"),
             "text": body,
-            "activities": {g["key"]: load_list(fields[g["key"]])
+            "activities": {g["key"]: resolver(g["items"])(load_list(fields[g["key"]]))
                            for g in self.groups() if g["key"] in fields},
         }
 
@@ -299,17 +477,22 @@ class Diary:
             return current
 
         stamp = f"{moment:%Y-%m-%d %H:%M}"
-        out = [f"day: {day.isoformat()}", f"written: {current['written'] or stamp}",
+        written = entry.get("written") or current["written"] or stamp
+        if written != current["written"]:
+            written = f"{datetime.strptime(written, '%Y-%m-%d %H:%M'):%Y-%m-%d %H:%M}"
+        out = [f"day: {day.isoformat()}", f"written: {written}",
                f"updated: {stamp}"]
         if rating:
             is_number = re.fullmatch(r"\d+(\.\d+)?", rating)
             out.append(f"rating: {rating if is_number else dump_scalar(rating)}")
         if entry["song"].strip():
             out.append(f"song: {dump_scalar(entry['song'])}")
-        keys = [g["key"] for g in self.groups()]
-        for key in keys:
+        groups = self.groups()
+        keys = [g["key"] for g in groups]
+        for group in groups:
+            key = group["key"]
             # A page opened before this group existed doesn't know about it: leave it alone.
-            values = activities.get(key, current["activities"].get(key, []))
+            values = resolver(group["items"])(activities.get(key, current["activities"].get(key, [])))
             if values:
                 out.append(f"{key}: {dump_list(values)}")
         for key, raw in old.items():
