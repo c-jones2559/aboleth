@@ -750,6 +750,30 @@ class Collector:
 
     # running
 
+    def connected(self):
+        """{file: "on", "off" or what's wrong}, for the page. Asks nothing of the sources."""
+        def state(source, ready):
+            said = self.said.get(source, "")
+            return said.removeprefix("not working: ") if ready and said.startswith("not working") \
+                else "on" if ready else "off"
+
+        kinds = set()
+        try:
+            with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
+                kinds = {row[0] for row in db.execute("SELECT DISTINCT kind FROM events")}
+        except (NotReady, sqlite3.Error):
+            pass  # nothing collected yet
+        sent = {"sleep": {"sleep"}, "health": {"step_count", "resting_heart_rate", "workout"},
+                "calendar": {"event"}, "reminders": {"reminder"}}
+        return {
+            **{name: "on" if self.phone_key and wanted & kinds else "off" for name, wanted in sent.items()},
+            "watching": state("Jellyfin", (self.sources / "jellyfin").is_dir()),
+            "music": state("Navidrome", (self.sources / "navidrome").is_dir()),
+            "games": state("Steam", bool(self.env.get("STEAM_KEY") and self.env.get("STEAM_ID"))),
+            "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
+            "weather": state("Weather", bool(self.diary.location)),
+        }
+
     def check(self):
         """One line on each source, without changing anything."""
         report = {}

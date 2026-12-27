@@ -58,6 +58,18 @@ class StoreTest(unittest.TestCase):
         self.path.write_text("just words\n")
         self.assertEqual(self.diary.read(DAY)["text"], "just words")
 
+    def test_facts(self):
+        self.diary.save(DAY, entry(text="mine"), NOW)
+        folder = self.path.parent
+        (folder / "day.md").write_text("---\nstarted: 2026-12-25 01:00\n---\n")
+        (folder / "music.md").write_text('---\nday: 2026-12-25\nplays: 1\ntop_song: "a: b"\n---\n\n- 14:02 Song - x by Y\n')
+        (folder / "notes.md").write_text("# By hand\n\nplain words\n")
+        self.assertEqual(self.diary.facts(DAY), [
+            {"name": "music", "fields": {"day": "2026-12-25", "plays": "1", "top_song": "a: b"},
+             "lines": ["14:02 Song - x by Y"]},
+            {"name": "notes", "fields": {}, "lines": ["By hand", "plain words"]}])
+        self.assertEqual(self.diary.facts(DAY + timedelta(days=1)), [])
+
     def test_stale_save_is_refused(self):
         first = self.diary.save(DAY, entry(text="one"), NOW)
         self.diary.save(DAY, {**first, "text": "two"}, NOW)
@@ -206,7 +218,7 @@ class ServerTest(unittest.TestCase):
 
     def test_offline(self):
         write = {"X-Aboleth": "1"}
-        for path in ("/", "/app.js", "/merge.js"):
+        for path in ("/", "/app.js", "/day.js", "/merge.js"):
             self.assertEqual(self.call(path)[0], 200)
         status, headers, body = self.call("/sw.js")
         self.assertRegex(body.decode(), r'^const VERSION = "[0-9a-f]{16}";\nconst PAGE = \["/", ')
@@ -216,7 +228,11 @@ class ServerTest(unittest.TestCase):
         today = date.today()
         self.call("/api/entry", entry(day=f"{today}", text="hi", written=f"{today} 01:00"), **write, **cookie)
         self.call("/api/entry", entry(day=f"{today - timedelta(days=60)}", text="old"), **write, **cookie)
+        (self.root / f"{today:%Y/%m/%d}" / "music.md").write_text("- 14:02 Song\n")
         month = json.loads(self.call("/api/offline", **cookie)[2])
+        self.assertEqual(month["facts"][f"{today}"], [{"name": "music", "fields": {}, "lines": ["14:02 Song"]}])
+        self.assertEqual(json.loads(self.call(f"/api/facts?day={today}", **cookie)[2]), month["facts"][f"{today}"])
+        self.assertEqual(self.call(f"/api/facts?day={today}")[0], 401)
         self.assertEqual([e["text"] for e in month["entries"]], ["hi"])
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "2026-12-20 03:10"}, **write, **cookie)[0], 200)
         self.assertIn("2026-12-20 03:10", (self.root / "2026/12/20/day.md").read_text())

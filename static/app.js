@@ -65,6 +65,9 @@ const storeFolded = () => remember("folded", [...folded]);
 function storeDraft(draft) {
   drafts.set(draft.day, draft);
   storageFull = !remember(`draft-${draft.day}`, draft);
+  if (!storageFull) return;
+  dropFacts();
+  storageFull = !remember(`draft-${draft.day}`, draft);
 }
 
 function dropDraft(day) {
@@ -266,11 +269,13 @@ function rememberServer(changes) {
 // Fetches the lists and the last month, so they're here when there's no signal.
 async function fetchMonth() {
   const month = await api(`/api/offline?tz=${encodeURIComponent(TZ)}`);
-  rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks });
+  rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks, sources: month.sources });
   const listsChanged = JSON.stringify(groups) !== JSON.stringify(month.groups);
   groups = month.groups;
   for (const change of additions) addHere(change);
   remember("groups", groups);
+  dropFacts((day) => day < month.from);
+  for (const [day, files] of Object.entries(month.facts)) storeFacts(day, files);
   const found = new Map(month.entries.map((e) => [e.day, e]));
   // A day with a draft keeps the copy the draft was based on, which joining needs.
   for (const day of [...copies.keys()]) if (!found.has(day) && !drafts.has(day) && day <= month.to) dropCopy(day);
@@ -297,7 +302,8 @@ async function open(day) {
   sync();
   const here = drafts.get(day) || structuredClone(copies.get(day));
   if (here) show(here);
-  else $("main").inert = true;
+  else $("main").inert = $("day").inert = true;
+  fetchFacts(day);
   let loaded = null;
   try {
     loaded = await getEntry(day);
@@ -322,7 +328,7 @@ function show(next, couldNotFetch = false) {
   unknown = couldNotFetch;
   render();
   showStatus();
-  $("main").inert = false;
+  $("main").inert = $("day").inert = false;
 }
 
 function showProblem(error) {
@@ -373,6 +379,7 @@ async function refresh() {
   const fetched = entry.day >= server.from && entry.day <= server.to;
   const latest = copies.get(entry.day) || blank(entry.day);
   if (!drafts.has(entry.day) && fetched && latest.version !== entry.version) show(structuredClone(latest));
+  else if (!$("day").hidden) render();
   else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
   showStatus();
 }
@@ -428,6 +435,7 @@ function render() {
   else streaks = {};
   renderGroups();
   renderNotices();
+  renderDay();
 }
 
 function renderNotices() {
@@ -905,6 +913,7 @@ $("song").oninput = () => {
 $("song").onkeydown = (event) => {
   if (event.key === "Enter") $("song").blur();
 };
+for (const button of $("tabs").children) button.onclick = () => showTab(button.dataset.tab);
 $("edit").onclick = () => {
   editing = !editing;
   adding = null;
@@ -954,4 +963,5 @@ if (navigator.serviceWorker) {
 }
 navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low
 
+recallFacts();
 start();
