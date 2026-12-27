@@ -151,6 +151,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `games.md` | Steam, from the day you turn it on | `.env` |
 | `heart.md` (heart rate, hour by hour) | your phone | `.env`, then the phone |
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
+| `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
@@ -204,6 +205,23 @@ means a calendar that's only on the phone won't show.
 
 With `NEXTCLOUD_TASKS=yes`, tasks you finish in Nextcloud Tasks go in `reminders.md`. They stay there
 if you clear finished tasks.
+
+### Nextcloud files
+
+With the same settings, `files.md` lists the files you added, changed, moved and deleted, by name.
+What's in them is never read. It comes from Nextcloud's Activity app, so files changed behind
+Nextcloud's back, and other people's changes in shared folders, aren't there.
+
+- A file changed many times in a day is listed once, and one added and deleted the same day isn't.
+- More than three files in the same folder become one line, such as "added 120 files in Photos". On a
+  day with a lot of folders, those are joined up too, so there are about 20 lines at most.
+- Hidden files, and anything in a hidden folder, are left out.
+
+Nextcloud keeps a year of this unless `activity_expire_days` in its `config.php` says otherwise, so
+the first run can go back that far. aboleth keeps its own copy after that. Times on days from before the
+first run can be up to three hours late, because Nextcloud joins changes together.
+
+`NEXTCLOUD_FILES=no` turns it off.
 
 ### Vikunja tasks
 

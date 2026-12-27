@@ -7,8 +7,8 @@ from datetime import date, timedelta
 
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
-SOURCES = ("sleep", "health", "music", "watching", "games", "github", "places", "calendar", "reminders",
-           "weather")
+SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
+           "reminders", "weather")
 AVERAGED = ("rating", "sleep", "steps", "heart")
 SHAPE = 2  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
@@ -124,6 +124,8 @@ class Stats:
             elif name == "weather":
                 found["sky"] = sky(fields.get("weather", ""))
                 found["high"] = number(fields.get("high_c"))
+            elif name == "files":  # one line can stand for a lot of them
+                found["files"] = int(number(fields.get("files")) or 0)
             elif name == "github":
                 found["github"] = Counter(title.split(": ", 1)[0] for title, _ in lines)
             elif name == "music":
@@ -239,5 +241,5 @@ class Stats:
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
             **{name: total(name) for name in ("games", "watching", "github", "workouts", "places")},
             "distance": sum(f.get("distance") or 0 for f in found),
-            **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders")},
+            **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders", "files")},
         }
