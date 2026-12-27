@@ -44,6 +44,11 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
+## When a day starts
+
+A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays
+on the previous day until you tap "I've slept".
+
 ## Data collected for you
 
 Every ten minutes aboleth fills in files next to `entry.md`, following the same day rule:
@@ -83,11 +88,6 @@ the day started, instead of the "I've slept" button.
 
 The Health Auto Export app can send to the same address too: a REST API automation in JSON, with
 Summarize Data off for sleep. If it gets error 413, raise `client_max_body_size` in nginx.
-
-## When a day starts
-
-A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays
-on the previous day until you tap "I've slept".
 
 ## Tests
 
