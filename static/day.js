@@ -235,6 +235,7 @@ const scrolls = {};
 function showTab(name) {
   const before = $("day").hidden ? "log" : "day";
   if (name === before) return window.scrollTo({ top: 0 });
+  if (placing) stopPlacing();
   scrolls[before] = [entry?.day, window.scrollY];
   $("day").hidden = name !== "day";
   $("main").hidden = name !== "log";

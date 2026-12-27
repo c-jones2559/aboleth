@@ -1,4 +1,4 @@
-// Run with: node --test tests/test_merge.js
+// Run with: node --test tests/*.js
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { mergeEntries } = require("../static/merge.js");

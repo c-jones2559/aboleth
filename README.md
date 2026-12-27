@@ -62,6 +62,10 @@ letter. A `### ` heading makes a smaller group inside a group. Folding is rememb
     ### Band
     - sam (hidden)
 
+Hold an activity on the page to drag it somewhere else, hide it or edit it. Hold a group's name to
+move or rename the group. A renamed group keeps its old name in `(aka ...)` too, so earlier days
+still match, and days from before something moved to another group move with it.
+
 Names in `(aka ...)` count as the same person or thing everywhere, so renaming something on the
 page keeps its old name there. `(hidden)` things are off the page but still in the catalogue, the
 magnifying glass on each group, which lists and searches everything in it. All of this can be
@@ -72,6 +76,14 @@ streak from another app, put its length and the last day it covers after the nam
 
     ## Goals
     - 📖 read a page [12 days to 2026-01-14]
+
+Those days then count as done, along with any that are ticked. Once the real days are in the diary
+folder, take the note out and the streak is counted from them alone.
+
+The big number at the top is how many days in a row have something written. Until you write
+something today, it shows the run up to yesterday. Streaks are counted from the files every time, so
+days you fill in late or add to the folder yourself count too. A day needs an `entry.md` with a
+rating, a song, a ticked activity or some text. Data collected automatically doesn't count.
 
 If you take a group out of `activities.md`, days that used it keep their data in `entry.md`, but
 the page stops showing it.
@@ -155,4 +167,4 @@ Summarize Data off for sleep. If it gets error 413, raise `client_max_body_size`
 ## Tests
 
     python3 -m unittest discover tests
-    node --test tests/test_merge.js
+    node --test tests/*.js
