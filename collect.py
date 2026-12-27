@@ -1757,6 +1757,22 @@ class Collector:
                            low, average and round(average), high, round(steps.get(slot, 0))])
         return points
 
+    def coming(self, today):
+        """{day: [title]} of the calendar events after today, which aren't in the diary yet.
+
+        Nextcloud is only asked about the next week or so."""
+        after, days = self.day_start(today + timedelta(days=1)), {}
+        try:
+            with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
+                events = self._events(db, "nextcloud event", after)
+        except (NotReady, sqlite3.Error):
+            return {}
+        for start, _, data in events:
+            if start >= after or data["all_day"] and self.local(start).date() > today:
+                day = self.local(start).date() if data["all_day"] else self.day_of(start)
+                days.setdefault(day, []).append(data["title"])
+        return days
+
     def _calendar(self, db, since):
         days, today = {}, self.local(time.time()).date()
 

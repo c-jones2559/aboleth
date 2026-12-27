@@ -18,7 +18,9 @@ from zoneinfo import ZoneInfo
 from achievements import achievements
 from collect import Collector, NotReady
 from stats import Stats
+from status import Status
 from store import Conflict, Diary, is_list
+from timeline import Timeline
 from trends import trends
 
 STATIC = Path(__file__).parent / "static"
@@ -30,6 +32,7 @@ FILES = {
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
+    "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
@@ -48,7 +51,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/map.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/map.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -96,15 +99,18 @@ def worker_script(version):
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
 
-def day_facts(diary, day, collector=None):
+def day_facts(diary, day, collector=None, status=()):
+    """Everything in a day's folder but the entry, and where life was, which is worked out."""
     files = diary.facts(day)
     for file in files:
         if file["name"] == "heart" and collector:  # its file only has a line for each hour
             file["points"] = collector.heart_graph(day)
+    if status:  # files that start with a dot are left out, so no file can have this name
+        files.append({"name": ".status", "fields": {}, "lines": [], "rows": status})
     return files
 
 
-def offline_copy(diary, moment, collector=None):
+def offline_copy(diary, moment, collector, status):
     """Everything the page needs to carry on without the server."""
     now = diary.now(moment)
     days = [date.fromisoformat(now["calendar"]) - timedelta(days=n) for n in range(OFFLINE_DAYS)]
@@ -114,9 +120,10 @@ def offline_copy(diary, moment, collector=None):
     seen = diary.catalogues([group["key"] for group in lists])
     # From yesterday, which it still is before dawn.
     ahead = [days[0] + timedelta(days=n) for n in range(-1, MEMORY_DAYS + 1)]
+    statuses = status.many(days, date.fromisoformat(now["day"]))
     return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
-            "facts": {day.isoformat(): day_facts(diary, day, collector) for day in days},
+            "facts": {day.isoformat(): day_facts(diary, day, collector, statuses[day]) for day in days},
             "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
             "memories": {day.isoformat(): diary.memories(day) for day in ahead},
             "sources": collector.connected() if collector else {}}
@@ -135,9 +142,25 @@ def clean_entry(data):
     return data
 
 
+def edit_timeline(timeline, data):
+    period = [data.get(key, "") for key in ("from", "to", "kind", "text")]
+    if data["op"] == "born":
+        timeline.set_born(data["born"])
+    elif data["op"] == "add":
+        timeline.add(*period, data.get("ends", ""))
+    elif data["op"] == "change":
+        timeline.change(data["line"], *period)
+    elif data["op"] == "remove":
+        timeline.remove(data["line"])
+    else:
+        raise ValueError("Unknown change.")
+
+
 def make_handler(diary, password="", collector=None):
     lock = threading.Lock()
     stats = Stats(diary)
+    status = Status(stats, collector)
+    timeline = Timeline(diary.root)
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 
@@ -223,7 +246,7 @@ def make_handler(diary, password="", collector=None):
                 return self.reply(200, collector.monzo.status())
             with lock:
                 if url.path == "/api/offline":
-                    return self.reply(200, offline_copy(diary, local_time(query.get("tz")), collector))
+                    return self.reply(200, offline_copy(diary, local_time(query.get("tz")), collector, status))
                 if url.path == "/api/now":
                     return self.reply(200, diary.now(local_time(query.get("tz"))))
                 if url.path == "/api/activities":
@@ -233,7 +256,10 @@ def make_handler(diary, password="", collector=None):
                 if url.path == "/api/streaks":
                     return self.reply(200, diary.streaks(parse_day(query["day"])))
                 if url.path == "/api/facts":
-                    return self.reply(200, day_facts(diary, parse_day(query["day"]), collector))
+                    day, today = parse_day(query["day"]), date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
+                    return self.reply(200, day_facts(diary, day, collector, status.rows(day, today)))
+                if url.path == "/api/timeline":
+                    return self.reply(200, timeline.read())
                 if url.path == "/api/overview":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, stats.overview(query["span"], parse_day(query["day"]), today))
@@ -301,6 +327,9 @@ def make_handler(diary, password="", collector=None):
                     diary.edit_activities(data["op"], data["group"], data.get("label", ""),
                                           data.get("section", ""), data.get("item"))
                     return self.reply(200, diary.groups())
+                if path == "/api/timeline":
+                    edit_timeline(timeline, data)
+                    return self.reply(200, timeline.read())
             self.reply(404, {"error": "Not found."})
 
     return Handler

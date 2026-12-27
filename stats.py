@@ -22,6 +22,10 @@ _LINE = re.compile(r"[-*] (?:\d\d:\d\d )?(.+?)(?: \(((?:\d+h )?\d+m)\b[^()]*\))?
 _PLACE = re.compile(r"[-*] \d\d:\d\d to \d\d:\d\d (?!Unnamed place \()(.+) \((?:\d+h )?\d+m\)\s*")
 
 
+# "- 18:00 to 19:10 " and "- all day: ", which come before the name in places.md and calendar.md.
+_STOP = re.compile(r"[-*] (\d\d:\d\d) to \d\d:\d\d (.+) \((?:\d+h )?\d+m\)\s*")
+_EVENT = re.compile(r"[-*] (?:all day: |\d\d:\d\d(?: to \d\d:\d\d)? )(.+?)\s*")
+
 # "- 12:31 £4.50 Some Cafe (eating out)" in spending.md. A refund is -£4.50.
 _SPENT = re.compile(r"[-*] \d\d:\d\d (-?)£(\d+)\.(\d\d) (.+) \(([^()]+)\)\s*")
 
@@ -125,9 +129,12 @@ class Stats:
             elif name == "places":
                 found["distance"] = number(fields.get("distance_km"))
                 found["places"] = Counter({match[1]: 1 for match in map(_PLACE.fullmatch, body.split("\n")) if match})
+                found["stops"] = [(match[1], None if match[2] == "Unnamed place" else match[2])
+                                  for match in map(_STOP.fullmatch, body.split("\n")) if match]
             elif name == "weather":
                 found["sky"] = sky(fields.get("weather", ""))
-                found["high"] = number(fields.get("high_c"))
+                found["weather"] = fields.get("weather", "")
+                found["high"], found["low"] = number(fields.get("high_c")), number(fields.get("low_c"))
             elif name == "files":  # one line can stand for a lot of them
                 found["files"] = int(number(fields.get("files")) or 0)
             elif name == "spending":
@@ -145,6 +152,8 @@ class Stats:
                                          for line in body.split("\n") if line.startswith(("- ", "* ")))
             else:
                 found[name] = len(lines)
+                if name == "calendar":
+                    found["events"] = [match[1] for match in map(_EVENT.fullmatch, body.split("\n")) if match]
         return found
 
     @staticmethod
