@@ -19,6 +19,7 @@ from achievements import achievements
 from collect import Collector
 from stats import Stats
 from store import Conflict, Diary, is_list
+from trends import trends
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -30,6 +31,7 @@ FILES = {
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
+    "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
     "/monzo": ("monzo.html", "text/html; charset=utf-8"),
     "/monzo.js": ("monzo.js", "text/javascript; charset=utf-8"),
@@ -42,9 +44,10 @@ FILES = {
 PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
+MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/achievements.js", "/sw.js",
-           "/worker"}
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/achievements.js",
+           "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
 
@@ -106,10 +109,13 @@ def offline_copy(diary, moment, collector=None):
     groups = diary.groups()
     lists = [group for group in groups if is_list(group)]
     seen = diary.catalogues([group["key"] for group in lists])
+    # From yesterday, which it still is before dawn.
+    ahead = [days[0] + timedelta(days=n) for n in range(-1, MEMORY_DAYS + 1)]
     return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
             "facts": {day.isoformat(): day_facts(diary, day, collector) for day in days},
             "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
+            "memories": {day.isoformat(): diary.memories(day) for day in ahead},
             "sources": collector.connected() if collector else {}}
 
 
@@ -218,6 +224,9 @@ def make_handler(diary, password="", collector=None):
                 if url.path == "/api/overview":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, stats.overview(query["span"], parse_day(query["day"]), today))
+                if url.path == "/api/trends":
+                    today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
+                    return self.reply(200, trends(stats, query["range"], today))
                 if url.path == "/api/achievements":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, achievements(stats, today))

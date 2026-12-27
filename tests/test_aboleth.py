@@ -17,6 +17,7 @@ from achievements import achievements  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats, period  # noqa: E402
 from store import Conflict, Diary, civil_dawn  # noqa: E402
+from trends import trends  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
 DAY = date(2026, 12, 25)
@@ -314,6 +315,28 @@ class StoreTest(unittest.TestCase):
         (self.root / ".aboleth/added.json").write_text("broken")
         self.assertEqual(added("2027-05-01"), {"samuel": "2027-05-01", "alexandra": "2027-05-01"})
 
+    def test_memories(self):
+        def log(day, **changes):
+            self.diary.save(date.fromisoformat(day), entry(**changes), NOW)
+
+        self.assertEqual(self.diary.memories(DAY), [])
+        log("2021-12-25", text="one\n\ntwo " + "x" * 500, rating="8")
+        log("2023-12-25", song="tune", activities={"activities": ["walk", "film"]})
+        log("2024-12-25", rating="6")
+        log("2024-12-24", text="the day before")
+        log("2026-12-25", text="today")
+        log("2027-12-25", text="later")
+        (self.root / "2025/12/25").mkdir(parents=True)
+        (self.root / "2025/12/25/music.md").write_text("- 14:02 Song\n")
+        found = self.diary.memories(DAY)
+        self.assertEqual(found[:2], [{"day": "2024-12-25", "rating": "6", "text": ""},
+                                     {"day": "2023-12-25", "rating": "", "text": "walk, film"}])
+        self.assertEqual(len(found), 3)
+        self.assertEqual((found[2]["text"][:9], len(found[2]["text"])), ("one two x", 200))
+        log("2024-02-29", text="leap")
+        self.assertEqual([m["text"] for m in self.diary.memories(date(2028, 2, 29))], ["leap"])
+        self.assertEqual(self.diary.memories(date(2027, 2, 28)), [])
+
     def test_entry_time(self):
         saved = self.diary.save(DAY, entry(text="hi", written="2026-12-25 22:15"), NOW)
         self.assertEqual(saved["written"], "2026-12-25 22:15")
@@ -367,7 +390,7 @@ class StatsTest(FolderTest):
         self.assertEqual(found["series"]["rating"], [6, None, None, None, None, 7.5, None])
         self.assertEqual((found["averages"]["rating"], found["before"]["rating"]), (6.75, 4))
         self.assertEqual((found["written"], found["days"], found["words"]), (2, 6, 2))  # today isn't written yet
-        self.assertEqual([(g["key"], g["top"]) for g in found["groups"]], [("people", [["alex", 2], ["sam", 1]])])
+        self.assertEqual([(g["key"], g["top"]) for g in found["groups"]], [("people", [["alex", 2, None], ["sam", 1, None]])])
         self.assertEqual(found["songs"], [["Night Song", 1]])
 
     def test_places(self):
@@ -428,9 +451,91 @@ class StatsTest(FolderTest):
         self.put("2026-12-28", "entry", "---\nrating: 7\npeople: [al]\n---\n")
         self.assertEqual(self.overview("week", "2026-12-28")["averages"]["rating"], 7)
         self.diary.edit_activities("add", "People", "alex (aka Al)")  # renaming changes earlier days too
-        self.assertEqual(self.overview("week", "2026-12-28")["groups"][0]["top"], [["alex", 1]])
+        self.assertEqual(self.overview("week", "2026-12-28")["groups"][0]["top"], [["alex", 1, None]])
         (self.root / "2026/12/28/entry.md").unlink()
         self.assertEqual(self.overview("week", "2026-12-28")["written"], 0)
+
+
+class TrendsTest(unittest.TestCase):
+    """Made-up diaries where we know what's linked to what."""
+
+    LAST = date(2026, 12, 20)
+
+    def trends(self, make_day, days=900, span="all", seed=1):
+        chance = random.Random(seed)
+        with tempfile.TemporaryDirectory() as temp:
+            diary = Diary(temp)
+            names = sorted({f"thing {i}" for i in range(40)} | {"walk", "ill", "tea", "cake", "swim", "party"})
+            diary.activities_path.write_text("## Activities\n" + "".join(f"- {n}\n" for n in names))
+            for n in range(days):
+                day = self.LAST - timedelta(days=days - 1 - n)
+                rating, ticks, weather = make_day(chance, n)
+                folder = diary.folder(day)
+                folder.mkdir(parents=True)
+                (folder / "entry.md").write_text(
+                    f"---\nrating: {min(10, max(1, round(rating)))}\nactivities: [{', '.join(sorted(ticks))}]\n---\n")
+                (folder / "weather.md").write_text(f"---\nweather: {weather[0]}\nhigh_c: {weather[1]}\n---\n")
+            return trends(Stats(diary), span, self.LAST)
+
+    @staticmethod
+    def noise(chance, n):
+        ticks = {f"thing {i}" for i in range(40) if chance.random() < 0.2}
+        return chance.gauss(6, 1.5), ticks, (chance.choice(["clear", "heavy rain"]), chance.randint(-5, 30))
+
+    def test_real_links_are_found(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            for name, odds, worth in (("walk", 0.4, 1.2), ("ill", 0.08, -2.5)):
+                if chance.random() < odds:
+                    ticks.add(name)
+                    rating += worth
+            if chance.random() < 0.3:
+                ticks.add("tea")
+                if chance.random() < 0.7:
+                    ticks.add("cake")
+            if weather[0] == "clear" and chance.random() < 0.3:
+                ticks.add("swim")
+            return rating, ticks, weather
+        found = self.trends(day)
+        walk = next(row for row in found["better"] if row["name"] == "walk")
+        self.assertAlmostEqual(walk["rated"] - walk["usual"], 1.2, delta=0.4)  # about three standard errors
+        self.assertGreater(walk["days"], 300)
+        self.assertEqual(found["worse"][0]["name"], "ill")
+        self.assertEqual({found["together"][0]["a"][1], found["together"][0]["b"][1]}, {"tea", "cake"})
+        self.assertIn(("clear", "swim"), [(row["sky"], row["name"]) for row in found["weather"]])
+
+    def test_luck_is_left_out(self):
+        rows = [self.trends(self.noise, seed=seed) for seed in range(3)]
+        for kind in ("better", "worse", "after", "together", "apart", "weather"):
+            self.assertLessEqual(sum(len(found[kind]) for found in rows), 1, kind)
+
+    def test_a_better_year_doesnt_flatter_what_was_in_it(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            if chance.random() < (0.7 if n > 450 else 0.1):
+                ticks.add("party")
+            return rating + (2 if n > 450 else -1), ticks, weather
+        found = self.trends(day)
+        self.assertNotIn("party", [row["name"] for row in found["better"]])
+
+    def test_the_day_after(self):
+        state = {"party": False}
+
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            rating -= 2 if state["party"] else 0
+            state["party"] = chance.random() < 0.2
+            return rating, ticks | ({"party"} if state["party"] else set()), weather
+        found = self.trends(day)
+        self.assertEqual([row["name"] for row in found["after"]], ["party"])
+        self.assertLess(found["after"][0]["rated"], found["after"][0]["usual"])
+
+    def test_too_little_to_go_on(self):
+        for days in (0, 1, 3, 20):
+            for span in ("all", "year", "season"):
+                found = self.trends(self.noise, days=days, span=span)
+                self.assertEqual(found["rated"], days)
+                self.assertFalse(found.get("better") or found.get("together"))
 
 
 class AchievementsTest(FolderTest):
@@ -506,7 +611,7 @@ class ServerTest(unittest.TestCase):
 
     def test_offline(self):
         write = {"X-Aboleth": "1"}
-        for path in ("/", "/app.js", "/day.js", "/overview.js", "/merge.js"):
+        for path in ("/", "/app.js", "/day.js", "/overview.js", "/trends.js", "/merge.js"):
             self.assertEqual(self.call(path)[0], 200)
         status, headers, body = self.call("/sw.js")
         self.assertRegex(body.decode(), r'^const VERSION = "[0-9a-f]{16}";\nconst PAGE = \["/", ')
@@ -522,6 +627,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(json.loads(self.call(f"/api/facts?day={today}", **cookie)[2]), month["facts"][f"{today}"])
         self.assertEqual(self.call(f"/api/facts?day={today}")[0], 401)
         self.assertEqual([e["text"] for e in month["entries"]], ["hi"])
+        self.assertEqual(list(month["memories"])[:2], [f"{today - timedelta(days=1)}", f"{today}"])
+        self.assertEqual(len(month["memories"]), 9)
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "2026-12-20 03:10"}, **write, **cookie)[0], 200)
         self.assertIn("2026-12-20 03:10", (self.root / "2026/12/20/day.md").read_text())
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "x"}, **write, **cookie)[0], 400)
@@ -550,6 +657,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/entry?day=../../etc", **cookie)[0], 400)
         self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25")[0], 401)
         self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25", **cookie)[0], 200)
+        self.assertEqual(self.call("/api/trends?range=all")[0], 401)
+        self.assertEqual(self.call("/api/trends?range=all", **cookie)[0], 200)
+        self.assertEqual(self.call("/api/trends?range=ever", **cookie)[0], 400)
         self.assertEqual(self.call("/api/overview?span=week&day=9999-12-31", **cookie)[0], 400)
         self.assertEqual(self.call("/api/achievements")[0], 401)
         self.assertEqual(self.call("/api/achievements", **cookie)[0], 200)

@@ -7,13 +7,14 @@ from datetime import date, timedelta
 
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
-SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar", "reminders",
-           "spending")
+SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
+           "reminders", "weather", "spending")
 AVERAGED = ("rating", "sleep", "steps", "heart")
+SHAPE = 3  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
 _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
-_NUMBER = re.compile(r"\d+(\.\d+)?")
+_NUMBER = re.compile(r"-?\d+(\.\d+)?")
 # "- 20:10 Some Film (1h 42m)", as collect.py writes them. Other brackets belong to the name.
 _LINE = re.compile(r"[-*] (?:\d\d:\d\d )?(.+?)(?: \(((?:\d+h )?\d+m)\b[^()]*\))?\s*")
 
@@ -54,6 +55,15 @@ def number(text):
     return float(text) if _NUMBER.fullmatch(text or "") else None
 
 
+def sky(words):
+    """The kind of weather behind collect.py's words for it."""
+    for kind, signs in (("snow", ("snow",)), ("drizzle", ("drizzle",)), ("rain", ("rain", "shower", "thunder")),
+                        ("clear", ("clear", "partly")), ("cloudy", ("overcast", "fog", "cloud"))):
+        if any(sign in words for sign in signs):
+            return kind
+    return None
+
+
 def ranked(counts):
     return [[name, n] for name, n in Counter(counts).most_common(LONGEST)]
 
@@ -65,7 +75,7 @@ class Stats:
 
     # one day
 
-    def _day(self, day):
+    def day(self, day):
         """What a day's files say, read again only if one of them has changed."""
         stamp = []
         try:
@@ -115,6 +125,9 @@ class Stats:
             elif name == "places":
                 found["distance"] = number(fields.get("distance_km"))
                 found["places"] = Counter({match[1]: 1 for match in map(_PLACE.fullmatch, body.split("\n")) if match})
+            elif name == "weather":
+                found["sky"] = sky(fields.get("weather", ""))
+                found["high"] = number(fields.get("high_c"))
             elif name == "files":  # one line can stand for a lot of them
                 found["files"] = int(number(fields.get("files")) or 0)
             elif name == "spending":
@@ -141,7 +154,7 @@ class Stats:
 
         rating = number(scalar("rating"))
         return {
-            "rating": rating if rating is not None and rating <= 10 else None,
+            "rating": rating if rating is not None and 0 <= rating <= 10 else None,
             "song": " ".join(scalar("song").split()),
             "words": len(body.split()),
             "filled": bool(body.strip() or scalar("rating") or scalar("song")),
@@ -150,7 +163,7 @@ class Stats:
 
     # many days
 
-    def _first_entry(self):
+    def first_entry(self):
         for year in sorted(self.diary.root.glob("[0-9][0-9][0-9][0-9]")):
             for path in sorted(year.glob("[0-9][0-9]/[0-9][0-9]/entry.md")):
                 try:
@@ -172,20 +185,28 @@ class Stats:
         first, last = period(span, day)
         until = min(last, today)
         days = days_between(first, until)
-        found = [self._day(d) for d in days]
+        found = [self.day(d) for d in days]
 
         groups = self.diary.groups()
         settle = settler(groups)
         ticks = [settle({k: v for k, v in f.get("ticked", {}).items() if k in settle.keys}) for f in found]
         written = {d for d, f, t in zip(days, found, ticks) if f.get("filled") or any(t.values())}
         # Days before the diary began don't count against it, and nor does today until it's written.
-        began = self._first_entry()
+        began = self.first_entry()
         counted = {d for d in days if began and d >= began and (d != today or d in written)}
 
         done = {group["key"]: Counter() for group in groups}
-        for tick in ticks:
+        moods = {}  # (group, name) -> the ratings of the days it was on
+        for tick, f in zip(ticks, found):
             for key, names in tick.items():
                 done[key].update(names)
+                if f.get("rating") is not None:
+                    for name in names:
+                        moods.setdefault((key, name), []).append(f["rating"])
+
+        def mood(key, name):
+            ratings = moods.get((key, name), ())
+            return sum(ratings) / len(ratings) if len(ratings) >= 3 else None
 
         goals = next((g["items"] for g in groups if g["key"] == GOALS), [])
         carried = self.diary.carried(goals)
@@ -221,16 +242,16 @@ class Stats:
                 artists[name.rpartition(" by ")[2]] += n
 
         try:
-            before = [self._day(d) for d in days_between(*period(span, first - timedelta(days=1)))]
+            before = [self.day(d) for d in days_between(*period(span, first - timedelta(days=1)))]
         except (ValueError, OverflowError):
             before = []
         return {
-            "span": span, "from": first.isoformat(), "to": last.isoformat(),
+            "shape": SHAPE, "span": span, "from": first.isoformat(), "to": last.isoformat(),
             "days": len(counted), "written": len(written),
             "words": sum(f.get("words", 0) for f in found),
             "averages": self._averages(found), "before": self._averages(before),
-            "series": {name: [f.get(name) for f in found] for name in ("rating", "sleep", "steps")},
-            "groups": [{"key": g["key"], "name": g["name"], "top": [[n, c] for n, c in done[g["key"]].most_common()]}
+            "series": {name: [f.get(name) for f in found] for name in ("rating", "sleep", "steps", "sky")},
+            "groups": [{"key": g["key"], "name": g["name"], "top": [[n, c, mood(g["key"], n)] for n, c in done[g["key"]].most_common()]}
                        for g in groups if g["key"] != GOALS and done[g["key"]]],
             "goals": [[name, reached[name]] for name in listed],
             "songs": ranked({spelled[key]: n for key, n in songs.items()}),
