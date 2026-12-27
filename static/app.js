@@ -46,6 +46,7 @@ let server = recall("server", null); // {calendar, slept, dawn, from, to, streak
 let groups = recall("groups", []); // [{name, key, aliases: [old key], sections: [name], items: [{icon, name, aliases, hidden, section}]}]
 let seen = recall("seen", {}); // {"people" or "games" group: {name: {days, last}}}, names not on the list included
 let added = recall("added", {}); // {the same groups: {name: the day it joined the list}}
+let memories = recall("memories", {}); // {day: [{day, rating, text}]}, the same date in earlier years, for the days ahead
 let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
 let joined = recall("joined", []); // days where two versions were joined, until it's been seen
@@ -290,6 +291,8 @@ async function fetchMonth() {
   ({ seen, added } = month);
   remember("seen", seen);
   remember("added", added);
+  memories = month.memories;
+  remember("memories", memories);
   dropFacts((day) => day < month.from);
   for (const [day, files] of Object.entries(month.facts)) storeFacts(day, files);
   const found = new Map(month.entries.map((e) => [e.day, e]));
@@ -401,6 +404,7 @@ async function refresh() {
   else if (!$("day").hidden) render();
   else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
   updateStreaks();
+  renderMemories();
   showStatus();
   if (overviewing()) fetchOverview();
 }
@@ -440,6 +444,26 @@ function renderStreak() {
   $("streak-words").textContent = days === 1 ? "day in a row" : "days in a row";
   $("streak-hint").textContent = today ? "" : `Write something today to ${days ? "keep it going" : "start"}`;
   $("streak").classList.toggle("waiting", !today);
+}
+
+// What was written on this date in earlier years, while today is on screen. Tapping one opens that day.
+function renderMemories() {
+  const found = entry.day === now.day ? memories[now.day] || [] : [];
+  $("memories").hidden = !found.length;
+  $("memories").replaceChildren(...found.map(({ day, rating, text }) => {
+    const years = now.day.slice(0, 4) - day.slice(0, 4);
+    const ago = years === 1 ? "1 year ago today" : `${years} years ago today`;
+    const button = make("button", "memory");
+    const words = make("span", "words");
+    words.append(make("span", "small", ago), make("span", "line", text || "Only a rating"));
+    if (rating) button.append(make("span", `score ${Number(rating) ? moodClass(Number(rating)) : ""}`, rating));
+    button.append(words);
+    button.onclick = () => {
+      open(day);
+      showTab("day");
+    };
+    return button;
+  }));
 }
 
 // Lists can change under entries already on this device.
@@ -496,6 +520,7 @@ function render() {
   renderGroups();
   renderNotices();
   renderStreak();
+  renderMemories();
   renderDay();
 }
 

@@ -38,6 +38,7 @@ FILES = {
 PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
+MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
 PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/sw.js", "/worker"}
 
@@ -100,10 +101,13 @@ def offline_copy(diary, moment, collector=None):
     groups = diary.groups()
     lists = [group for group in groups if is_list(group)]
     seen = diary.catalogues([group["key"] for group in lists])
+    # From yesterday, which it still is before dawn.
+    ahead = [days[0] + timedelta(days=n) for n in range(-1, MEMORY_DAYS + 1)]
     return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
             "facts": {day.isoformat(): day_facts(diary, day, collector) for day in days},
             "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
+            "memories": {day.isoformat(): diary.memories(day) for day in ahead},
             "sources": collector.connected() if collector else {}}
 
 
