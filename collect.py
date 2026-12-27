@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills in each day's data: music, films, games, code, files, places, weather, sleep, calendar and reminders.
+"""Fills in each day's data: music, films, games, code, files, places, spending, weather, sleep, calendar and reminders.
 
 Every source is optional and gets its own markdown file in the day's folder, never entry.md.
 Run this file by itself to check which sources are working. Python standard library only.
@@ -21,9 +21,11 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
 
 EVERY = 600  # seconds between checks
@@ -31,7 +33,7 @@ REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arr
 MIN_KEY = 20
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
-         "reminders", "weather")
+         "reminders", "spending", "weather")
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 FILE_PAGES = 50  # how much of Nextcloud's file history to read on each check, 200 changes to a page
 FILE_LINES = 20  # past this many in a day, files are counted by folder instead
@@ -877,6 +879,9 @@ class Collector:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.said = {}
+        self.monzo = Monzo(self.env.get("MONZO_CLIENT_ID", ""), self.env.get("MONZO_CLIENT_SECRET", ""),
+                           self.env.get("ABOLETH_KEYS") or Path(__file__).parent / "keys",
+                           self._save_spending, self.wake.set)
         self.locked_out = 0  # when Nextcloud last refused the password
 
     def _zone(self, setting, fallback):
@@ -1077,6 +1082,14 @@ class Collector:
                 report["Vikunja"] = f"not working: {error}"
             except Exception as error:
                 report["Vikunja"] = f"not working: {type(error).__name__}: {error}"
+        if self._monzo():
+            try:
+                self.monzo.sync()
+                report["Monzo"] = "working"
+            except Trouble as error:
+                report["Monzo"] = f"not working: {error}"
+            except Exception as error:
+                report["Monzo"] = f"not working: {type(error).__name__}: {error}"
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -1090,7 +1103,8 @@ class Collector:
                                   ("files", self._files),
                                   ("places", self._places),
                                   ("calendar", self._calendar),
-                                  ("reminders", self._reminders), ("weather", self._weather)):
+                                  ("reminders", self._reminders), ("spending", self._spending),
+                                  ("weather", self._weather)):
                 source = {"music": "Navidrome", "watching": "Jellyfin"}.get(name)
                 if source and not (self.sources / source.lower()).is_dir():
                     continue
@@ -1174,6 +1188,22 @@ class Collector:
             if changed:
                 first = self.local(min(row[1] for row in changed)).date() - timedelta(days=1)
                 self._redo(db, first, ("places",))
+
+    def _monzo(self):
+        return bool(self.monzo.client and self.monzo.secret)
+
+    def _save_spending(self, start, end, rows):
+        """Swap what's known about a stretch of time for what Monzo says now."""
+        inside = "FROM events WHERE kind = 'monzo' AND start >= ? AND start < ?"
+        with self.lock, closing(self._open()) as db, db:
+            before = set(db.execute(f"SELECT start, data {inside}", (start, end)))
+            db.execute(f"DELETE {inside}", (start, end))
+            for key, moment, data in rows:
+                self._add(db, "monzo", key, moment, moment, data)
+            changed = before ^ set(db.execute(f"SELECT start, data {inside}", (start, end)))
+            if changed:
+                first = self.local(min(row[0] for row in changed)).date() - timedelta(days=1)
+                self._redo(db, first, ("spending",))
 
     def _nextcloud(self):
         settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
@@ -1531,6 +1561,16 @@ class Collector:
                      for start, end, name in sorted(rows)])
         return pages
 
+    def _spending(self, db, since):
+        pages = {}
+        for day, rows in self._by_day(self._events(db, "monzo", since)).items():
+            total = sum(data["pence"] for _, _, data in rows)
+            pages[day] = document(
+                {"day": day.isoformat(), "source": "Monzo", "spent_gbp": Decimal(total).scaleb(-2)},
+                [f"- {self.clock(start)} {'-' if data['pence'] < 0 else ''}£{abs(data['pence']) / 100:.2f} "
+                 f"{clean(data['name'])} ({data['category']})" for start, _, data in rows])
+        return pages
+
     def _sleep(self, db, since):
         pages = {}
         blocks = sleep_blocks(self._events(db, "sleep", since))
@@ -1708,6 +1748,7 @@ class Collector:
             "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
             "files": state("Nextcloud files", self._wants_files()),
             "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
+            "spending": state("Monzo", self._monzo()),
             "weather": state("Weather", bool(self.diary.location)),
             **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
             **({"reminders": "on"} if self._nextcloud() and "nextcloud task" in kinds else {}),
@@ -1762,6 +1803,13 @@ class Collector:
             attempt("Dawarich", try_dawarich)
         else:
             report["Dawarich"] = "off: no DAWARICH_KEY in .env"
+        if self._monzo():
+            try:
+                report["Monzo"] = self.monzo.check()
+            except Trouble as error:
+                report["Monzo"] = f"not working: {error}"
+        else:
+            report["Monzo"] = "off: no MONZO_CLIENT_ID and MONZO_CLIENT_SECRET in .env"
         nextcloud = self._nextcloud()
         if nextcloud:
             def try_nextcloud():

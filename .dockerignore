@@ -1,4 +1,5 @@
 diary
 .env
+keys
 __pycache__
 tests

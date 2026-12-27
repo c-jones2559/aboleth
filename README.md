@@ -48,11 +48,11 @@ Back up the `diary` folder; it is the only thing that matters.
 ## The four tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
-then sleep, weather, calendar, places, music, films, games and anything else collected for it. Any other
+then sleep, weather, calendar, places, spending, music, films, games and anything else collected for it. Any other
 `.md` file you put in a day's folder shows up there too.
 
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
-hardest days, goals, sleep, steps, places, music and the rest. People, games and activities are
+hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
 bubbles, bigger for more days, and greener or redder when those days were rated above or below the
 average. They stay grey with fewer than three rated days. Weeks start on Monday. It's worked out from
 the files each time, so days you fill in later count. "Out of" counts start from your first entry, and
@@ -160,6 +160,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
+| `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
 | `reminders.md` (what you finished) | Vikunja 2.4 or newer, Nextcloud, or your phone | `.env` |
@@ -242,6 +243,25 @@ finishes show too, because Vikunja doesn't say who did it.
 
 If the same task also comes from Nextcloud or your phone, with the same title and finished within ten
 minutes, it's only listed once.
+
+### Spending from Monzo
+
+Open `/monzo` on your aboleth page. It shows what to type into Monzo's developer site, then connects.
+You approve it in the Monzo app, and it's worth doing that straight away: Monzo hands over everything
+only in the first five minutes, and the last 90 days after that. Connecting again gets another go.
+
+aboleth only ever reads, but Monzo has no read-only kind of key. Whoever has the key can see your
+transactions and move money in and out of your pots. It's kept in the `keys` folder, not in the diary, so
+don't share or sync that folder. If you lose it, connect again. What you spent is in plain text in the diary.
+
+If the page says aboleth can't write to its keys folder, run `sudo chown 1000:1000 keys`, with the
+same numbers as `user` in `compose.yaml`.
+
+A payment counts on the day it was made, following the same day rule, and refunds are taken off the day
+they arrive. Left out: declined payments, money coming in, moving money to pots or between your own Monzo
+accounts, the other person's spending on a joint account, accounts that aren't in pounds, and anything
+Monzo leaves out of its own spending totals. The last two weeks are looked at every ten minutes and the
+last three months once a day, so changing a category in Monzo changes it here.
 
 ### Sending things from an iPhone
 

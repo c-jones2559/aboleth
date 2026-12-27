@@ -172,6 +172,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .lines { list-style: none; margin: 0; padding: 0; }
 .lines li { padding: .5rem 0; overflow-wrap: anywhere; }
 .lines .timed { display: grid; grid-template-columns: 3.5rem 1fr; }
+.lines .priced { grid-template-columns: 3.5rem 1fr auto; column-gap: .5rem; }
+.priced .amount { color: var(--ink); }
 .when { color: var(--soft); font-variant-numeric: tabular-nums; }
 #day > .hint { margin: .75rem .75rem 0; }
 #day a { color: inherit; }
@@ -261,6 +263,16 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .gap.picked .gap-plot span { box-shadow: 0 0 0 2px var(--ink); }
 .unclear .gap-plot span { opacity: .45; }
 .gap-name { padding-top: .3rem; font-size: .72rem; line-height: 1.25; color: var(--soft); white-space: pre-line; }
+
+.setup { max-width: 34rem; }
+.setup .group { margin-top: 1rem; padding: 1rem; }
+.setup h1 { margin-bottom: .75rem; }
+.setup p, .setup li { margin: 0 0 .75rem; }
+.setup ol { margin: 0; padding-left: 1.25rem; }
+.setup a { color: var(--mark); }
+.setup code { overflow-wrap: anywhere; user-select: all; }
+.setup .plain { display: block; padding: 0; }
+.setup #actions { margin-bottom: .75rem; }
 
 .spans { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: .75rem; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .spans button { min-height: 44px; padding: 0; border: 0; background: var(--sheet); color: var(--soft); }

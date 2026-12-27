@@ -8,9 +8,9 @@ from datetime import date, timedelta
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
 SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
-           "reminders", "weather")
+           "reminders", "weather", "spending")
 AVERAGED = ("rating", "sleep", "steps", "heart")
-SHAPE = 2  # goes up when the answer changes, so phones drop the old ones they kept
+SHAPE = 3  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
 _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
@@ -20,6 +20,10 @@ _LINE = re.compile(r"[-*] (?:\d\d:\d\d )?(.+?)(?: \(((?:\d+h )?\d+m)\b[^()]*\))?
 
 # "- 18:00 to 19:10 Some Cafe (1h 10m)" in places.md, where a place can have no name.
 _PLACE = re.compile(r"[-*] \d\d:\d\d to \d\d:\d\d (?!Unnamed place \()(.+) \((?:\d+h )?\d+m\)\s*")
+
+
+# "- 12:31 £4.50 Some Cafe (eating out)" in spending.md. A refund is -£4.50.
+_SPENT = re.compile(r"[-*] \d\d:\d\d (-?)£(\d+)\.(\d\d) (.+) \(([^()]+)\)\s*")
 
 
 def period(span, day):
@@ -126,6 +130,13 @@ class Stats:
                 found["high"] = number(fields.get("high_c"))
             elif name == "files":  # one line can stand for a lot of them
                 found["files"] = int(number(fields.get("files")) or 0)
+            elif name == "spending":
+                shops, kinds = Counter(), Counter()
+                for match in filter(None, map(_SPENT.fullmatch, body.split("\n"))):
+                    pence = int(match[2] + match[3]) * (-1 if match[1] else 1)
+                    shops[match[4]] += pence
+                    kinds[match[5]] += pence
+                found["shops"], found["kinds"] = shops, kinds
             elif name == "github":
                 found["github"] = Counter(title.split(": ", 1)[0] for title, _ in lines)
             elif name == "music":
@@ -218,6 +229,12 @@ class Stats:
                 counts.update(f.get(name, {}))
             return {"total": sum(counts.values()), "top": ranked(counts)}
 
+        # In pence, with refunds taken off.
+        shops, kinds = Counter(), Counter()
+        for f in found:
+            shops.update(f.get("shops", {}))
+            kinds.update(f.get("kinds", {}))
+
         plays, artists = Counter(), Counter()
         for f in found:
             for name, n in f.get("music", {}).items():
@@ -240,6 +257,7 @@ class Stats:
             "songs": ranked({spelled[key]: n for key, n in songs.items()}),
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
             **{name: total(name) for name in ("games", "watching", "github", "workouts", "places")},
+            "spending": {"total": sum(shops.values()), "shops": ranked(+shops), "kinds": ranked(+kinds)},
             "distance": sum(f.get("distance") or 0 for f in found),
             **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders", "files")},
         }
