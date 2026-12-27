@@ -3,5 +3,5 @@ WORKDIR /app
 COPY server.py store.py ./
 COPY static ./static
 ENV ABOLETH_DIARY=/diary PYTHONUNBUFFERED=1
-EXPOSE 8420
+EXPOSE 8721
 CMD ["python", "server.py"]
