@@ -24,9 +24,10 @@ FILES = {
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
+    "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/manifest.json": ("manifest.json", "application/manifest+json"),
 }
-PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/manifest.json"}
+PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 
 

@@ -1,13 +1,7 @@
 :root {
-  color-scheme: light dark;
-  --bg: #edf0ea; --sheet: #f9faf6; --line: #cbd3ca; --ink: #1b2826; --soft: #566662;
-  --mark: #a83a26; --on-mark: #fff;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121c1c; --sheet: #1a2727; --line: #324342; --ink: #dfe6dd; --soft: #96a8a3;
-    --mark: #e5795f; --on-mark: #1c0d09;
-  }
+  color-scheme: dark;
+  --bg: #1d1c21; --sheet: #28262e; --line: #423e4c; --ink: #ebe8f0; --soft: #aaa4b5;
+  --mark: #b797f5; --on-mark: #1d1429;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -21,6 +15,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
 
+.logo { display: block; height: 34px; margin: .75rem auto 0; }
 header {
   display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: .5rem 0;
   position: sticky; top: 0; z-index: 1; background: var(--bg);
@@ -140,7 +135,8 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 
 .login { display: grid; place-items: center; min-height: 100dvh; }
 .login form { display: grid; gap: .6rem; width: min(100%, 20rem); }
-.login h1 { font-size: 2rem; }
+.login h1 { margin-bottom: 1rem; }
+.login .logo { width: 100%; height: auto; margin: 0; }
 .login p { margin: 0; min-height: 1.5em; color: var(--mark); }
 
 @media (min-width: 52rem) {
