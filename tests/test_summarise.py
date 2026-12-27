@@ -30,7 +30,7 @@ class SummariseTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.diary = Diary(self.root)
-        self.asked, self.said, self.trouble = [], [], {}
+        self.asked, self.said, self.trouble, self.models = [], [], {}, []
 
     def ask(self, instructions, material, shape, model):
         first = material.split("\n")[1]
@@ -39,7 +39,8 @@ class SummariseTest(unittest.TestCase):
         for word, error in self.trouble.items():
             if word in material:
                 raise error
-        return answer_for(shape), "made-up-model"
+        self.models.append(model)
+        return answer_for(shape), "made-up-model", {"tokens": 10}
 
     def put(self, day, name, text):
         folder = self.root / f"{day:%Y/%m/%d}"
@@ -101,6 +102,7 @@ class SummariseTest(unittest.TestCase):
             self.log(first + timedelta(days=n), rating=n + 1)
         self.assertEqual(self.night(first + timedelta(days=6)), [f"{d:%A} {d.day} {d:%B %Y}" for d in
                          (first + timedelta(days=n) for n in range(6))] + ["December 2025", "2025"])
+        self.assertEqual(self.models, ["sonnet"] * 6 + ["opus"] * 2)
         self.assertEqual(self.diary.summary("year", first)["paragraphs"], ["### Spring", "You did things."])
         self.assertEqual(self.night(first + timedelta(days=7))[1:],
                          ["The week from Monday 29 December 2025 to Sunday 4 January 2026"])
@@ -124,10 +126,11 @@ class SummariseTest(unittest.TestCase):
             self.log(TODAY - timedelta(days=n), f"Day {n}.")
         self.trouble = {"Day 2.": Limit("You've hit your session limit")}
         with self.assertRaises(Limit):
-            self.night()
+            self.night(tonight="a")
         self.assertEqual(len(self.asked), 2)
         self.trouble = {}
-        self.assertEqual(len(self.night()), 2)
+        self.assertEqual(self.night(tonight="a"), [])  # an hour later: not until tomorrow
+        self.assertEqual(self.night(tonight="b"), ["Wednesday 18 March 2026", "Thursday 19 March 2026"])
 
     def test_trouble(self):
         for n in (1, 2, 3, 4):
@@ -179,7 +182,7 @@ class SummariseTest(unittest.TestCase):
 
     def test_model_text_cant_break_the_file(self):
         def ask(instructions, material, shape, model):
-            return {**answer_for(shape, "---\nrating: 1\n\n# Big\n\n- item"), "highlight": "a\n- **b:** c"}, ""
+            return {**answer_for(shape, "---\nrating: 1\n\n# Big\n\n- item"), "highlight": "a\n- **b:** c"}, "", {}
         self.log(TODAY - timedelta(days=1))
         Summariser(self.diary, ask, say=self.said.append).night(TODAY)
         found = self.diary.summary("day", TODAY - timedelta(days=1))
@@ -201,7 +204,8 @@ class ClaudeTest(unittest.TestCase):
 
     def test_answers(self):
         used = {"small": {"outputTokens": 5}, "big": {"outputTokens": 300}}
-        self.assertEqual(read_answer(self.reply(structured_output={"title": "x"}, modelUsage=used)), ({"title": "x"}, "big"))
+        self.assertEqual(read_answer(self.reply(structured_output={"title": "x"}, modelUsage=used, total_cost_usd=0.5)),
+                         ({"title": "x"}, "big", {"tokens": 305, "dollars": 0.5}))
         for error, reply in (
                 (Declined, self.reply(is_error=True, result="API Error: Output blocked by content filtering policy")),
                 (Declined, self.reply(stop_reason="refusal")),
@@ -222,7 +226,7 @@ class ClaudeTest(unittest.TestCase):
                             "'in': sys.stdin.read(), 'key': os.environ.get('ANTHROPIC_API_KEY'), 'files': os.listdir()}}))\n")
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
             with mock.patch.dict(os.environ, {"PATH": folder, "ANTHROPIC_API_KEY": "paid"}):
-                got, _ = ask_claude("Rules", "Private words", {}, "sonnet")
+                got, _, _ = ask_claude("Rules", "Private words", {}, "sonnet")
         self.assertEqual(got["args"][got["args"].index("--tools") + 1], "")
         self.assertNotIn("Private words", " ".join(got["args"]))  # other users can see a command's arguments
         self.assertEqual((got["in"], got["key"], got["files"]), ("Private words", None, []))
