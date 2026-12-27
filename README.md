@@ -57,6 +57,17 @@ from the files each time, so days you fill in later count. "Out of" counts start
 entry, and leave out today until you've written something. Offline, it shows the current week, month
 and year as they were when last opened with a connection.
 
+## Achievements
+
+"Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
+different people, with the day each was reached. Goals have their own streaks there, and collected
+data such as music, steps and places has milestones too. The longest streak is what counts, so breaking
+one doesn't take anything away.
+
+Nothing is stored about them. They're worked out from the files each time, so days you fill in later
+count, with the right dates. The line under the streak says when there's a new one. The milestones
+are the lists of numbers at the top of `achievements.py`.
+
 ## Activities and goals
 
 Each `## ` heading in `activities.md` is a group on the page, and each `- ` line under it is
@@ -134,7 +145,8 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
-| `sleep.md`, `reminders.md` | your phone | `.env`, then the phone |
+| `reminders.md` (what you finished) | Vikunja 2.4 or newer, Nextcloud, or your phone | `.env` |
+| `sleep.md` | your phone | `.env`, then the phone |
 | `health.md` (steps, resting heart rate, workouts) | your phone | `.env`, then the phone |
 
 All of it is optional. For the folders, copy `compose.override.example.yaml` to
@@ -200,6 +212,19 @@ the first run can go back that far. aboleth keeps its own copy after that. Times
 first run can be up to three hours late, because Nextcloud joins changes together.
 
 `NEXTCLOUD_FILES=no` turns it off.
+
+### Vikunja tasks
+
+Put the address and an API token in `.env`; the notes there say how to make one that can only read tasks.
+Tasks go in `reminders.md` on the day you finish them, within ten minutes. Open tasks don't show.
+
+The first run goes back to your first diary entry. A repeating task is the exception: Vikunja only
+remembers the last time it was finished, so its history starts from then. If you untick a task it goes
+away again, and if you delete a finished one it stays. In a shared project, tasks that someone else
+finishes show too, because Vikunja doesn't say who did it.
+
+If the same task also comes from Nextcloud or your phone, with the same title and finished within ten
+minutes, it's only listed once.
 
 ### Sending things from an iPhone
 
