@@ -32,6 +32,7 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
+HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
          "reminders", "spending", "weather")
@@ -880,7 +881,8 @@ def count_steps(rows):
     sources = {}
     for start, end, data in rows:
         sources.setdefault(data["source"], []).append((start, max(end, start + 1), data["qty"]))
-    order = sorted(sources, key=lambda s: ("watch" not in s.lower(), -sum(r[2] for r in sources[s])))
+    # Garmin watches go by the name of their app, Connect.
+    order = sorted(sources, key=lambda s: (not re.search("watch|connect", s.lower()), -sum(r[2] for r in sources[s])))
     counted, covered = [], []
     for source in order:
         for start, end, qty in sources[source]:
@@ -927,10 +929,15 @@ def merged(spans, gap=0):
 def sleep_blocks(rows):
     """Stretches of sleep, joined across short wake-ups: [(start, end, seconds asleep, stages)]."""
     spans = [(s, e) for s, e, d in rows if d["stage"] in ASLEEP and e > s]
-    if not spans:  # without a watch, the phone only knows about time in bed
-        spans = [(s, e) for s, e, d in rows if d["stage"] == "in bed" and e > s]
+    # On nights without a watch, the phone only knows about time in bed.
+    in_bed = [(s, e) for s, e, d in rows if d["stage"] == "in bed" and e > s]
+    asleep = merged(spans, gap=HOUR)
+    for start, end in merged(in_bed, gap=HOUR):
+        after = bisect.bisect_left(asleep, start - HOUR, key=lambda block: block[1])
+        if after == len(asleep) or asleep[after][0] > end + HOUR:
+            spans += [(s, e) for s, e in in_bed if start <= s < end]
     blocks = []
-    for start, end in merged(spans, gap=3600):
+    for start, end in merged(spans, gap=HOUR):
         inside = [(s, e) for s, e in spans if start <= s < end]
         stages = {}
         for name in ("deep", "core", "rem"):
@@ -978,6 +985,8 @@ class Collector:
             CREATE TABLE IF NOT EXISTS events (kind TEXT, key TEXT, start REAL, end REAL, data TEXT,
                                                PRIMARY KEY (kind, key));
             CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, hash TEXT);
+            CREATE INDEX IF NOT EXISTS events_by_start ON events (kind, start);
+            CREATE INDEX IF NOT EXISTS events_by_end ON events (kind, end);
             CREATE TABLE IF NOT EXISTS pulse (time INTEGER PRIMARY KEY, bpm INTEGER);
             CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT);
         """)
