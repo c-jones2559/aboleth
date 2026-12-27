@@ -6,10 +6,10 @@
 
 const TITLES = {
   calendar: "Calendar", reminders: "Reminders done", places: "Where you went", watching: "Films and TV", music: "Music",
-  games: "Games", github: "GitHub", health: "Workouts",
+  games: "Games", github: "GitHub", heart: "Heart rate", health: "Workouts",
 };
 const SOURCES = {
-  sleep: "sleep", health: "steps and workouts", calendar: "calendar", reminders: "reminders",
+  sleep: "sleep", health: "steps and workouts", heart: "heart rate", calendar: "calendar", reminders: "reminders",
   places: "places", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
@@ -128,6 +128,180 @@ function factCard(day, { name, fields, lines }) {
   return card;
 }
 
+// ---------- heart rate ----------
+
+const SLOT = 10; // minutes covered by each point
+const clockAt = (minutes) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
+
+// "15:00 Outdoor Walk (1h 10m, 5 km)" -> {from: 900, to: 970, name: "Outdoor Walk"}
+function workoutSpans(health, start) {
+  return (health?.lines || []).map(readLine).flatMap(({ time, text, detail }) => {
+    const [, hours = 0, minutes] = detail.match(/^(?:(\d+)h )?(\d+)m/) || [];
+    if (!time || minutes === undefined) return [];
+    let from = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    if (from < start) from += 1440; // after midnight
+    return [{ from, to: from + Number(hours) * 60 + Number(minutes), name: text }];
+  });
+}
+
+function svgNode(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+function heartGraph(points, health) {
+  const measured = points.filter((point) => point[1] !== null);
+  const first = Math.floor(points[0][0] / 60) * 60;
+  const last = Math.ceil((points.at(-1)[0] + SLOT) / 60) * 60;
+  const workouts = workoutSpans(health, first).filter(({ from, to }) => from < last && to > first);
+  const x = (minutes) => (100 * (Math.min(last, Math.max(first, minutes)) - first)) / (last - first);
+  const bottom = Math.floor(Math.min(...measured.map((point) => point[1])) / 20) * 20;
+  const top = Math.max(bottom + 40, Math.ceil(Math.max(...measured.map((point) => point[3])) / 20) * 20);
+  const y = (bpm) => 100 - (100 * (bpm - bottom)) / (top - bottom);
+  const middle = (minutes) => x(minutes + SLOT / 2);
+
+  const box = make("div", "chart heart");
+  const across = make("div", "across");
+  const plot = make("div", "plot");
+  const gridline = (parent, at, label) => {
+    const line = make("span", "gridline");
+    line.style.bottom = `${at}%`;
+    line.append(make("span", "", label));
+    parent.append(line);
+  };
+  for (const { from, to } of workouts) {
+    const shade = make("span", "workout");
+    shade.style.left = `${x(from)}%`;
+    shade.style.width = `${x(to) - x(from)}%`;
+    plot.append(shade);
+  }
+  const step = top - bottom > 80 ? 40 : 20;
+  for (let bpm = bottom; bpm <= top; bpm += step) gridline(plot, 100 - y(bpm), bpm);
+
+  // Where the watch was off there's a gap, not a line drawn across it.
+  const runs = [];
+  for (const point of measured) {
+    if (runs.length && point[0] - runs.at(-1).at(-1)[0] <= 3 * SLOT) runs.at(-1).push(point);
+    else runs.push([point]);
+  }
+  const svg = svgNode("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (const run of runs) {
+    if (run.length === 1) run.push([run[0][0] + SLOT / 2, ...run[0].slice(1)]);
+    const line = (values) => values.map(([at, bpm]) => `${middle(at).toFixed(2)} ${y(bpm).toFixed(2)}`).join("L");
+    const highs = run.map((point) => [point[0], point[3]]);
+    const lows = run.map((point) => [point[0], point[1]]).reverse();
+    svg.append(svgNode("path", { class: "range", d: `M${line([...highs, ...lows])}Z` }),
+      svgNode("path", { class: "average", d: `M${line(run.map((point) => [point[0], point[2]]))}` }));
+  }
+  plot.append(svg);
+  across.append(plot);
+
+  const most = Math.max(...points.map((point) => point[4]));
+  if (most) {
+    across.append(make("p", "strip-name", "Steps"));
+    const strip = make("div", "plot strip");
+    gridline(strip, 100, most.toLocaleString("en-GB"));
+    for (const [at, , , , steps] of points) {
+      if (!steps) continue;
+      const bar = make("span", "steps");
+      bar.style.left = `${x(at)}%`;
+      bar.style.width = `${x(at + SLOT) - x(at)}%`;
+      bar.style.height = `${(100 * steps) / most}%`;
+      strip.append(bar);
+    }
+    across.append(strip);
+  }
+  const cursor = make("span", "cursor");
+  cursor.hidden = true;
+  across.append(cursor);
+
+  const ticks = make("div", "times");
+  const every = last - first > 1080 ? 360 : last - first > 480 ? 180 : 60;
+  for (let at = Math.ceil(first / every) * every; at <= last; at += every) {
+    const tick = make("span", at === first ? "start" : "", clockAt(at));
+    tick.style.left = `${x(at)}%`;
+    ticks.append(tick);
+  }
+
+  const readout = make("p", "readout", "Slide along the graph to see a moment.");
+  const pick = (index) => {
+    const [at, low, bpm, high, steps] = points[index];
+    const during = workouts.filter(({ from, to }) => from < at + SLOT && to > at).map(({ name }) => name);
+    const words = [low === null ? "no heart rate" : low === high ? `${bpm} bpm` : `${bpm} bpm, from ${low} to ${high}`,
+      steps && count(steps, "step"), ...during].filter(Boolean).join(", ");
+    cursor.hidden = false;
+    cursor.style.left = `${middle(at)}%`;
+    readout.replaceChildren(make("span", "", `${clockAt(at)}: ${words}`));
+    across.setAttribute("aria-valuenow", index);
+    across.setAttribute("aria-valuetext", `${clockAt(at)}, ${words}`);
+  };
+  const follow = (event) => {
+    if (event.pointerType !== "mouse" && event.type === "pointermove" && !event.buttons) return;
+    const area = plot.getBoundingClientRect();
+    const at = first + ((event.clientX - area.left) / area.width) * (last - first) - SLOT / 2;
+    let nearest = 0;
+    points.forEach((point, i) => {
+      if (Math.abs(point[0] - at) < Math.abs(points[nearest][0] - at)) nearest = i;
+    });
+    pick(nearest);
+  };
+  across.onpointerdown = follow;
+  across.onpointermove = follow;
+  across.tabIndex = 0;
+  for (const [name, value] of Object.entries({ role: "slider", "aria-label": "Heart rate through the day",
+    "aria-valuemin": 0, "aria-valuemax": points.length - 1, "aria-valuenow": 0, "aria-valuetext": "Nothing picked" })) {
+    across.setAttribute(name, value);
+  }
+  let current = -1;
+  across.onkeydown = (event) => {
+    const move = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 6, PageDown: -6,
+      Home: -Infinity, End: Infinity }[event.key];
+    if (!move) return;
+    event.preventDefault();
+    current = cursor.hidden ? 0 : Number(across.getAttribute("aria-valuenow")) + move;
+    pick(Math.min(points.length - 1, Math.max(0, current)));
+  };
+  box.append(across, ticks);
+  const key = make("p", "key");
+  const entries = [["line", "average"], ["band", "lowest to highest"], workouts.length && ["shade", "workout"]];
+  for (const [kind, name] of entries.filter(Boolean)) key.append(make("span", `swatch ${kind}`), make("span", "", name));
+  box.append(key, readout);
+  return box;
+}
+
+function heartCard(day, file, health) {
+  const { fields, lines, points = [] } = file;
+  if (!points.some((point) => point[1] !== null)) return factCard(day, file); // only the hours are kept
+  const card = make("section", "group");
+  const head = make("div", "head");
+  head.append(make("h2", "", TITLES.heart));
+  const figures = make("dl", "figures");
+  for (const name of ["lowest", "average", "highest"]) {
+    const figure = make("div");
+    figure.append(make("dt", "", upperFirst(name)), make("dd", "", fields[name] || "–"));
+    figures.append(figure);
+  }
+  card.append(head, figures, heartGraph(points, health));
+  const place = `${day}/heart`;
+  const full = opened.has(place);
+  if (full) {
+    const list = make("ul", "lines");
+    for (const line of lines) list.append(lineRow(readLine(line), true));
+    card.append(list);
+  }
+  const more = plainButton(full ? "Hide the hours" : "Show each hour", () => {
+    if (full) opened.delete(place);
+    else opened.add(place);
+    const next = heartCard(day, file, health);
+    card.replaceWith(next);
+    next.querySelector("[aria-expanded]").focus({ preventScroll: true });
+  });
+  more.setAttribute("aria-expanded", String(full));
+  card.append(more);
+  return card;
+}
+
 // What was logged, laid out for reading.
 function writtenCard() {
   const card = make("section", "group written");
@@ -200,7 +374,9 @@ function renderDay() {
   const order = Object.keys(TITLES);
   const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
   const cards = (facts || []).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || name === "places" || !SOURCES[name]));
-  for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) box.append(factCard(entry.day, file));
+  for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) {
+    box.append(file.name === "heart" ? heartCard(entry.day, file, files.health) : factCard(entry.day, file));
+  }
   box.append(...footnotes(files, facts));
 }
 

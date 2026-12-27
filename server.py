@@ -84,6 +84,14 @@ def worker_script(version):
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
 
+def day_facts(diary, day, collector=None):
+    files = diary.facts(day)
+    for file in files:
+        if file["name"] == "heart" and collector:  # its file only has a line for each hour
+            file["points"] = collector.heart_graph(day)
+    return files
+
+
 def offline_copy(diary, moment, collector=None):
     """Everything the page needs to carry on without the server."""
     now = diary.now(moment)
@@ -94,7 +102,7 @@ def offline_copy(diary, moment, collector=None):
     seen = diary.catalogues([group["key"] for group in lists])
     return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
-            "facts": {day.isoformat(): diary.facts(day) for day in days},
+            "facts": {day.isoformat(): day_facts(diary, day, collector) for day in days},
             "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
             "sources": collector.connected() if collector else {}}
 
@@ -195,7 +203,7 @@ def make_handler(diary, password="", collector=None):
                 if url.path == "/api/streaks":
                     return self.reply(200, diary.streaks(parse_day(query["day"])))
                 if url.path == "/api/facts":
-                    return self.reply(200, diary.facts(parse_day(query["day"])))
+                    return self.reply(200, day_facts(diary, parse_day(query["day"]), collector))
                 if url.path == "/api/overview":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, stats.overview(query["span"], parse_day(query["day"]), today))
