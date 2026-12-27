@@ -45,11 +45,17 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
-## The two tabs
+## The three tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
 then sleep, weather, calendar, music, films, games and anything else collected for it. Any other
 `.md` file you put in a day's folder shows up there too.
+
+**Overview** counts up a week, month or year: ratings, days written, goals, how often each person,
+game and activity came up, sleep, steps, music and the rest. Weeks start on Monday. It's worked out
+from the files each time, so days you fill in later count. "Out of" counts start from your first
+entry, and leave out today until you've written something. Offline, it shows the current week, month
+and year as they were when last opened with a connection.
 
 ## Activities and goals
 

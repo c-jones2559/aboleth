@@ -67,6 +67,7 @@ function storeDraft(draft) {
   storageFull = !remember(`draft-${draft.day}`, draft);
   if (!storageFull) return;
   dropFacts();
+  dropOverviews();
   storageFull = !remember(`draft-${draft.day}`, draft);
 }
 
@@ -300,7 +301,7 @@ function showStatus() {
   if (storageFull) text = "This device is out of space, so keep this page open until it says saved.";
   else if (problem) text = `Not saved: ${problem}`;
   else if (drafts.has(entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
-  else if (entry?.version) text = "Saved";
+  else if (entry?.version && !overviewing()) text = "Saved";
   setStatus([text, others].filter(Boolean).join(" · "));
 }
 
@@ -395,6 +396,7 @@ async function refresh() {
   else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
   updateStreaks();
   showStatus();
+  if (overviewing()) fetchOverview();
 }
 
 const onDevice = (day) => drafts.get(day) || copies.get(day);
@@ -456,12 +458,28 @@ function setStatus(text) {
   $("status").textContent = text;
 }
 
-function render() {
+// The title and arrows, which are for a day, or for a whole week, month or year on the Overview tab.
+function renderHead() {
+  const whole = overviewing();
+  $("notices").hidden = whole && Boolean(entry);
+  $("prev").setAttribute("aria-label", `Previous ${whole ? period.span : "day"}`);
+  $("next").setAttribute("aria-label", `Next ${whole ? period.span : "day"}`);
+  $("next").disabled = whole && range().to >= now.day;
+  if (whole) {
+    $("title").textContent = periodTitle(range());
+    $("picker").value = period.day;
+    return;
+  }
+  if (!entry) return;
   const thisYear = entry.day.slice(0, 4) === now.calendar.slice(0, 4);
   $("title").textContent = format(entry.day, {
     weekday: "long", day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }),
   });
   $("picker").value = entry.day;
+}
+
+function render() {
+  renderHead();
   $("text").value = entry.text;
   $("text").parentNode.dataset.text = entry.text;
   $("song").value = entry.song;
@@ -997,14 +1015,18 @@ $("edit").onclick = () => {
   adding = null;
   renderGroups();
 };
-$("prev").onclick = () => entry && open(shift(entry.day, -1));
-$("next").onclick = () => entry && open(shift(entry.day, 1));
+$("prev").onclick = () => (overviewing() ? movePeriod(-1) : entry && open(shift(entry.day, -1)));
+$("next").onclick = () => (overviewing() ? movePeriod(1) : entry && open(shift(entry.day, 1)));
 $("picker").onclick = () => {
   try {
     $("picker").showPicker();
   } catch { /* older browsers open it themselves */ }
 };
-$("picker").onchange = () => entry && $("picker").value && open($("picker").value);
+$("picker").onchange = () => {
+  const day = $("picker").value;
+  if (day && overviewing()) lookAt(period.span, day > now.day ? now.day : day);
+  else if (day && entry) open(day);
+};
 $("away").firstElementChild.onclick = () => open(now.day);
 $("problem").lastElementChild.onclick = () => retry?.();
 $("night").lastElementChild.onclick = () => {
@@ -1042,4 +1064,5 @@ if (navigator.serviceWorker) {
 navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low
 
 recallFacts();
+recallOverviews();
 start();

@@ -1,7 +1,7 @@
 // Run with: node --test tests/*.js
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isCovered, runUpTo, settle, shift } = require("../static/rules.js");
+const { isCovered, periodOf, runUpTo, settle, shift } = require("../static/rules.js");
 
 const item = (name, aliases = []) => ({ name, aliases });
 const group = (key, items, aliases = []) => ({ key, items, aliases });
@@ -27,4 +27,13 @@ test("old entries are filed under today's lists", () => {
   assert.deepEqual(settle({ people: ["al", "alex", "stranger"], hobbies: ["walk", "chess"], goals: ["home"], other: ["x"] }, groups),
     { people: ["alex", "stranger"], fun: ["walk"], places: ["chess"], goals: ["home"], other: ["x"] });
   assert.deepEqual(settle({ people: [] }, groups), { people: [] });
+});
+
+test("weeks start on Monday and can cross into another year", () => {
+  const range = (span, day) => { const { from, to } = periodOf(span, day); return [from, to]; };
+  assert.deepEqual(range("week", "2027-01-01"), ["2026-12-28", "2027-01-03"]);
+  assert.deepEqual(range("week", "2027-01-03"), ["2026-12-28", "2027-01-03"]);
+  assert.deepEqual(range("month", "2028-02-10"), ["2028-02-01", "2028-02-29"]);
+  assert.deepEqual(range("month", "2026-12-31"), ["2026-12-01", "2026-12-31"]);
+  assert.deepEqual(range("year", "2026-05-05"), ["2026-01-01", "2026-12-31"]);
 });

@@ -621,16 +621,11 @@ class Diary:
         filled = any(load_list(fields[key]) for key in ("rating", "song") if key in fields)
         return set(ticks.get(GOALS, [])) | ({""} if body.strip() or filled or any(ticks.values()) else set())
 
-    def streaks(self, day):
-        """How many days in a row each goal was done, up to the day before this one.
-
-        "" is the diary itself: days in a row with anything written. It's all counted from the
-        files each time, so days added to the folder later are picked up."""
-        groups = self.groups()
-        settle = settler(groups)
-        counts, covered = {"": 0}, {}
-        for goal in (i for g in groups if g["key"] == GOALS for i in g["items"]):
-            counts[goal["name"]] = 0
+    @staticmethod
+    def carried(goals):
+        """{goal: (the day before, the last day)} of each streak brought from another app."""
+        covered = {}
+        for goal in goals:
             match = re.fullmatch(r"(\d+) days? to (\d{4}-\d\d-\d\d)", goal["carried"] or "")
             try:
                 if match:
@@ -638,6 +633,18 @@ class Diary:
                     covered[goal["name"]] = until - timedelta(days=int(match[1])), until
             except (ValueError, OverflowError):
                 pass  # not a real date
+        return covered
+
+    def streaks(self, day):
+        """How many days in a row each goal was done, up to the day before this one.
+
+        "" is the diary itself: days in a row with anything written. It's all counted from the
+        files each time, so days added to the folder later are picked up."""
+        groups = self.groups()
+        settle = settler(groups)
+        goals = [i for g in groups if g["key"] == GOALS for i in g["items"]]
+        counts = {"": 0, **{goal["name"]: 0 for goal in goals}}
+        covered = self.carried(goals)
         running = set(counts)
         while running and day > date.min:
             day -= timedelta(days=1)

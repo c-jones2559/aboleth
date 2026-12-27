@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from collect import Collector
+from stats import Stats
 from store import Conflict, Diary
 
 STATIC = Path(__file__).parent / "static"
@@ -27,6 +28,7 @@ FILES = {
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
+    "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -37,7 +39,7 @@ PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manif
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/sw.js", "/worker"}
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/sw.js", "/worker"}
 
 
 def local_time(tz_name):
@@ -108,6 +110,7 @@ def clean_entry(data):
 
 def make_handler(diary, password="", collector=None):
     lock = threading.Lock()
+    stats = Stats(diary)
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 
@@ -189,6 +192,9 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(200, diary.streaks(parse_day(query["day"])))
                 if url.path == "/api/facts":
                     return self.reply(200, diary.facts(parse_day(query["day"])))
+                if url.path == "/api/overview":
+                    today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
+                    return self.reply(200, stats.overview(query["span"], parse_day(query["day"]), today))
                 if url.path == "/api/entry":
                     return self.reply(200, diary.read(parse_day(query["day"])))
             self.reply(404, {"error": "Not found."})

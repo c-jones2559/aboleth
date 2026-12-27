@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from server import make_handler  # noqa: E402
+from stats import Stats, period  # noqa: E402
 from store import Conflict, Diary, civil_dawn  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
@@ -285,6 +286,103 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.diary.save(DAY, self.diary.read(DAY), NOW)["written"], "teatime")
 
 
+class StatsTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.diary = Diary(self.root)
+        self.stats = Stats(self.diary)
+
+    def put(self, day, name, text):
+        folder = self.root / day.replace("-", "/")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.md").write_text(text)
+
+    def log(self, day, **changes):
+        self.diary.save(date.fromisoformat(day), entry(**changes), NOW)
+
+    def overview(self, span, day, today="2027-01-03"):
+        return self.stats.overview(span, date.fromisoformat(day), date.fromisoformat(today))
+
+    def test_periods(self):
+        def words(span, day):
+            return [d.isoformat() for d in period(span, date.fromisoformat(day))]
+        self.assertEqual(words("week", "2027-01-01"), ["2026-12-28", "2027-01-03"])
+        self.assertEqual(words("week", "2026-12-28"), ["2026-12-28", "2027-01-03"])
+        self.assertEqual(words("month", "2028-02-10"), ["2028-02-01", "2028-02-29"])
+        self.assertEqual(words("month", "2026-12-31"), ["2026-12-01", "2026-12-31"])
+        self.assertEqual(words("year", "2026-05-05"), ["2026-01-01", "2026-12-31"])
+        for span, day in (("decade", DAY), ("week", date.max), ("month", date.max)):
+            with self.assertRaises(ValueError):
+                period(span, day)
+
+    def test_a_week_across_two_years(self):
+        self.log("2026-12-27", rating="4")
+        self.log("2026-12-28", rating="6", text="two words", activities={"people": ["alex"]})
+        self.log("2027-01-02", rating="7.5", song="Night Song", activities={"people": ["alex", "sam"]})
+        found = self.overview("week", "2027-01-01")
+        self.assertEqual((found["from"], found["to"]), ("2026-12-28", "2027-01-03"))
+        self.assertEqual(found["series"]["rating"], [6, None, None, None, None, 7.5, None])
+        self.assertEqual((found["averages"]["rating"], found["before"]["rating"]), (6.75, 4))
+        self.assertEqual((found["written"], found["days"], found["words"]), (2, 6, 2))  # today isn't written yet
+        self.assertEqual([(g["key"], g["top"]) for g in found["groups"]], [("people", [["alex", 2], ["sam", 1]])])
+        self.assertEqual(found["songs"], [["Night Song", 1]])
+
+    def test_days_before_the_diary_dont_count_against_it(self):
+        self.log("2026-12-26", rating="6")
+        self.log("2026-12-27", rating="7")
+        found = self.overview("year", "2026-01-01", today="2026-12-27")
+        self.assertEqual((found["written"], found["days"]), (2, 2))
+        self.assertEqual(len(found["series"]["rating"]), 361)
+        self.assertIsNone(found["before"]["rating"])
+
+    def test_nothing_there(self):
+        for day in ("2026-12-01", "2030-01-01", "0001-01-01"):
+            found = self.overview("month", day)
+            self.assertEqual((found["written"], found["days"], found["averages"]["rating"]), (0, 0, None))
+
+    def test_goals_count_carried_streaks_once(self):
+        self.diary.activities_path.write_text(
+            "## Goals\n- 📖 read (aka Reading) [3 days to 2026-12-23]\n- stretch\n- old (hidden)\n")
+        self.log("2026-12-21", text="x")
+        self.put("2026-12-23", "entry", "---\ngoals: [Reading]\n---\n")
+        self.log("2026-12-24", activities={"goals": ["read"]})
+        found = self.overview("week", "2026-12-24", today="2026-12-26")
+        self.assertEqual(found["days"], 5)
+        self.assertEqual(found["goals"], [["read", 4], ["stretch", 0]])
+
+    def test_collected_files(self):
+        self.put("2026-12-28", "sleep", "---\nslept: 7h 10m\n---\n\n- 00:40 to 08:05, 7h 10m\n")
+        self.put("2026-12-29", "sleep", "---\nslept: 50m\n---\n")
+        self.put("2026-12-28", "health", "---\nsteps: 8000\nresting_heart_rate: 58\n---\n\n- 14:10 Walk (52m, 4.10 km)\n")
+        self.put("2026-12-28", "games", "---\nplayed: 1h 15m\n---\n\n- Portal 2 (1h 15m, between about 16:00 and 17:30)\n")
+        self.put("2026-12-29", "games", "---\nplayed: 20m\n---\n\n- Portal 2 (20m, between about 16:00 and 17:30)\n")
+        self.put("2026-12-28", "watching", "---\nwatched: 1h 42m\n---\n\n- 20:10 A Film (2008) (1h 42m)\n")
+        self.put("2026-12-28", "music", "---\nplays: 3\n---\n\n- 14:02 Stand by Me by Ben\n- 14:05 Stand by Me by Ben\n- 15:00 One (5m) by Al\n")
+        self.put("2026-12-28", "github", "---\ncommits: 1\n---\n\n- 13:02 example: Fix: the footer\n")
+        self.put("2026-12-28", "calendar", "---\nevents: 2\n---\n\n- all day: Holiday\n- 18:00 to 19:00 Practice\n")
+        found = self.overview("week", "2026-12-28")
+        self.assertEqual(found["averages"], {"rating": None, "sleep": 240, "steps": 8000, "heart": 58})
+        self.assertEqual(found["games"], {"total": 95, "top": [["Portal 2", 95]]})
+        self.assertEqual(found["watching"], {"total": 102, "top": [["A Film (2008)", 102]]})
+        self.assertEqual(found["music"], {"total": 3, "artists": [["Ben", 2], ["Al", 1]],
+                                          "top": [["Stand by Me by Ben", 2], ["One (5m) by Al", 1]]})
+        self.assertEqual(found["github"]["top"], [["example", 1]])
+        self.assertEqual(found["workouts"]["top"], [["Walk", 1]])
+        self.assertEqual((found["calendar"], found["reminders"]), (2, 0))
+
+    def test_changes_show_up(self):
+        self.put("2026-12-28", "entry", "---\nrating: 7/10\n---\n")
+        self.assertIsNone(self.overview("week", "2026-12-28")["averages"]["rating"])
+        self.put("2026-12-28", "entry", "---\nrating: 7\npeople: [al]\n---\n")
+        self.assertEqual(self.overview("week", "2026-12-28")["averages"]["rating"], 7)
+        self.diary.edit_activities("add", "People", "alex (aka Al)")  # renaming changes earlier days too
+        self.assertEqual(self.overview("week", "2026-12-28")["groups"][0]["top"], [["alex", 1]])
+        (self.root / "2026/12/28/entry.md").unlink()
+        self.assertEqual(self.overview("week", "2026-12-28")["written"], 0)
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -308,7 +406,7 @@ class ServerTest(unittest.TestCase):
 
     def test_offline(self):
         write = {"X-Aboleth": "1"}
-        for path in ("/", "/app.js", "/day.js", "/merge.js"):
+        for path in ("/", "/app.js", "/day.js", "/overview.js", "/merge.js"):
             self.assertEqual(self.call(path)[0], 200)
         status, headers, body = self.call("/sw.js")
         self.assertRegex(body.decode(), r'^const VERSION = "[0-9a-f]{16}";\nconst PAGE = \["/", ')
@@ -350,6 +448,9 @@ class ServerTest(unittest.TestCase):
         cookie = {"Cookie": headers["Set-Cookie"].split(";")[0]}
         self.assertEqual(self.call("/api/entry?day=2026-12-25", **cookie)[0], 200)
         self.assertEqual(self.call("/api/entry?day=../../etc", **cookie)[0], 400)
+        self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25")[0], 401)
+        self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25", **cookie)[0], 200)
+        self.assertEqual(self.call("/api/overview?span=week&day=9999-12-31", **cookie)[0], 400)
         self.assertEqual(self.call("/../server.py", **cookie)[0], 404)
         self.assertEqual(self.call("/api/entry", entry(day="2026-12-25", text="hi"), **write, **cookie)[0], 200)
         self.assertEqual(self.call("/api/entry", entry(day="2026-12-25", text="x"), **write, **cookie)[0], 409)
