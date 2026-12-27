@@ -26,6 +26,9 @@ behind a reverse proxy with HTTPS. Don't open the port to the internet as it is.
       timeline.md              where you lived and what you were doing
       2026/01/15/entry.md      what you wrote
       2026/01/16/day.md        when the day started, if you slept before dawn
+      2026/01/15/summary.md    what Claude wrote about the day, if you set that up
+      2026/weeks/2026-W03.md   and about the week, the month (2026/01/summary.md)
+      2026/summary.md          and the year
 
 An entry looks like this:
 
@@ -167,6 +170,40 @@ When today is open on Log and you wrote something on the same date in earlier ye
 for each year above the entry. Swipe sideways for more, and tap one to open that day. They're kept
 on the device a week ahead, so they show without a signal too, but opening the whole day needs one.
 29 February only comes up on 29 February.
+
+## Summaries
+
+`summarise.py` has Claude write a summary of each day, week, month and year. They show at the top of the
+Day and Overview tabs. aboleth works out the numbers and Claude writes around them. Weeks and months
+are written from their days, and years from their months.
+
+It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
+there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
+you wrote, and what was collected, spending and health included. On your own plan, whether it can be
+used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
+Claude gets no tools, so nothing written in the diary can make it do anything but write.
+
+    python3 summarise.py --check             # tries it on a made-up day
+    python3 summarise.py --show 2026-01-15   # prints what would be sent for a day, and sends nothing
+    python3 summarise.py --sample 10         # writes ten days that differ, to see how they read
+
+To have it done every night, run `crontab -e` and add this line, with your own path to `claude`:
+
+    10 5-8 * * * cd ~/aboleth && PATH=$HOME/.local/bin:$PATH python3 summarise.py >> ~/.local/state/aboleth-summaries.log 2>&1
+
+That does new days, and longer ones once they're over. Add `--old 60` to also catch up on 60 older days a
+night, newest first. It tries again each hour in case a limit was reached, and never does more than
+that many old days in one night.
+
+- Only days with something written in them get a summary.
+- If you change an entry, its summary is rewritten, and so are the week, month and year it's in. Data that
+  arrives late only counts for the first week.
+- If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
+- If Claude declines to summarise a day, the page says so and it isn't asked again.
+- Quotation marks are taken off anything that isn't word for word what you wrote.
+
+`--model` picks the model. To use something other than Claude Code, replace `ask_claude`, the one
+function that knows about it.
 
 ## Data collected for you
 

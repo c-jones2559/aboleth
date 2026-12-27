@@ -343,6 +343,23 @@ function writtenCard() {
   return card;
 }
 
+// What Claude wrote about a day, week, month or year. It's only ever shown as text.
+function summaryCard(summary) {
+  if (!summary) return null;
+  const { title, paragraphs, points, declined, model, written } = summary;
+  if (declined) return make("p", "hint", "Claude declined to summarise this.");
+  const card = make("section", "group summary");
+  card.append(make("h2", "", title || "Summary"));
+  for (const text of paragraphs) {
+    card.append(text.startsWith("### ") ? make("h3", "", text.slice(4)) : make("p", "prose", text));
+  }
+  const facts = make("dl", "facts");
+  for (const [name, text] of points) facts.append(factRow(name, text));
+  if (points.length) card.append(facts);
+  if (model) card.append(make("p", "hint", `Written by ${model}${written ? `, ${written}` : ""}`));
+  return card;
+}
+
 // Says what's missing, so an empty day doesn't look broken. Setup only matters for today.
 function footnotes(files, facts) {
   const notes = [];
@@ -385,8 +402,10 @@ function renderDay() {
   const facts = kept.get(entry.day);
   const files = Object.fromEntries((facts || []).map((file) => [file.name, file]));
   const status = files[".status"]?.rows || [];
+  const summary = files.summary?.summary;
   delete files[".status"];
-  box.replaceChildren(...(facts ? [statusCard(status)] : []), writtenCard());
+  delete files.summary;
+  box.replaceChildren(...[facts && statusCard(status), summaryCard(summary), writtenCard()].filter(Boolean));
   const rows = glance(files);
   if (rows.length) {
     const list = make("dl", "facts group");

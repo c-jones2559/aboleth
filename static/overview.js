@@ -638,6 +638,7 @@ function renderOverview(trouble = "") {
     const days = { say: (n) => count(n, "day") };
     const usual = data.averages.rating;
     const found = [
+      summaryCard(data.summary),
       moodCard(data),
       extremes(data),
       tiles(data),
