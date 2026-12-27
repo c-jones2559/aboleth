@@ -511,6 +511,7 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(11, "calendar").endswith("- all day: Away\n- all day: Trip\n"))
         self.assertTrue(self.file(12, "calendar").endswith("events: 1\n---\n\n- 06:00 to 15:00 Trip\n"))
         self.assertIsNone(self.file(17, "calendar"))
+        self.assertEqual(collector.coming(date(2026, 7, 16)), {date(2026, 7, 17): ["Tomorrow"]})
         self.assertIn("13:00 to 13:30 Old", (self.root / "2024/05/01/calendar.md").read_text())
         self.assertTrue((self.root / "2024/03/27/calendar.md").exists())
         self.assertFalse((self.root / "2024/03/24").exists())
