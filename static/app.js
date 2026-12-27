@@ -949,7 +949,7 @@ let worker = null;
 let outdated = false; // a newer page has been fetched and is used from the next load
 if (navigator.serviceWorker) {
   const first = !navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("/sw.js").then((registration) => { worker = registration; }).catch(() => {});
+  navigator.serviceWorker.register("/worker").then((registration) => { worker = registration; }).catch(() => {});
   navigator.serviceWorker.addEventListener("controllerchange", () => { outdated = !first; });
 }
 navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low

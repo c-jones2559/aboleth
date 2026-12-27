@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -33,7 +34,7 @@ PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manif
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/sw.js"}
+PUBLIC |= {"/", "/app.js", "/merge.js", "/sw.js", "/worker"}
 
 
 def local_time(tz_name):
@@ -51,13 +52,30 @@ def parse_day(text):
     return day
 
 
-def worker_script():
-    """sw.js, stamped with the files to keep and their state, so that phones notice an update."""
+def page_version():
+    """Changes whenever any file of the page does."""
     digest = hashlib.sha256()
     for path in sorted(STATIC.iterdir()):
         digest.update(path.read_bytes())
-    page = [path for path in FILES if not path.startswith("/login")]
-    stamp = f'const VERSION = "{digest.hexdigest()[:16]}";\nconst PAGE = {json.dumps(page)};\n'
+    return digest.hexdigest()[:16]
+
+
+def page_file(path, version):
+    """One file of the page. HTML asks for its other files by version, as in /app.js?v=1a2b.
+
+    Proxies and browsers can hold on to old files whatever headers we send, so a new version
+    needs new addresses, or an old script could end up in a new page."""
+    name, kind = FILES[path]
+    body = (STATIC / name).read_bytes()
+    if name.endswith(".html"):
+        body = re.sub(rb'((?:href|src)="/[\w-]+\.\w+)"', rb'\1?v=' + version.encode() + rb'"', body)
+    return body, kind
+
+
+def worker_script(version):
+    """sw.js, stamped with the version and the addresses of the files to keep."""
+    page = [path if path == "/" else f"{path}?v={version}" for path in FILES if not path.startswith("/login")]
+    stamp = f'const VERSION = "{version}";\nconst PAGE = {json.dumps(page)};\n'
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
 
@@ -145,10 +163,14 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(401, {"error": "Sign in again."})
                 return self.reply(303, b"", "text/plain", [("Location", "/login")])
             if url.path in FILES:
-                name, kind = FILES[url.path]
-                return self.reply(200, (STATIC / name).read_bytes(), kind)
-            if url.path == "/sw.js":
-                return self.reply(200, worker_script(), "text/javascript; charset=utf-8")
+                version = page_version()
+                if query.get("v", version) != version:
+                    return self.reply(404, {"error": "That version of the page is gone."})
+                return self.reply(200, *page_file(url.path, version))
+            # /worker has no .js on the end because proxies pick what to cache by the ending.
+            # /sw.js is its first address, still asked for by devices that started with it.
+            if url.path in ("/worker", "/sw.js"):
+                return self.reply(200, worker_script(page_version()), "text/javascript; charset=utf-8")
             with lock:
                 if url.path == "/api/offline":
                     return self.reply(200, offline_copy(diary, local_time(query.get("tz"))))
