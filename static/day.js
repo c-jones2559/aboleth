@@ -5,12 +5,13 @@
 // helpers these functions use.
 
 const TITLES = {
-  calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending", watching: "Films and TV", music: "Music",
-  games: "Games", github: "GitHub", heart: "Heart rate", health: "Workouts",
+  calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending",
+  watching: "Films and TV", music: "Music",
+  games: "Games", github: "GitHub", files: "Nextcloud files", heart: "Heart rate", health: "Workouts",
 };
 const SOURCES = {
   sleep: "sleep", health: "steps and workouts", heart: "heart rate", calendar: "calendar", reminders: "reminders",
-  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
+  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", files: "Nextcloud files", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
 const SHORT_LIST = 6;
@@ -74,6 +75,7 @@ function glance(files) {
 function total(name, fields) {
   if (name === "music" && fields.plays) return count(fields.plays, "play");
   if (name === "github" && fields.commits) return count(fields.commits, "commit");
+  if (name === "files" && fields.files) return count(fields.files, "file");
   if (name === "places" && Number(fields.distance_km)) return `${fields.distance_km} km`;
   if (name === "spending" && fields.spent_gbp) return money(fields.spent_gbp);
   return { watching: fields.watched, games: fields.played }[name] || "";

@@ -563,6 +563,138 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(15, "reminders").endswith("- 12:05 Post parcel\n"))
         self.assertNotIn("stamps", self.file(15, "reminders"))
 
+    def test_nextcloud_files(self):
+        def change(number, kind, when, *paths, was=()):
+            rich = {f"oldfile{n}": {"type": "file", "id": str(n), "path": path} for n, path in enumerate(was)}
+            return {"activity_id": number, "type": kind, "datetime": f"2026-07-{when}:00+00:00", "subject_rich": ["", rich],
+                    "objects": {str(n): path for n, path in enumerate(paths)}}
+
+        history = [
+            change(1, "file_created", "14T09:00", "/Notes", "/Notes/plan.md"),
+            change(2, "file_changed", "14T09:30", "/Notes/plan.md"),
+            change(3, "calendar_event", "14T09:30", ""),
+            change(4, "file_changed", "14T10:00", "/old.md", "/.obsidian/workspace.json"),
+            change(5, "file_created", "14T11:00", "/temp.txt"),
+            change(6, "file_deleted", "14T11:05", "/temp.txt", "/gone.txt"),
+            change(7, "file_changed", "14T12:00", "/b.md", "//d.md", was=("a.md", "Notes/c.md")),
+            change(8, "file_changed", "15T00:30", "/late.md"),
+            *[change(n, "file_created", f"15T{n}:00", *(f"/Phone/Camera/{n}-{i}.jpg" for i in range(5))) for n in (10, 11, 12)],
+        ]
+        asked = []
+
+        def send(cloud, method, address, headers, body=None, hints=()):
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+            since, limit = int(query["since"]), int(query["limit"])
+            asked.append(since)
+            rows = history[::-1][:limit] if query["sort"] == "desc" else [
+                r for r in history if r["activity_id"] > since][:min(limit, 4)]
+            last = {"X-Activity-Last-Given": str(rows[-1]["activity_id"])} if rows else {}
+            return (json.dumps({"ocs": {"data": rows}}).encode() if rows else b""), last
+
+        for target, stand_in in (("_send", send), ("calendars", lambda cloud: ({}, set()))):
+            patch = mock.patch.object(collect.Nextcloud, target, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        cloud = {"NEXTCLOUD_URL": "cloud.example.com", "NEXTCLOUD_USER": "sam", "NEXTCLOUD_PASSWORD": "app"}
+        collector = self.make(**cloud)
+        self.assertEqual(collector.run()["Nextcloud files"], "working")
+        self.assertTrue(self.file(14, "files").endswith("""files: 6
+---
+
+- 10:00 added Notes/plan.md
+- 11:00 changed old.md
+- 12:05 deleted gone.txt
+- 13:00 moved Notes/c.md to the top folder as d.md
+- 13:00 renamed a.md to b.md
+- 01:30 changed late.md
+"""))
+        self.assertTrue(self.file(15, "files").endswith(
+            "files: 15\n---\n\n- 11:00 to 13:00 added 15 files in Phone/Camera\n"))
+
+        asked.clear()
+        collector.run()
+        self.assertEqual(asked, [0])  # just whether there's anything new
+        history.append(change(13, "file_deleted", "15T14:00", "/Phone"))  # everything added that day goes again
+        collector.run()
+        self.assertTrue(self.file(15, "files").endswith("files: 1\n---\n\n- 15:00 deleted Phone\n"))
+        self.assertIn("starts 2026-07-14", collector.check()["Nextcloud files"])
+        self.assertNotIn("Nextcloud files", self.make(**cloud, NEXTCLOUD_FILES="no").run())
+
+    def test_nextcloud_files_in_bulk(self):
+        changes = [(n * 60, "added", f"Backup/{n % 40}/deep/{n}.txt", "") for n in range(80)]
+        self.assertEqual(collect.file_groups(changes), [(0, 79 * 60, "added 80 files in Backup")])
+        changes = [(0, "changed", f"{n}.txt", "") for n in range(3)]
+        self.assertEqual(len(collect.file_groups(changes)), 3)
+
+    def vikunja(self, tasks):
+        """A stand-in for Vikunja, from {id: (title, done, done_at, repeat_after, updated)}. Returns what it was asked.
+
+        Its replies are copied from the shape of a real Vikunja 2.9's, with two tasks to a page.
+        """
+        asked = []
+
+        def fetch(url, params, headers, hints):
+            self.assertEqual((url, headers), ("https://tasks.example.com/api/v2/tasks", {"Authorization": "Bearer tk"}))
+            since = params["filter"].removeprefix("updated >= ")
+            asked.append((since, params["page"]))
+            found = [{"id": n, "title": title, "done": done, "done_at": at or "0001-01-01T00:00:00Z",
+                      "repeat_after": repeat, "repeat_mode": 0, "updated": updated}
+                     for n, (title, done, at, repeat, updated) in sorted(tasks.items()) if updated >= since]
+            start = (params["page"] - 1) * 2
+            return {"items": found[start:start + 2] or None, "total": len(found), "page": params["page"],
+                    "per_page": 2, "total_pages": (len(found) + 1) // 2}
+
+        fake = mock.patch("collect.fetch_json", fetch)
+        fake.start()
+        self.addCleanup(fake.stop)
+        return asked
+
+    def test_vikunja(self):
+        first = self.root / "2026/07/01/entry.md"
+        first.parent.mkdir(parents=True)
+        first.write_text("---\nday: 2026-07-01\nrating: 5\n---\n")
+        early, noon = "2026-07-14T01:30:00Z", "2026-07-15T11:05:09Z"
+        tasks = {1: ("Post parcel", True, noon, 0, noon), 2: ("Water plants", False, early, 86400, early),
+                 3: ("Not yet", False, None, 0, noon), 11: ("Buy stamps", True, noon, 0, noon),
+                 12: ("Before the diary", True, "2026-06-01T12:00:00Z", 0, noon)}
+        asked = self.vikunja(tasks)
+        collector = self.make(VIKUNJA_URL="tasks.example.com/projects/1", VIKUNJA_KEY="tk")
+        collector.receive(b"reminder | 2026-07-15T12:09:00+01:00 | Post Parcel\n"
+                          b"reminder | 2026-07-15T18:00:00+01:00 | Post parcel\n")
+        self.assertEqual(collector.run()["Vikunja"], "working")
+        self.assertEqual(asked, [("1970-01-01T00:00:00Z", page) for page in (1, 2, 3)])
+        self.assertTrue(self.file(15, "reminders").endswith(
+            "finished: 3\n---\n\n- 12:05 Buy stamps\n- 12:05 Post parcel\n- 18:00 Post parcel\n"))
+        self.assertTrue(self.file(13, "reminders").endswith("- 02:30 Water plants\n"))  # before dawn on the 14th
+        self.assertFalse((self.root / "2026/06").exists())
+        self.assertEqual(collector.connected()["reminders"], "on")
+        self.assertEqual(collector.check()["Vikunja"], "working, 3 tasks finished in the last week")
+
+        # One unticked, one deleted, and the repeating one finished again, then no longer repeating.
+        later = "2026-07-16T10:00:00Z"
+        tasks[11] = ("Buy stamps", False, None, 0, later)
+        tasks[2] = ("Water plants", False, later, 86400, later)
+        del tasks[1]
+        asked.clear()
+        collector.run()
+        self.assertEqual(asked[0][0], "2026-07-15T11:00:00Z")
+        tasks[2] = ("Water plants", True, "2026-07-16T10:30:00Z", 0, later)
+        collector.run()
+        self.assertNotIn("stamps", self.file(15, "reminders"))
+        self.assertIn("- 12:05 Post parcel", self.file(15, "reminders"))
+        self.assertIn("Water plants", self.file(13, "reminders"))
+        self.assertTrue(self.file(16, "reminders").endswith("- 11:00 Water plants\n- 11:30 Water plants\n"))
+
+    def test_vikunja_in_trouble(self):
+        collector = self.make(VIKUNJA_URL="https://tasks.example.com", VIKUNJA_KEY="tk")
+        for reply in ({}, [], {"total_pages": 1, "items": [{"id": 1}]}):
+            with mock.patch("collect.fetch_json", return_value=reply):
+                self.assertIn("changed shape", collector.run()["Vikunja"])
+        with mock.patch("collect.fetch_json", side_effect=NotReady("it answered with error 401")):
+            collector.said = collector.run()
+        self.assertEqual(collector.connected()["reminders"], "it answered with error 401")
+        self.assertIn("off", self.make().check()["Vikunja"])
+
     def test_weather(self):
         self.diary.location = (51.5, -0.1)
         day = {"weather_code": 61, "temperature_2m_max": 20.5, "temperature_2m_min": 11,

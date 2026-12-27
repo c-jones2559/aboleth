@@ -57,6 +57,17 @@ from the files each time, so days you fill in later count. "Out of" counts start
 entry, and leave out today until you've written something. Offline, it shows the current week, month
 and year as they were when last opened with a connection.
 
+## Achievements
+
+"Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
+different people, with the day each was reached. Goals have their own streaks there, and collected
+data such as music, steps and places has milestones too. The longest streak is what counts, so breaking
+one doesn't take anything away.
+
+Nothing is stored about them. They're worked out from the files each time, so days you fill in later
+count, with the right dates. The line under the streak says when there's a new one. The milestones
+are the lists of numbers at the top of `achievements.py`.
+
 ## Activities and goals
 
 Each `## ` heading in `activities.md` is a group on the page, and each `- ` line under it is
@@ -130,11 +141,13 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `games.md` | Steam, from the day you turn it on | `.env` |
 | `heart.md` (heart rate, hour by hour) | your phone | `.env`, then the phone |
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
+| `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
-| `sleep.md`, `reminders.md` | your phone | `.env`, then the phone |
+| `reminders.md` (what you finished) | Vikunja 2.4 or newer, Nextcloud, or your phone | `.env` |
+| `sleep.md` | your phone | `.env`, then the phone |
 | `health.md` (steps, resting heart rate, workouts) | your phone | `.env`, then the phone |
 
 All of it is optional. For the folders, copy `compose.override.example.yaml` to
@@ -183,6 +196,36 @@ means a calendar that's only on the phone won't show.
 
 With `NEXTCLOUD_TASKS=yes`, tasks you finish in Nextcloud Tasks go in `reminders.md`. They stay there
 if you clear finished tasks.
+
+### Nextcloud files
+
+With the same settings, `files.md` lists the files you added, changed, moved and deleted, by name.
+What's in them is never read. It comes from Nextcloud's Activity app, so files changed behind
+Nextcloud's back, and other people's changes in shared folders, aren't there.
+
+- A file changed many times in a day is listed once, and one added and deleted the same day isn't.
+- More than three files in the same folder become one line, such as "added 120 files in Photos". On a
+  day with a lot of folders, those are joined up too, so there are about 20 lines at most.
+- Hidden files, and anything in a hidden folder, are left out.
+
+Nextcloud keeps a year of this unless `activity_expire_days` in its `config.php` says otherwise, so
+the first run can go back that far. aboleth keeps its own copy after that. Times on days from before the
+first run can be up to three hours late, because Nextcloud joins changes together.
+
+`NEXTCLOUD_FILES=no` turns it off.
+
+### Vikunja tasks
+
+Put the address and an API token in `.env`; the notes there say how to make one that can only read tasks.
+Tasks go in `reminders.md` on the day you finish them, within ten minutes. Open tasks don't show.
+
+The first run goes back to your first diary entry. A repeating task is the exception: Vikunja only
+remembers the last time it was finished, so its history starts from then. If you untick a task it goes
+away again, and if you delete a finished one it stays. In a shared project, tasks that someone else
+finishes show too, because Vikunja doesn't say who did it.
+
+If the same task also comes from Nextcloud or your phone, with the same title and finished within ten
+minutes, it's only listed once.
 
 ### Spending from Monzo
 

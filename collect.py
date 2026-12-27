@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills in each day's data: music, films, games, code, places, spending, weather, sleep, calendar and reminders.
+"""Fills in each day's data: music, films, games, code, files, places, spending, weather, sleep, calendar and reminders.
 
 Every source is optional and gets its own markdown file in the day's folder, never entry.md.
 Run this file by itself to check which sources are working. Python standard library only.
@@ -32,11 +32,14 @@ EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
 SLOT = 600  # seconds covered by each point of the heart rate graph
-FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "places", "calendar", "reminders",
-         "spending", "weather")
+FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
+         "reminders", "spending", "weather")
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
+FILE_PAGES = 50  # how much of Nextcloud's file history to read on each check, 200 changes to a page
+FILE_LINES = 20  # past this many in a day, files are counted by folder instead
 UNNAMED = "Unnamed place"
 RECENT_EVENTS = 31 * 86400  # how far back a changed calendar is looked at straight away
+SAME_TASK = 600  # seconds between two apps noting that the same thing was finished
 LOCKED_OUT = 6 * 3600  # how long to leave Nextcloud alone after it refuses the password
 
 WEATHER = {
@@ -101,8 +104,10 @@ def fetch_json(url, params, headers=(), hints=()):
         hint = {401: ": check the key, it may have run out", 403: ": check the key and what it's allowed to do", 429: ": too busy, will try again",
                 **dict(hints)}
         raise NotReady(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
-    except (OSError, ValueError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
+    except ValueError:
+        raise NotReady("what answered wasn't it; check the address") from None
 
 
 # ---------- databases that belong to other apps ----------
@@ -320,13 +325,39 @@ def weather_days(location, zone_name):
     return {day: {name: daily[name][i] for name in names} for i, day in enumerate(daily.get("time", []))}
 
 
+def vikunja_tasks(url, key, since):
+    """[(id, when it was last finished or None, whether it repeats, title)] for tasks changed since a time."""
+    url = url if "://" in url else f"https://{url}"
+    # People paste the address of whatever page they had open.
+    url = re.split(r"/(?:api|projects|tasks|labels|teams|filters|login|user)(?=[/?#]|$)", url)[0].rstrip("/")
+    found, page, pages = {}, 1, 1
+    while page <= pages:
+        reply = fetch_json(f"{url}/api/v2/tasks", {
+            "filter": f"updated >= {datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+            "sort_by": "id", "page": page}, {"Authorization": f"Bearer {key}"}, {
+            401: ": check VIKUNJA_KEY; it may have run out, or not be allowed to read all tasks",
+            404: ": check VIKUNJA_URL, and that Vikunja is 2.4 or newer"})
+        try:
+            pages = reply["total_pages"]
+            for task in reply["items"] or []:
+                # A repeating task is open again as soon as it's finished, but keeps the time. The year 1 is never.
+                done = task["done_at"] or ""
+                found[task["id"]] = (task["id"], None if done.startswith("0001") or not done else read_time(done),
+                                     bool(task["repeat_after"] or task["repeat_mode"]),
+                                     clean(task["title"]) or "Untitled task")
+        except (KeyError, ValueError, TypeError):
+            raise NotReady("its answer has changed shape, so aboleth needs updating") from None
+        page += 1
+    return list(found.values())
+
+
 # ---------- Nextcloud calendars ----------
 
 XML = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "cs": "http://calendarserver.org/ns/"}
 
 
 class Nextcloud:
-    """Reads calendars over CalDAV. Nothing here can change them."""
+    """Reads calendars over CalDAV, and the list of file changes. Nothing here can change anything."""
 
     def __init__(self, url, user, password, zone):
         url = url if "://" in url else f"https://{url}"
@@ -338,31 +369,38 @@ class Nextcloud:
     def ask(self, method, path, depth, tag, body):
         """The parsed XML reply. `path` is relative to the address, or starts with / if Nextcloud gave it."""
         attributes = " ".join(f'xmlns:{short}="{name}"' for short, name in XML.items())
+        # Only ever the host in NEXTCLOUD_URL, since the password goes with it.
+        address = self.url + path if path == "/remote.php/dav/" else \
+            "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(self.url)) + path
+        text, _ = self._send(method, address, {
+            "Depth": str(depth), "Content-Type": "application/xml; charset=utf-8",
+            # Without this, calendars it subscribes to are listed but come back empty.
+            "X-NC-CalDAV-Webcal-Caching": "On"}, f"<{tag} {attributes}>{body}</{tag}>".encode())
         try:
-            # Only ever the host in NEXTCLOUD_URL, since the password goes with it.
-            address = self.url + path if path == "/remote.php/dav/" else \
-                "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(self.url)) + path
-            request = urllib.request.Request(address, f"<{tag} {attributes}>{body}</{tag}>".encode(), {
-                "User-Agent": "aboleth", "Authorization": f"Basic {self.key}", "Depth": str(depth),
-                "Content-Type": "application/xml; charset=utf-8",
-                # Without this, calendars it subscribes to are listed but come back empty.
-                "X-NC-CalDAV-Webcal-Caching": "On"}, method=method)
-            with urllib.request.urlopen(request, timeout=60) as reply:
-                text = reply.read()
             # Control characters that calendars can hold but XML can't.
             return ElementTree.fromstring(re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", text))
+        except ElementTree.ParseError:
+            raise NotReady("that address isn't Nextcloud's; check NEXTCLOUD_URL") from None
+
+    def _send(self, method, address, headers, body=None, hints=()):
+        """The reply and its headers. The reply is empty if Nextcloud says there's nothing new."""
+        try:
+            request = urllib.request.Request(address, body, {
+                "User-Agent": "aboleth", "Authorization": f"Basic {self.key}", **headers}, method=method)
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                return reply.read(), reply.headers
         except urllib.error.HTTPError as error:
+            if error.code == 304:
+                return b"", error.headers
             moved = ": it sends people to another address, so put that one in NEXTCLOUD_URL"
             hint = {301: moved, 302: moved, 307: moved, 308: moved,
                     400: ": its trusted_domains has to include the address in NEXTCLOUD_URL",
                     401: ": check NEXTCLOUD_USER, and that NEXTCLOUD_PASSWORD is an app password",
                     403: ": something in front of it may be blocking aboleth",
                     404: ": check NEXTCLOUD_URL", 405: ": check NEXTCLOUD_URL",
-                    429: ": too many tries, will try again", 503: ": it may be in maintenance mode"}
+                    429: ": too many tries, will try again", 503: ": it may be in maintenance mode", **dict(hints)}
             kind = Refused if error.code == 401 else NotReady
             raise kind(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
-        except ElementTree.ParseError:
-            raise NotReady("that address isn't Nextcloud's; check NEXTCLOUD_URL") from None
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
 
@@ -436,6 +474,53 @@ class Nextcloud:
                                                   "all_day": all_day})
         return list(found.values())
 
+    def _activity(self, since, limit, sort="asc"):
+        """Things this person did, and the number of the last one. Both are empty when there's nothing."""
+        query = urllib.parse.urlencode({"since": since, "limit": limit, "sort": sort})
+        text, headers = self._send(
+            "GET", f"{self.url}/ocs/v2.php/apps/activity/api/v2/activity/self?{query}",
+            {"OCS-APIRequest": "true", "Accept": "application/json"},
+            hints={404: ": the Activity app has to be turned on in Nextcloud"})
+        try:
+            rows = json.loads(text)["ocs"]["data"] if text else []
+            return rows, int(headers.get("X-Activity-Last-Given") or 0) if rows else 0
+        except (ValueError, KeyError, TypeError):
+            raise NotReady("its answer has changed shape, so aboleth needs updating") from None
+
+    def newest_change(self):
+        """The number of the last thing that happened. They only go up."""
+        return self._activity(0, 1, "desc")[1]
+
+    def changes(self, since):
+        """[(key, time, data)] for up to 200 file changes after a number, and the number to go on from.
+
+        Only names and times are asked for, never what's in a file. Nextcloud joins up to five changes
+        made within three hours into one, with the time of the last.
+        """
+        actions = {"file_created": "added", "file_changed": "changed", "file_deleted": "deleted",
+                   "file_restored": "restored"}
+        rows, last = self._activity(since, 200)
+        found = []
+        for row in rows:
+            try:
+                action = actions.get(row["type"])
+                if not action:
+                    continue
+                moment = read_time(row["datetime"])
+                # Files that moved say where from, by the number of the file.
+                rich = row["subject_rich"][1] if row.get("subject_rich") else {}
+                old = {str(f["id"]): f["path"].strip("/") for name, f in (rich or {}).items() if name.startswith("oldfile")}
+                for number, path in (row["objects"] or {}).items():
+                    path = clean(path.strip("/"))
+                    if not path or any(part.startswith(".") for part in path.split("/")):
+                        continue  # hidden files, such as an app's settings
+                    found.append((f"{row['activity_id']} {path}", moment, {
+                        "id": row["activity_id"], "action": "moved" if old else action, "path": path,
+                        "was": clean(old.get(number, ""))}))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue  # one odd change mustn't hide the rest
+        return found, last
+
     def tasks(self, path):
         """[(id, when it was finished or None, whether it repeats, title)] for every task in a list."""
         found = []
@@ -451,6 +536,78 @@ class Nextcloud:
             found.append((first(item, "UID"), done, "RRULE" in item,
                           clean(ical_text(first(item, "SUMMARY"))) or "Untitled task"))
         return found
+
+
+def file_changes(rows):
+    """What became of each file in a day: [(when, what happened, path, path before)].
+
+    `rows` is [(time, data)] in the order it happened. Only how things ended up counts, so a file
+    that was added and then edited was added, and one that was added and then deleted isn't there.
+    """
+    files = {}
+    for moment, data in rows:
+        path, was, action = data["path"], data["was"], data["action"]
+        before = files.get(path)
+        if action == "deleted":
+            for name in [n for n in files if n.startswith(path + "/")]:
+                del files[name]
+            if before and before[1] == "added":
+                del files[path]
+            else:
+                files[path] = moment, "deleted", ""
+        elif action == "moved" and was:
+            for name in [n for n in files if n.startswith(was + "/")]:
+                files[path + name[len(was):]] = files.pop(name)
+            old = files.pop(was, None)
+            if old and old[1] == "added":
+                files[path] = old
+            else:
+                files[path] = moment, "moved", old[2] if old and old[1] == "moved" else was
+        elif action == "added":
+            # Some programs save by deleting a file and making it again.
+            files[path] = moment, "changed" if before and before[1] == "deleted" else "added", ""
+        elif action == "restored" and before and before[1] == "deleted":
+            del files[path]
+        elif not before or before[1] == "deleted":
+            files[path] = moment, action, ""
+    # A new folder doesn't need saying when there's something in it.
+    parents = {"/".join(parts[:n]) for parts in (path.split("/") for path in files) for n in range(1, len(parts))}
+    return [(moment, action, path, was) for path, (moment, action, was) in files.items()
+            if not (action == "added" and path in parents)]
+
+
+def file_groups(changes):
+    """[(first time, last time, words)] for a day's files, counted by folder where there are many."""
+    groups = {}
+    for change in changes:
+        groups.setdefault((change[1], change[2].rpartition("/")[0]), []).append(change)
+    counted = {key for key, found in groups.items() if len(found) > 3}
+
+    def size():
+        return sum(1 if key in counted else len(found) for key, found in groups.items())
+
+    while size() > FILE_LINES and any(folder for _, folder in groups):  # join the deepest folders to the ones they're in
+        deepest = max(folder.count("/") + 1 for _, folder in groups if folder)
+        for action, folder in [key for key in groups if key[1] and key[1].count("/") + 1 == deepest]:
+            up = action, folder.rpartition("/")[0]
+            groups[up] = groups.get(up, []) + groups.pop((action, folder))
+            counted.discard((action, folder))
+            if len(groups[up]) > 1:
+                counted.add(up)
+    lines = []
+    for (action, folder), found in groups.items():
+        if (action, folder) in counted:
+            times = [moment for moment, *_ in found]
+            lines.append((min(times), max(times), f"{action} {len(found)} files" + (f" in {folder}" if folder else "")))
+            continue
+        for moment, _, path, was in found:
+            words = f"{action} {path}"
+            if was:
+                old, new = was.rpartition("/"), path.rpartition("/")
+                words = f"renamed {was} to {new[2]}" if old[0] == new[0] else \
+                    f"moved {was} to {new[0] or 'the top folder'}" + (f" as {new[2]}" if old[2] != new[2] else "")
+            lines.append((moment, moment, words))
+    return sorted(lines)
 
 
 def ical_items(text):
@@ -904,14 +1061,27 @@ class Collector:
                 report["Dawarich"] = f"not working: {error}"
             except Exception as error:
                 report["Dawarich"] = f"not working: {type(error).__name__}: {error}"
-        if self._nextcloud():
+        for source, wanted, save in (("Nextcloud", self._nextcloud(), self._save_nextcloud),
+                                     ("Nextcloud files", self._wants_files(), self._save_files)):
+            if not wanted:
+                continue
             try:
-                self._save_nextcloud()
-                report["Nextcloud"] = "working"
+                save()
+                report[source] = "working"
             except NotReady as error:
-                report["Nextcloud"] = f"not working: {error}"
+                report[source] = f"not working: {error}"
+                if isinstance(error, Refused):
+                    self.locked_out = self.locked_out or time.time()
             except Exception as error:
-                report["Nextcloud"] = f"not working: {type(error).__name__}: {error}"
+                report[source] = f"not working: {type(error).__name__}: {error}"
+        if self._vikunja():
+            try:
+                self._save_vikunja()
+                report["Vikunja"] = "working"
+            except NotReady as error:
+                report["Vikunja"] = f"not working: {error}"
+            except Exception as error:
+                report["Vikunja"] = f"not working: {type(error).__name__}: {error}"
         if self._monzo():
             try:
                 self.monzo.sync()
@@ -930,6 +1100,7 @@ class Collector:
             for name, collect in (("sleep", self._sleep), ("health", self._health), ("heart", self._heart),
                                   ("music", self._music), ("watching", self._watching),
                                   ("games", self._games), ("github", self._github),
+                                  ("files", self._files),
                                   ("places", self._places),
                                   ("calendar", self._calendar),
                                   ("reminders", self._reminders), ("spending", self._spending),
@@ -1038,6 +1209,16 @@ class Collector:
         settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
         return Nextcloud(*settings, self.zone) if all(settings) else None
 
+    def _wants_files(self):
+        return bool(self._nextcloud()) and self.env.get("NEXTCLOUD_FILES", "").lower() not in ("no", "false", "0", "off")
+
+    def _check_lock(self):
+        """Nextcloud slows down everyone at an address that keeps getting passwords wrong."""
+        if time.time() - self.locked_out < LOCKED_OUT:
+            raise NotReady("it refused the password. Check NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env, "
+                           "then restart aboleth")
+        self.locked_out = 0
+
     def _leave_out(self, calendars):
         """The paths of the calendars in NEXTCLOUD_LEAVE_OUT, and what's in it that isn't a calendar."""
         left, out = self.env.get("NEXTCLOUD_LEAVE_OUT", ""), set()
@@ -1061,16 +1242,9 @@ class Collector:
     def _save_nextcloud(self):
         """Look at calendars that changed: the last month straight away, and the years before once a day."""
         now = time.time()
-        if now - self.locked_out < LOCKED_OUT:
-            # Nextcloud slows down everyone at an address that keeps getting passwords wrong.
-            raise NotReady("it refused the password. Check NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env, "
-                           "then restart aboleth")
+        self._check_lock()
         nextcloud = self._nextcloud()
-        try:
-            calendars, mine = nextcloud.calendars()
-        except Refused:
-            self.locked_out = now
-            raise
+        calendars, mine = nextcloud.calendars()
         out, _ = self._leave_out(calendars)
         began = self._first_day()
         with self.lock, closing(self._open()) as db, db:
@@ -1110,6 +1284,30 @@ class Collector:
 
     def _wants_tasks(self):
         return self.env.get("NEXTCLOUD_TASKS", "").lower() in ("yes", "true", "1", "on")
+
+    def _save_files(self):
+        """Read the file changes since last time, or the first time, all that Nextcloud still has."""
+        self._check_lock()
+        nextcloud = self._nextcloud()
+        with self.lock, closing(self._open()) as db:
+            last = self._note(db, "nextcloud files", 0)
+        newest = nextcloud.newest_change()
+        if newest < last - 100:
+            last = 0  # Nextcloud was set up again, and is counting from the start
+        for _ in range(FILE_PAGES):
+            if newest == last:
+                return
+            changes, reached = nextcloud.changes(last)
+            if not reached:
+                return
+            last = reached
+            with self.lock, closing(self._open()) as db, db:
+                for key, moment, data in changes:
+                    self._add(db, "nextcloud file", key, moment, moment, data)
+                if changes:
+                    first_change = min(moment for _, moment, _ in changes)
+                    self._redo(db, self.local(first_change).date() - timedelta(days=1), ("files",))
+                self._set_note(db, "nextcloud files", last)
 
     def _save_calendar(self, nextcloud, path, version, known, began, mine):
         now = time.time()
@@ -1169,6 +1367,41 @@ class Collector:
                         self._add(db, "nextcloud task", name, moment, moment, json.loads(data))
                     first_change = min(moment for moment, _ in [*old.values(), *new.values()])
                     self._redo(db, self.local(first_change).date() - timedelta(days=1), ("reminders",))
+
+    def _vikunja(self):
+        settings = self.env.get("VIKUNJA_URL"), self.env.get("VIKUNJA_KEY")
+        return settings if all(settings) else None
+
+    def _save_vikunja(self):
+        """Note what's finished, from the tasks that changed lately, and from all of them once a day.
+
+        Vikunja only knows the last time a repeating task was finished, so the times before are kept
+        here. Tasks that are gone stay too, because deleting finished ones is normal.
+        """
+        now = time.time()
+        with self.lock, closing(self._open()) as db:
+            state = self._note(db, "vikunja", {"all": 0, "last": 0})
+        # All of them, for the ones that turn up without changing, such as when a project gets shared.
+        everything = now - state["all"] >= 86400
+        # The day's overlap is in case its clock is different.
+        tasks = vikunja_tasks(*self._vikunja(), 0 if everything else state["last"] - 86400)
+        began = min(self._first_day().isoformat(), state.get("from", "9"))  # it only moves back
+        with self.lock, closing(self._open()) as db, db:
+            if state.get("from") != began:
+                self._redo(db, date.fromisoformat(began), ("reminders",))
+            for number, done, repeats, title in tasks:
+                old = {k: (s, json.loads(d)) for k, s, d in db.execute(
+                    "SELECT key, start, data FROM events WHERE kind = 'vikunja task' AND key >= ? AND key < ?",
+                    (f"{number} ", f"{number}!"))}  # "!" is what comes after a space
+                new = {f"{number} {done:.0f}": (done, {"title": title, "repeats": repeats})} if done else {}
+                new.update({k: row for k, row in old.items() if row[1]["repeats"]})
+                if new != old:
+                    db.executemany("DELETE FROM events WHERE kind = 'vikunja task' AND key = ?", [(k,) for k in old])
+                    for key, (moment, data) in new.items():
+                        self._add(db, "vikunja task", key, moment, moment, data)
+                    first_change = min(moment for moment, _ in [*old.values(), *new.values()])
+                    self._redo(db, self.local(first_change).date() - timedelta(days=1), ("reminders",))
+            self._set_note(db, "vikunja", {"all": now if everything else state["all"], "last": now, "from": began})
 
     def _save_steam(self, db, games):
         """Steam only gives totals, so what was played is the change since last time."""
@@ -1281,6 +1514,16 @@ class Collector:
             if lines:
                 pages[day] = document({"day": day.isoformat(), "source": "GitHub",
                                        "commits": len(lines)}, lines)
+        return pages
+
+    def _files(self, db, since):
+        pages = {}
+        for day, rows in self._by_day(self._events(db, "nextcloud file", since)).items():
+            changes = file_changes([(start, data) for start, _, data in sorted(rows, key=lambda r: r[2]["id"])])
+            if changes:
+                pages[day] = document({"day": day.isoformat(), "source": "Nextcloud", "files": len(changes)}, [
+                    f"- {self.clock(began)}" + (f" to {self.clock(ended)}" if ended - began >= 60 else "") + f" {words}"
+                    for began, ended, words in file_groups(changes)])
         return pages
 
     def _places(self, db, since):
@@ -1448,12 +1691,18 @@ class Collector:
                               [line for _, line in sorted(rows)]) for day, rows in days.items() if day >= began}
 
     def _reminders(self, db, since):
-        began = self._note(db, "nextcloud", {"from": "0001-01-01"})["from"]
-        rows = [(start, data["title"]) for start, _, data in self._events(db, "nextcloud task", since)
-                if self.day_of(start).isoformat() >= began]
-        rows += [(start, data["title"]) for start, _, data in self._events(db, "reminder", since)]
-        # A list that the phone and Nextcloud share sends each one twice.
-        rows = sorted({(int(start // 60), title): (start, title) for start, title in rows}.values())
+        rows, seen = [], {}
+        for app, kind in (("vikunja", "vikunja task"), ("nextcloud", "nextcloud task"), ("", "reminder")):
+            began = (self._note(db, app) or {}).get("from", "")
+            # A list that two of them share sends each one twice.
+            new = {(int(start // 60), data["title"]): (start, data["title"])
+                   for start, _, data in self._events(db, kind, since)
+                   if self.day_of(start).isoformat() >= began
+                   and all(abs(start - other) > SAME_TASK for other in seen.get(data["title"].lower(), ()))}
+            for start, title in new.values():
+                seen.setdefault(title.lower(), []).append(start)
+            rows += new.values()
+        rows.sort()
         return {day: document({"day": day.isoformat(), "source": "Reminders", "finished": len(done)},
                               [f"- {self.clock(start)} {title}" for start, title in done])
                 for day, done in self._by_day(rows).items()}
@@ -1497,11 +1746,13 @@ class Collector:
             "music": state("Navidrome", (self.sources / "navidrome").is_dir()),
             "games": state("Steam", bool(self.env.get("STEAM_KEY") and self.env.get("STEAM_ID"))),
             "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
+            "files": state("Nextcloud files", self._wants_files()),
             "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
             "spending": state("Monzo", self._monzo()),
             "weather": state("Weather", bool(self.diary.location)),
             **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
             **({"reminders": "on"} if self._nextcloud() and "nextcloud task" in kinds else {}),
+            **({"reminders": state("Vikunja", True)} if self._vikunja() else {}),
         }
 
     def check(self):
@@ -1574,8 +1825,22 @@ class Collector:
                     out and f"left out: {', '.join(sorted(calendars[path]['name'] for path in out))}",
                     unknown and f"NEXTCLOUD_LEAVE_OUT has {', '.join(unknown)}, which isn't the name of a calendar"]))
             attempt("Nextcloud", try_nextcloud)
+            if self._wants_files():
+                def try_files():
+                    rows, _ = nextcloud._activity(0, 1)
+                    return f"working, Nextcloud's history starts {rows[0]['datetime'][:10]}" if rows \
+                        else "working, but there's no history yet"
+                attempt("Nextcloud files", try_files)
+            else:
+                report["Nextcloud files"] = "off: NEXTCLOUD_FILES is no in .env"
         else:
             report["Nextcloud"] = "off: needs NEXTCLOUD_URL, NEXTCLOUD_USER and NEXTCLOUD_PASSWORD in .env"
+        if self._vikunja():
+            attempt("Vikunja", lambda: "working, {} tasks finished in the last week".format(sum(
+                1 for task in vikunja_tasks(*self._vikunja(), time.time() - 7 * 86400)
+                if task[1] and task[1] >= time.time() - 7 * 86400)))
+        else:
+            report["Vikunja"] = "off: needs VIKUNJA_URL and VIKUNJA_KEY in .env"
         if self.diary.location:
             attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
         else:
