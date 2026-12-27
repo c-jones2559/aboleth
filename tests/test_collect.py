@@ -563,6 +563,69 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(15, "reminders").endswith("- 12:05 Post parcel\n"))
         self.assertNotIn("stamps", self.file(15, "reminders"))
 
+    def test_nextcloud_files(self):
+        def change(number, kind, when, *paths, was=()):
+            rich = {f"oldfile{n}": {"type": "file", "id": str(n), "path": path} for n, path in enumerate(was)}
+            return {"activity_id": number, "type": kind, "datetime": f"2026-07-{when}:00+00:00", "subject_rich": ["", rich],
+                    "objects": {str(n): path for n, path in enumerate(paths)}}
+
+        history = [
+            change(1, "file_created", "14T09:00", "/Notes", "/Notes/plan.md"),
+            change(2, "file_changed", "14T09:30", "/Notes/plan.md"),
+            change(3, "calendar_event", "14T09:30", ""),
+            change(4, "file_changed", "14T10:00", "/old.md", "/.obsidian/workspace.json"),
+            change(5, "file_created", "14T11:00", "/temp.txt"),
+            change(6, "file_deleted", "14T11:05", "/temp.txt", "/gone.txt"),
+            change(7, "file_changed", "14T12:00", "/b.md", "//d.md", was=("a.md", "Notes/c.md")),
+            change(8, "file_changed", "15T00:30", "/late.md"),
+            *[change(n, "file_created", f"15T{n}:00", *(f"/Phone/Camera/{n}-{i}.jpg" for i in range(5))) for n in (10, 11, 12)],
+        ]
+        asked = []
+
+        def send(cloud, method, address, headers, body=None, hints=()):
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+            since, limit = int(query["since"]), int(query["limit"])
+            asked.append(since)
+            rows = history[::-1][:limit] if query["sort"] == "desc" else [
+                r for r in history if r["activity_id"] > since][:min(limit, 4)]
+            last = {"X-Activity-Last-Given": str(rows[-1]["activity_id"])} if rows else {}
+            return (json.dumps({"ocs": {"data": rows}}).encode() if rows else b""), last
+
+        for target, stand_in in (("_send", send), ("calendars", lambda cloud: ({}, set()))):
+            patch = mock.patch.object(collect.Nextcloud, target, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        cloud = {"NEXTCLOUD_URL": "cloud.example.com", "NEXTCLOUD_USER": "sam", "NEXTCLOUD_PASSWORD": "app"}
+        collector = self.make(**cloud)
+        self.assertEqual(collector.run()["Nextcloud files"], "working")
+        self.assertTrue(self.file(14, "files").endswith("""files: 6
+---
+
+- 10:00 added Notes/plan.md
+- 11:00 changed old.md
+- 12:05 deleted gone.txt
+- 13:00 moved Notes/c.md to the top folder as d.md
+- 13:00 renamed a.md to b.md
+- 01:30 changed late.md
+"""))
+        self.assertTrue(self.file(15, "files").endswith(
+            "files: 15\n---\n\n- 11:00 to 13:00 added 15 files in Phone/Camera\n"))
+
+        asked.clear()
+        collector.run()
+        self.assertEqual(asked, [0])  # just whether there's anything new
+        history.append(change(13, "file_deleted", "15T14:00", "/Phone"))  # everything added that day goes again
+        collector.run()
+        self.assertTrue(self.file(15, "files").endswith("files: 1\n---\n\n- 15:00 deleted Phone\n"))
+        self.assertIn("starts 2026-07-14", collector.check()["Nextcloud files"])
+        self.assertNotIn("Nextcloud files", self.make(**cloud, NEXTCLOUD_FILES="no").run())
+
+    def test_nextcloud_files_in_bulk(self):
+        changes = [(n * 60, "added", f"Backup/{n % 40}/deep/{n}.txt", "") for n in range(80)]
+        self.assertEqual(collect.file_groups(changes), [(0, 79 * 60, "added 80 files in Backup")])
+        changes = [(0, "changed", f"{n}.txt", "") for n in range(3)]
+        self.assertEqual(len(collect.file_groups(changes)), 3)
+
     def test_weather(self):
         self.diary.location = (51.5, -0.1)
         day = {"weather_code": 61, "temperature_2m_max": 20.5, "temperature_2m_min": 11,

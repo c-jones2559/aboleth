@@ -407,6 +407,7 @@ class StatsTest(unittest.TestCase):
         self.put("2026-12-28", "watching", "---\nwatched: 1h 42m\n---\n\n- 20:10 A Film (2008) (1h 42m)\n")
         self.put("2026-12-28", "music", "---\nplays: 3\n---\n\n- 14:02 Stand by Me by Ben\n- 14:05 Stand by Me by Ben\n- 15:00 One (5m) by Al\n")
         self.put("2026-12-28", "github", "---\ncommits: 1\n---\n\n- 13:02 example: Fix: the footer\n")
+        self.put("2026-12-28", "files", "---\nfiles: 121\n---\n\n- 10:00 to 11:00 added 120 files in Photos\n- 12:00 changed a.md\n")
         self.put("2026-12-28", "calendar", "---\nevents: 2\n---\n\n- all day: Holiday\n- 18:00 to 19:00 Practice\n")
         found = self.overview("week", "2026-12-28")
         self.assertEqual(found["averages"], {"rating": None, "sleep": 240, "steps": 8000, "heart": 58})
@@ -416,7 +417,7 @@ class StatsTest(unittest.TestCase):
                                           "top": [["Stand by Me by Ben", 2], ["One (5m) by Al", 1]]})
         self.assertEqual(found["github"]["top"], [["example", 1]])
         self.assertEqual(found["workouts"]["top"], [["Walk", 1]])
-        self.assertEqual((found["calendar"], found["reminders"]), (2, 0))
+        self.assertEqual((found["calendar"], found["reminders"], found["files"]), (2, 0, 121))
 
     def test_changes_show_up(self):
         self.put("2026-12-28", "entry", "---\nrating: 7/10\n---\n")

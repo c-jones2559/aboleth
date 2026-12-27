@@ -304,6 +304,7 @@ function totalsCard(data) {
   if (data.distance) rows.push(["Travelled", `${data.distance < 100 ? oneDecimal(data.distance) : inWhole(data.distance)} km`]);
   if (data.workouts.total) rows.push(["Workouts", `${inWhole(data.workouts.total)}`]);
   if (data.calendar) rows.push(["Calendar", count(data.calendar, "event")]);
+  if (data.files) rows.push(["Files changed in Nextcloud", inWhole(data.files)]);
   if (data.reminders) rows.push(["Reminders done", inWhole(data.reminders)]);
   if (!rows.length) return null;
   const list = make("dl", "facts group");
