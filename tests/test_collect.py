@@ -563,6 +563,75 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(15, "reminders").endswith("- 12:05 Post parcel\n"))
         self.assertNotIn("stamps", self.file(15, "reminders"))
 
+    def vikunja(self, tasks):
+        """A stand-in for Vikunja, from {id: (title, done, done_at, repeat_after, updated)}. Returns what it was asked.
+
+        Its replies are copied from the shape of a real Vikunja 2.9's, with two tasks to a page.
+        """
+        asked = []
+
+        def fetch(url, params, headers, hints):
+            self.assertEqual((url, headers), ("https://tasks.example.com/api/v2/tasks", {"Authorization": "Bearer tk"}))
+            since = params["filter"].removeprefix("updated >= ")
+            asked.append((since, params["page"]))
+            found = [{"id": n, "title": title, "done": done, "done_at": at or "0001-01-01T00:00:00Z",
+                      "repeat_after": repeat, "repeat_mode": 0, "updated": updated}
+                     for n, (title, done, at, repeat, updated) in sorted(tasks.items()) if updated >= since]
+            start = (params["page"] - 1) * 2
+            return {"items": found[start:start + 2] or None, "total": len(found), "page": params["page"],
+                    "per_page": 2, "total_pages": (len(found) + 1) // 2}
+
+        fake = mock.patch("collect.fetch_json", fetch)
+        fake.start()
+        self.addCleanup(fake.stop)
+        return asked
+
+    def test_vikunja(self):
+        first = self.root / "2026/07/01/entry.md"
+        first.parent.mkdir(parents=True)
+        first.write_text("---\nday: 2026-07-01\nrating: 5\n---\n")
+        early, noon = "2026-07-14T01:30:00Z", "2026-07-15T11:05:09Z"
+        tasks = {1: ("Post parcel", True, noon, 0, noon), 2: ("Water plants", False, early, 86400, early),
+                 3: ("Not yet", False, None, 0, noon), 11: ("Buy stamps", True, noon, 0, noon),
+                 12: ("Before the diary", True, "2026-06-01T12:00:00Z", 0, noon)}
+        asked = self.vikunja(tasks)
+        collector = self.make(VIKUNJA_URL="tasks.example.com/projects/1", VIKUNJA_KEY="tk")
+        collector.receive(b"reminder | 2026-07-15T12:09:00+01:00 | Post Parcel\n"
+                          b"reminder | 2026-07-15T18:00:00+01:00 | Post parcel\n")
+        self.assertEqual(collector.run()["Vikunja"], "working")
+        self.assertEqual(asked, [("1970-01-01T00:00:00Z", page) for page in (1, 2, 3)])
+        self.assertTrue(self.file(15, "reminders").endswith(
+            "finished: 3\n---\n\n- 12:05 Buy stamps\n- 12:05 Post parcel\n- 18:00 Post parcel\n"))
+        self.assertTrue(self.file(13, "reminders").endswith("- 02:30 Water plants\n"))  # before dawn on the 14th
+        self.assertFalse((self.root / "2026/06").exists())
+        self.assertEqual(collector.connected()["reminders"], "on")
+        self.assertEqual(collector.check()["Vikunja"], "working, 3 tasks finished in the last week")
+
+        # One unticked, one deleted, and the repeating one finished again, then no longer repeating.
+        later = "2026-07-16T10:00:00Z"
+        tasks[11] = ("Buy stamps", False, None, 0, later)
+        tasks[2] = ("Water plants", False, later, 86400, later)
+        del tasks[1]
+        asked.clear()
+        collector.run()
+        self.assertEqual(asked[0][0], "2026-07-15T11:00:00Z")
+        tasks[2] = ("Water plants", True, "2026-07-16T10:30:00Z", 0, later)
+        collector.run()
+        self.assertNotIn("stamps", self.file(15, "reminders"))
+        self.assertIn("- 12:05 Post parcel", self.file(15, "reminders"))
+        self.assertIn("Water plants", self.file(13, "reminders"))
+        self.assertTrue(self.file(16, "reminders").endswith("- 11:00 Water plants\n- 11:30 Water plants\n"))
+
+    def test_vikunja_in_trouble(self):
+        collector = self.make(VIKUNJA_URL="https://tasks.example.com", VIKUNJA_KEY="tk")
+        for reply in ({}, [], {"total_pages": 1, "items": [{"id": 1}]}):
+            with mock.patch("collect.fetch_json", return_value=reply):
+                self.assertIn("changed shape", collector.run()["Vikunja"])
+        with mock.patch("collect.fetch_json", side_effect=NotReady("it answered with error 401")):
+            collector.said = collector.run()
+        self.assertEqual(collector.connected()["reminders"], "it answered with error 401")
+        self.assertIn("off", self.make().check()["Vikunja"])
+
     def test_weather(self):
         self.diary.location = (51.5, -0.1)
         day = {"weather_code": 61, "temperature_2m_max": 20.5, "temperature_2m_min": 11,
