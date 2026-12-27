@@ -231,19 +231,26 @@ async function fetchFacts(day) {
 }
 
 const scrolls = {};
+const scrollKey = (name) => (name === "overview" ? rangeKey() : entry?.day);
 
 function showTab(name) {
-  const before = $("day").hidden ? "log" : "day";
+  const before = [...$("tabs").children].find((button) => button.hasAttribute("aria-current")).dataset.tab;
   if (name === before) return window.scrollTo({ top: 0 });
   if (placing) stopPlacing();
-  scrolls[before] = [entry?.day, window.scrollY];
+  scrolls[before] = [scrollKey(before), window.scrollY];
   $("day").hidden = name !== "day";
+  $("overview").hidden = name !== "overview";
   $("main").hidden = name !== "log";
   for (const button of $("tabs").children) {
     if (button.dataset.tab === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  renderDay();
-  const [day, top] = scrolls[name] || [];
-  window.scrollTo({ top: day === entry?.day ? top : 0 });
+  if (name === "overview") enterOverview();
+  else {
+    renderHead();
+    renderDay();
+  }
+  showStatus();
+  const [key, top] = scrolls[name] || [];
+  window.scrollTo({ top: key === scrollKey(name) ? top : 0 });
 }

@@ -5,6 +5,17 @@
 const asDate = (day) => new Date(`${day}T12:00:00Z`);
 const shift = (day, by) => new Date(asDate(day).getTime() + by * 86400000).toISOString().slice(0, 10);
 
+// The first and last day of the week, month or year a day is in. period() in stats.py is the same.
+function periodOf(span, day) {
+  if (span === "year") return { span, from: `${day.slice(0, 4)}-01-01`, to: `${day.slice(0, 4)}-12-31` };
+  if (span === "month") {
+    const from = `${day.slice(0, 7)}-01`;
+    return { span, from, to: shift(`${shift(from, 31).slice(0, 7)}-01`, -1) };
+  }
+  const from = shift(day, -((asDate(day).getUTCDay() + 6) % 7));
+  return { span: "week", from, to: shift(from, 6) };
+}
+
 // Whether a streak brought from another app, like "12 days to 2026-01-14", covers a day.
 function isCovered(carried, day) {
   const [, length, until] = carried?.match(/^(\d+) days? to (\d{4}-\d\d-\d\d)$/) || [];
@@ -49,4 +60,4 @@ function settle(activities, groups) {
   return settled;
 }
 
-if (typeof module !== "undefined") module.exports = { isCovered, runUpTo, settle, shift };
+if (typeof module !== "undefined") module.exports = { isCovered, periodOf, runUpTo, settle, shift };
