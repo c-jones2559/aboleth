@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import collect  # noqa: E402
 from collect import Collector, NotReady  # noqa: E402
-from server import make_handler  # noqa: E402
+from server import day_facts, make_handler  # noqa: E402
 from store import Diary  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
@@ -445,6 +445,39 @@ travel: "driving 10.0 km, walking 4.2 km"
                 "- 17:00 Yoga (30m)\n"))
         self.assertIn("core 7h 00m", self.file(15, "sleep"))
         self.assertEqual(self.collector.connected()["health"], "on")
+
+    def test_every_heart_rate_reading(self):
+        def at_time(clock, bpm, day="2026-07-15"):
+            return f"pulse | {day}T{clock}+01:00 | {day}T{clock}+01:00 | {bpm}"
+
+        lines = "\n".join([
+            at_time("09:00:00", "60 count/min"), at_time("09:05:00", 64), at_time("14:01:00", 70),
+            *[at_time(f"14:1{n // 60}:{n % 60:02}", 150) for n in range(0, 600, 5)],
+            at_time("00:30:00", 55, "2026-07-16"), at_time("10:00:00", 0),
+            "steps | 2026-07-15T14:10:00+01:00 | 2026-07-15T14:20:00+01:00 | 1200 | Watch",
+            "steps | 2026-07-15T16:00:00+01:00 | 2026-07-15T16:05:00+01:00 | 90 | Watch"]).encode()
+        for _ in range(2):
+            self.assertEqual(self.collector.receive(lines), {"saved": 126, "skipped": 1})
+            self.collector.run()
+            self.assertTrue(self.file(15, "heart").endswith(
+                "lowest: 55\naverage: 84\nhighest: 150\nreadings: 124\n---\n\n"
+                "- 09:00 average 62, from 60 to 64\n- 14:00 average 149, from 70 to 150, 1200 steps\n"
+                "- 00:00 average 55, from 55 to 55\n"), self.file(15, "heart"))
+        points = [[540, 60, 62, 64, 0], [840, 70, 70, 70, 0], [850, 150, 150, 150, 1200],
+                  [960, None, None, None, 90], [1470, 55, 55, 55, 0]]
+        self.assertEqual(self.collector.heart_graph(date(2026, 7, 15)), points)
+        facts = {file["name"]: file for file in day_facts(self.diary, date(2026, 7, 15), self.collector)}
+        self.assertEqual(facts["heart"]["points"], points)
+        self.assertNotIn("points", facts["health"])
+        self.assertEqual(self.collector.connected()["heart"], "on")
+
+    def test_heart_rate_from_apps(self):
+        self.collector.receive(json.dumps({"data": {"metrics": [{"name": "heart_rate", "data": [
+            {"start": "2026-07-15T09:00:00Z", "end": "2026-07-15T09:00:00Z", "qty": 71.6, "source": "Watch"},
+            {"date": "2026-07-15 12:00:00 +0100", "Min": 60, "Avg": 65.2, "Max": 90},
+            {"date": "2026-07-15", "Min": 50, "Avg": 80, "Max": 150}]}]}}).encode())
+        self.collector.run()
+        self.assertIn("lowest: 65\naverage: 68\nhighest: 72\nreadings: 2\n", self.file(15, "heart"))
 
     def test_steps_match_a_slow_count(self):
         random = __import__("random").Random(1)

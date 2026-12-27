@@ -128,6 +128,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `music.md` | Navidrome 0.59 or newer | `compose.override.yaml` |
 | `watching.md` | Jellyfin with the Playback Reporting plugin | `compose.override.yaml` |
 | `games.md` | Steam, from the day you turn it on | `.env` |
+| `heart.md` (heart rate, hour by hour) | your phone | `.env`, then the phone |
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
@@ -180,7 +181,7 @@ yet, and names can differ between iOS versions.
    Request Body to File, with the Text from step 4.
 6. Run it once and allow access to Health. The reply looks like `{"saved": 40, "skipped": 0}`.
 
-**Steps and resting heart rate:** make two copies of the first three steps (hold an action and tap
+**Steps and heart rate:** make three copies of the first three steps (hold an action and tap
 Duplicate), put them above step 4, and make sure each repeat goes over its own Health Samples. Then:
 
 - In the first copy, set Type to Steps and the Text to
@@ -188,7 +189,10 @@ Duplicate), put them above step 4, and make sure each repeat goes over its own H
   phone both counted are only added once, so don't leave it out.
 - In the second copy, set Type to Resting Heart Rate and the Text to
   `heart | Start Date | End Date | Value`.
-- In step 4, put all three Repeat Results in the Text, each on its own line.
+- In the third copy, set Type to Heart Rate and the Text to `pulse | Start Date | End Date | Value`.
+  This is every reading the watch took, which can be hundreds a day and more with workouts, so it
+  makes the shortcut slower. Leave it out if that's a nuisance.
+- In step 4, put all the Repeat Results in the Text, each on its own line.
 
 **Workouts:** Apple's own actions can't read them. The free [Actions](https://sindresorhus.com/actions)
 app adds one called Find Workout, which needs iOS 26. With it, add another repeat with the Text
@@ -199,16 +203,21 @@ morning and evening, and choose Run Immediately. Health data can only be read wh
 unlocked, so this is more reliable than a time of day. Each run covers two days, and sending the same
 thing twice is fine.
 
+In `heart.md` the average is over time, because the watch measures much more often during a workout and
+would otherwise push it up. Every reading is kept in `diary/.aboleth`, and the Day tab draws its graph
+from those.
+
 The phone can send these lines, with times in ISO 8601:
 
     sleep | 2026-01-15T00:40:00Z | 2026-01-15T01:25:00Z | Core
     steps | 2026-01-15T09:00:00Z | 2026-01-15T09:10:00Z | 640 | Alex's Apple Watch
     heart | 2026-01-15T09:00:00Z | 2026-01-15T09:00:00Z | 58
+    pulse | 2026-01-15T09:04:00Z | 2026-01-15T09:04:00Z | 74
     workout | 2026-01-15T17:00:00Z | 2026-01-15T17:45:00Z | Running | 7.2 km
     event | 2026-01-15T18:00:00Z | 2026-01-15T19:00:00Z | No | Band practice
     reminder | 2026-01-15T12:05:00Z | Post the parcel
 
-The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth part of an event is Yes
+`heart` is the resting heart rate, and `pulse` is any other reading. The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth part of an event is Yes
 if it lasts all day. When sleep arrives, it sets the time the day started, instead of the "I've slept"
 button.
 
@@ -216,8 +225,8 @@ button.
 been tried with aboleth yet. If one gets error 413, raise `client_max_body_size` in nginx.
 
 - [Marrow](https://marrowhealthapp.com/apple-health-webhook) has a free plan, which its site describes
-  as one active connection. Send Health metrics as JSON, choose only sleep, steps and resting heart
-  rate, and pick Raw samples under More options.
+  as one active connection. Send Health metrics as JSON, choose only sleep, steps, heart rate and
+  resting heart rate, and pick Raw samples under More options.
 - Health Auto Export needs its paid plan. Make a REST API automation in JSON, with Summarize Data off
   for sleep and on for steps.
 

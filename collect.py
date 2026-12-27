@@ -26,7 +26,8 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
-FILES = ("sleep", "health", "music", "watching", "games", "github", "places", "calendar", "reminders",
+SLOT = 600  # seconds covered by each point of the heart rate graph
+FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "places", "calendar", "reminders",
          "weather")
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 UNNAMED = "Unnamed place"
@@ -333,6 +334,7 @@ def parse_lines(text):
         sleep | start | end | Core
         steps | start | end | how many | which device counted them
         heart | start | end | resting heart rate
+        pulse | start | end | heart rate at that moment
         workout | start | end | kind | distance (can be left out)
         event | start | end | all day (Yes or No) | title
         reminder | when it was finished | title
@@ -353,6 +355,9 @@ def parse_lines(text):
                 start, _, qty = rest.split("|")[:3]
                 moment = read_time(start)
                 found.append(("resting_heart_rate", moment, moment, {"qty": read_number(qty)}))
+            elif kind == "pulse":
+                start, _, bpm = rest.split("|")[:3]
+                found.append(pulse(read_time(start), read_number(bpm)))
             elif kind == "workout":
                 start, end, title, *far = rest.split("|", 3)
                 far = clean(far[0]) if far else ""
@@ -379,6 +384,12 @@ def read_number(text):
     if not match:
         raise ValueError(f"No number in {text[:40]!r}")
     return float(match[0])
+
+
+def pulse(moment, bpm):
+    if not 20 <= bpm <= 300:
+        raise ValueError(f"{bpm} isn't a heart rate")
+    return "pulse", moment, moment, {"bpm": round(bpm)}
 
 
 def amount(value):
@@ -410,6 +421,10 @@ def parse_health_export(data, zone):
                 elif metric["name"] == "step_count" and "start" in point and "date" not in point:
                     found.append(("step_sample", read_time(point["start"]), read_time(point["end"]),
                                   {"qty": float(point["qty"]), "source": clean(point.get("source") or "")}))
+                elif metric["name"] == "heart_rate":
+                    moment = point.get("start") or point["date"]
+                    if len(moment) > 10:  # not a whole day's average
+                        found.append(pulse(read_time(moment), float(point["qty"] if "qty" in point else point["Avg"])))
                 elif metric["name"] in ("step_count", "resting_heart_rate"):
                     moment = when(point.get("date") or point["start"])
                     found.append((metric["name"], moment, moment, {"qty": float(point["qty"])}))
@@ -451,6 +466,23 @@ def count_steps(rows):
             counted.append((start, qty * (1 - taken / (end - start))))
         covered = merged([*map(tuple, covered), *((s, e) for s, e, _ in sources[source])])
     return counted
+
+
+# ---------- heart rate ----------
+
+def in_slots(readings, size):
+    """{slot start: (lowest, average, highest)} from [(time, bpm)]."""
+    slots = {}
+    for moment, bpm in readings:
+        slots.setdefault(moment // size * size, []).append(bpm)
+    return {slot: (min(found), sum(found) / len(found), max(found)) for slot, found in slots.items()}
+
+
+def steady_average(readings):
+    """An average over time. The watch measures far more often during workouts, so a plain average
+    of the readings would come out too high."""
+    slots = in_slots(readings, SLOT)
+    return sum(average for _, average, _ in slots.values()) / len(slots)
 
 
 # ---------- sleep ----------
@@ -516,6 +548,7 @@ class Collector:
             CREATE TABLE IF NOT EXISTS events (kind TEXT, key TEXT, start REAL, end REAL, data TEXT,
                                                PRIMARY KEY (kind, key));
             CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, hash TEXT);
+            CREATE TABLE IF NOT EXISTS pulse (time INTEGER PRIMARY KEY, bpm INTEGER);
             CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT);
         """)
         return db
@@ -603,8 +636,11 @@ class Collector:
                 if kind == "sleep" for n in (0, 1)}
         before = sleep_blocks(self._events(db, "sleep"))
         self._store_steps(db, [f for f in found if f[0] == "step_count"])
+        # There can be thousands of these, so they get a small table of their own.
+        db.executemany("INSERT OR REPLACE INTO pulse VALUES (?, ?)",
+                       [(int(start), data["bpm"]) for kind, start, _, data in found if kind == "pulse"])
         for kind, start, end, data in found:
-            if kind != "step_count":
+            if kind not in ("step_count", "pulse"):
                 name = data.get("title") or data.get("stage") or data.get("source", "")
                 self._add(db, kind, f"{start:.0f} {name}", start, end, data)
         after = sleep_blocks(self._events(db, "sleep"))
@@ -678,7 +714,7 @@ class Collector:
                 noon = self.midnight(date.fromisoformat(day)) + 43200
                 self._add(db, "weather", day, noon, noon, data)
             db.commit()
-            for name, collect in (("sleep", self._sleep), ("health", self._health),
+            for name, collect in (("sleep", self._sleep), ("health", self._health), ("heart", self._heart),
                                   ("music", self._music), ("watching", self._watching),
                                   ("games", self._games), ("github", self._github),
                                   ("places", self._places),
@@ -954,6 +990,53 @@ class Collector:
                                    "resting_heart_rate": heart.get(day)}, lines)
         return pages
 
+    def _heart(self, db, since):
+        pages = {}
+        steps = {}
+        for start, qty in count_steps(self._events(db, "step_sample", since)):
+            hour = start // 3600 * 3600
+            steps[hour] = steps.get(hour, 0) + qty
+        rows = db.execute("SELECT time, bpm FROM pulse WHERE time >= ? ORDER BY time", (since,))
+        for day, readings in self._by_day(rows).items():
+            lines = []
+            for hour, (low, average, high) in in_slots(readings, 3600).items():
+                walked = round(steps.get(hour, 0))
+                lines.append(f"- {self.clock(hour)} average {average:.0f}, from {low} to {high}"
+                             + (f", {walked} steps" if walked else ""))
+            values = [bpm for _, bpm in readings]
+            pages[day] = document({"day": day.isoformat(), "source": "Apple Health", "lowest": min(values),
+                                   "average": round(steady_average(readings)), "highest": max(values),
+                                   "readings": len(values)}, lines)
+        return pages
+
+    def heart_graph(self, day):
+        """[[minutes since midnight, lowest, average, highest, steps]] for every ten minutes of a day.
+
+        The minutes go past 1440 when the day went on after midnight. The heart rates are None where
+        there are only steps.
+        """
+        span = self.day_start(day), self.day_start(day + timedelta(days=1))
+        try:
+            with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
+                readings = db.execute("SELECT time, bpm FROM pulse WHERE time >= ? AND time < ? ORDER BY time",
+                                      span).fetchall()
+                walks = [(s, e, json.loads(d)) for s, e, d in db.execute(
+                    "SELECT start, end, data FROM events WHERE kind = 'step_sample' AND start >= ? AND start < ? "
+                    "ORDER BY start, key", span)]
+        except (NotReady, sqlite3.Error):
+            return []
+        slots, steps = in_slots(readings, SLOT), {}
+        for start, qty in count_steps(walks):
+            slot = int(start // SLOT * SLOT)
+            steps[slot] = steps.get(slot, 0) + qty
+        points = []
+        for slot in sorted(slots.keys() | steps.keys()):
+            at = self.local(slot)
+            low, average, high = slots.get(slot, (None, None, None))
+            points.append([(at.date() - day).days * 1440 + at.hour * 60 + at.minute,
+                           low, average and round(average), high, round(steps.get(slot, 0))])
+        return points
+
     def _calendar(self, db, since):
         days = {}
         for start, end, data in self._events(db, "event", since):
@@ -1001,10 +1084,12 @@ class Collector:
         try:
             with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
                 kinds = {row[0] for row in db.execute("SELECT DISTINCT kind FROM events")}
+                if db.execute("SELECT 1 FROM pulse LIMIT 1").fetchone():
+                    kinds.add("pulse")
         except (NotReady, sqlite3.Error):
             pass  # nothing collected yet
         sent = {"sleep": {"sleep"}, "health": {"step_count", "step_sample", "resting_heart_rate", "workout"},
-                "calendar": {"event"}, "reminders": {"reminder"}}
+                "heart": {"pulse"}, "calendar": {"event"}, "reminders": {"reminder"}}
         return {
             **{name: "on" if self.phone_key and wanted & kinds else "off" for name, wanted in sent.items()},
             "watching": state("Jellyfin", (self.sources / "jellyfin").is_dir()),
