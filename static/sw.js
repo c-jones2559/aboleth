@@ -1,8 +1,7 @@
 "use strict";
 // Keeps the page itself on the device so it opens with no signal. The diary's contents are
-// app.js's job. The server puts `const VERSION` above this line, and it changes with any file here.
-
-const PAGE = ["/", "/app.js", "/merge.js", "/style.css", "/icon.png", "/manifest.json"];
+// app.js's job. The server puts two lines above this: VERSION, which changes with any file here,
+// and PAGE, the paths to keep.
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

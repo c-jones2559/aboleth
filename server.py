@@ -49,11 +49,13 @@ def parse_day(text):
 
 
 def worker_script():
-    """sw.js, stamped with the state of every page file so that phones notice an update."""
+    """sw.js, stamped with the files to keep and their state, so that phones notice an update."""
     digest = hashlib.sha256()
     for path in sorted(STATIC.iterdir()):
         digest.update(path.read_bytes())
-    return f'const VERSION = "{digest.hexdigest()[:16]}";\n'.encode() + (STATIC / "sw.js").read_bytes()
+    page = [path for path in FILES if not path.startswith("/login")]
+    stamp = f'const VERSION = "{digest.hexdigest()[:16]}";\nconst PAGE = {json.dumps(page)};\n'
+    return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
 
 def offline_copy(diary, moment):
