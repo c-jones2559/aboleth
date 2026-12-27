@@ -564,6 +564,7 @@ function tiles(data) {
   if (averages.heart !== null) tile("❤️", `${inWhole(averages.heart)} bpm`, "resting heart rate");
   if (data.workouts.total) tile("🏋️", inWhole(data.workouts.total), data.workouts.total === 1 ? "workout" : "workouts");
   if (data.calendar) tile("📅", inWhole(data.calendar), data.calendar === 1 ? "calendar event" : "calendar events");
+  if (data.files) tile("🗂️", inWhole(data.files), data.files === 1 ? "file changed" : "files changed");
   if (data.reminders) tile("✅", inWhole(data.reminders), data.reminders === 1 ? "reminder done" : "reminders done");
   if (data.github.total) tile("💻", inWhole(data.github.total), data.github.total === 1 ? "commit" : "commits");
   const small = [...box.children].filter((node) => !node.classList.contains("wide"));
