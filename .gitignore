@@ -1,4 +1,6 @@
 diary/
 .env
+keys/*
+!keys/.gitkeep
 __pycache__/
 compose.override.yaml

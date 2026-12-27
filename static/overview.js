@@ -4,7 +4,7 @@
 
 const SPANS = ["week", "month", "year"];
 const TOP = 5;
-const SHAPE = 2; // the same number as in stats.py: answers kept from before a change don't fit any more
+const SHAPE = 3; // the same number as in stats.py: answers kept from before a change don't fit any more
 const BUBBLES = 9;
 
 // What's being looked at. `day` is any day in it, and `since` is the diary day it was opened from.
@@ -586,6 +586,15 @@ function musicCard({ music }) {
   return card;
 }
 
+function spendingCard({ spending }) {
+  if (!spending.shops.length) return null;
+  const say = (pence) => money(pence / 100);
+  const card = statCard("💷 Spending", say(spending.total));
+  card.append(make("h3", "", "What on"), ranking("kinds", spending.kinds.map(([name, n]) => [upperFirst(name), n]), { say }),
+    make("h3", "", "Where"), ranking("shops", spending.shops, { say }));
+  return card;
+}
+
 function spanPicker() {
   const box = make("div", "spans");
   box.setAttribute("role", "group");
@@ -637,6 +646,7 @@ function renderOverview(trouble = "") {
       ...data.groups.map((group, i) => bubbleCard(group, usual, !i && usual !== null)),
       rankedCard("places", "📍 Where you went", "", data.places.top, days),
       rankedCard("songs", "🎵 Your songs", "", data.songs, days),
+      spendingCard(data),
       musicCard(data),
       rankedCard("games", "🎮 Time in games", inHours(data.games.total), data.games.top, { say: inHours }),
       rankedCard("watching", "🍿 Films and TV", inHours(data.watching.total), data.watching.top, { say: inHours }),

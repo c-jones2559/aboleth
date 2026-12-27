@@ -7,6 +7,7 @@ services:
       - "8721:8721"
     volumes:
       - ./diary:/diary
+      - ./keys:/keys # the connection to Monzo, kept apart from the diary
     environment:
       ABOLETH_PASSWORD: "${ABOLETH_PASSWORD:-}"
       ABOLETH_LAT: "${ABOLETH_LAT:-}"
@@ -24,4 +25,6 @@ services:
       NEXTCLOUD_TASKS: "${NEXTCLOUD_TASKS:-}"
       VIKUNJA_URL: "${VIKUNJA_URL:-}"
       VIKUNJA_KEY: "${VIKUNJA_KEY:-}"
+      MONZO_CLIENT_ID: "${MONZO_CLIENT_ID:-}"
+      MONZO_CLIENT_SECRET: "${MONZO_CLIENT_SECRET:-}"
       ABOLETH_PHONE_KEY: "${ABOLETH_PHONE_KEY:-}"
