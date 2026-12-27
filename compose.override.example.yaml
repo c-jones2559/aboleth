@@ -1,0 +1,36 @@
+# Where aboleth can find things on your server.
+#
+# Save this as compose.override.yaml, next to compose.yaml. Docker Compose picks it up by itself.
+# Everything here is optional. To use a line, delete the "# " at its start and fill it in, keeping
+# the spaces before it. Anything left commented out is skipped. Then run: docker compose up -d
+#
+# Don't know where something is? This looks for both databases (it can take a minute):
+#
+#   sudo find / \( -name navidrome.db -o -name playback_reporting.db \) -not -path "/proc/*" -not -path "*/overlay2/*" 2>/dev/null
+#
+# Use the folder a file is in, without the file name at the end.
+# Keys and passwords don't go here. They go in .env.
+
+services:
+  aboleth:
+    volumes:
+      # Change only the part before the first colon. ":ro" means aboleth can read but never write.
+
+      # MUSIC: the folder with navidrome.db in it. Needs Navidrome 0.59 or newer.
+      # - /CHANGE/ME:/sources/navidrome:ro
+
+      # FILMS AND TV: the folder with playback_reporting.db in it, often called "data".
+      # The file only exists once the Playback Reporting plugin is installed in Jellyfin.
+      # - /CHANGE/ME:/sources/jellyfin:ro
+
+    environment:
+      # Your timezone, for working out which day something belongs to.
+      ABOLETH_TZ: "Europe/London"
+
+      # Your usernames. Only needed if other people use your Navidrome or Jellyfin too.
+      # NAVIDROME_USER: "change-me"
+      # JELLYFIN_USER: "change-me"
+
+      # Jellyfin saves times in its own timezone. If `docker exec jellyfin date` (with your
+      # container's name) says UTC, use this line. Otherwise it's taken to match ABOLETH_TZ.
+      # JELLYFIN_TZ: "UTC"

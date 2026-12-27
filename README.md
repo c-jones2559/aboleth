@@ -24,7 +24,7 @@ behind a reverse proxy with HTTPS. Don't open the port to the internet as it is.
     diary/
       activities.md            the things you can tap
       2026/01/15/entry.md      what you wrote
-      2026/01/16/day.md        only there if you tapped "I've slept" before dawn
+      2026/01/16/day.md        when the day started, if you slept before dawn
 
 An entry looks like this:
 
@@ -74,6 +74,64 @@ the page stops showing it.
 
 A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays
 on the previous day until you tap "I've slept".
+
+## Data collected for you
+
+Every ten minutes aboleth fills in files next to `entry.md`, following the same day rule:
+
+| File | From | Set up in |
+| --- | --- | --- |
+| `music.md` | Navidrome 0.59 or newer | `compose.override.yaml` |
+| `watching.md` | Jellyfin with the Playback Reporting plugin | `compose.override.yaml` |
+| `games.md` | Steam, from the day you turn it on | `.env` |
+| `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
+| `sleep.md`, `calendar.md`, `reminders.md` | your phone | `.env`, then the phone |
+| `health.md` (steps, resting heart rate, workouts) | your phone, with Health Auto Export | `.env`, then the phone |
+
+All of it is optional. For the folders, copy `compose.override.example.yaml` to
+`compose.override.yaml` and follow the notes in it. After changing either file:
+
+    docker compose up -d --build
+    docker compose exec aboleth python collect.py    # says what's working and what isn't
+
+The first run goes back through all the Navidrome and Jellyfin history there is. After that the
+last three days are kept up to date. If you edit one of these files by hand, aboleth stops
+updating that file. Its own notes are in `diary/.aboleth`; back that up with the rest.
+
+### Sending things from an iPhone
+
+Anything that can make a web request can send to `https://<your address>/api/phone`, with the
+header `Authorization` set to `Bearer <your ABOLETH_PHONE_KEY>`. Send plain text, one thing per
+line, with times in ISO 8601:
+
+    sleep | 2026-01-15T00:40:00Z | 2026-01-15T01:25:00Z | Core
+    event | 2026-01-15T18:00:00Z | 2026-01-15T19:00:00Z | No | Band practice
+    reminder | 2026-01-15T12:05:00Z | Post the parcel
+
+The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth part of an event is
+Yes if it lasts all day. Sending the same thing twice is fine. When sleep arrives, it sets the time
+the day started, instead of the "I've slept" button.
+
+To make a shortcut that sends all three, in Apple's Shortcuts app (names can differ a little between
+iOS versions):
+
+1. Find Health Samples, where Type is Sleep and Start Date is in the last 2 days. Then Repeat with
+   Each, and inside it a Text of `sleep | Start Date | End Date | Value`, using the Repeat Item's details.
+2. Find Calendar Events, where Start Date is in the last 2 days. Repeat with Each, with a Text of
+   `event | Start Date | End Date | Is All Day | Title`.
+3. Find Reminders, where Is Completed is on and Completion Date is in the last 2 days. Repeat with
+   Each, with a Text of `reminder | Completion Date | Title`.
+4. Tap each date and set its format to ISO 8601, with Include ISO 8601 Time on.
+5. Put the three Repeat Results in one Text, each on its own line.
+6. Get Contents of URL, with the address above, method POST, the `Authorization` header, and Request
+   Body set to File, using that Text.
+7. In Automation, run it when you wake up and again in the evening, with Run Immediately on. The
+   phone has to be unlocked for Shortcuts to read health data.
+
+The reply says how many things were saved and how many it couldn't understand.
+
+The Health Auto Export app can send to the same address too: a REST API automation in JSON, with
+Summarize Data off for sleep. If it gets error 413, raise `client_max_body_size` in nginx.
 
 ## Tests
 

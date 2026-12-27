@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+from collect import Collector
 from store import Conflict, Diary
 
 STATIC = Path(__file__).parent / "static"
@@ -58,7 +59,7 @@ def clean_entry(data):
     return data
 
 
-def make_handler(diary, password=""):
+def make_handler(diary, password="", collector=None):
     lock = threading.Lock()
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
@@ -135,7 +136,20 @@ def make_handler(diary, password=""):
                     return self.reply(200, diary.read(parse_day(query["day"])))
             self.reply(404, {"error": "Not found."})
 
+        def post_from_phone(self):
+            """Shortcuts and other apps can't sign in, so they send a key of their own instead."""
+            key = collector.phone_key if collector else ""
+            sent = self.headers.get("Authorization", "")
+            if not key or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
+                return self.reply(401, {"error": "Wrong or missing key."})
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= MAX_BODY:
+                return self.reply(413, {"error": "That's too big to save."})
+            self.reply(200, collector.receive(self.rfile.read(length)))
+
         def post(self):
+            if urlsplit(self.path).path == "/api/phone":
+                return self.post_from_phone()
             # Browsers won't send this header from another site without asking first,
             # so other pages can't write to the diary.
             if self.headers.get("X-Aboleth") != "1":
@@ -175,18 +189,17 @@ def make_handler(diary, password=""):
 
 
 def main():
-    here = Path(__file__).parent
-    lat, lon = os.environ.get("ABOLETH_LAT"), os.environ.get("ABOLETH_LON")
-    location = (float(lat), float(lon)) if lat and lon else None
-    diary = Diary(os.environ.get("ABOLETH_DIARY") or here / "diary", location)
+    diary = Diary.from_env(os.environ)
+    collector = Collector(diary, os.environ)
     password = os.environ.get("ABOLETH_PASSWORD", "")
     port = int(os.environ.get("ABOLETH_PORT") or 8721)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password))
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password, collector))
     print(f"aboleth is on http://localhost:{port}, writing to {diary.root.resolve()}", flush=True)
     if not password:
         print("No ABOLETH_PASSWORD set: anyone who can reach this port can read the diary.", flush=True)
-    if not location:
+    if not diary.location:
         print("No ABOLETH_LAT/ABOLETH_LON set: treating 06:00 as dawn.", flush=True)
+    collector.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

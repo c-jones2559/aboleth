@@ -11,3 +11,6 @@ services:
       ABOLETH_PASSWORD: "${ABOLETH_PASSWORD:-}"
       ABOLETH_LAT: "${ABOLETH_LAT:-}"
       ABOLETH_LON: "${ABOLETH_LON:-}"
+      STEAM_KEY: "${STEAM_KEY:-}"
+      STEAM_ID: "${STEAM_ID:-}"
+      ABOLETH_PHONE_KEY: "${ABOLETH_PHONE_KEY:-}"

@@ -202,6 +202,12 @@ class Diary:
         if not self.activities_path.exists():
             self._write(self.activities_path, DEFAULT_ACTIVITIES)
 
+    @classmethod
+    def from_env(cls, env):
+        lat, lon = env.get("ABOLETH_LAT"), env.get("ABOLETH_LON")
+        location = (float(lat), float(lon)) if lat and lon else None
+        return cls(env.get("ABOLETH_DIARY") or Path(__file__).parent / "diary", location)
+
     def folder(self, day):
         return self.root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}"
 
@@ -223,15 +229,17 @@ class Diary:
 
     # which day is it?
 
+    def dawn(self, day, zone):
+        dawn = civil_dawn(day, *self.location) if self.location else None
+        dawn = dawn and dawn.astimezone(zone)
+        if not dawn or dawn.date() != day:
+            dawn = datetime.combine(day, FALLBACK_DAWN, zone)
+        return dawn
+
     def now(self, moment):
         """A new day starts when the writer sleeps, or at dawn if they haven't."""
         calendar = moment.date()
-        dawn = None
-        if self.location:
-            dawn = civil_dawn(calendar, *self.location)
-            dawn = dawn and dawn.astimezone(moment.tzinfo)
-        if not dawn or dawn.date() != calendar:
-            dawn = datetime.combine(calendar, FALLBACK_DAWN, moment.tzinfo)
+        dawn = self.dawn(calendar, moment.tzinfo)
         before_dawn = moment < dawn
         slept = (self.folder(calendar) / "day.md").exists()
         still_up = before_dawn and not slept
@@ -247,9 +255,13 @@ class Diary:
         path = self.folder(moment.date()) / "day.md"
         if slept:
             if not path.exists():
-                self._write(path, f"---\nstarted: {moment:%Y-%m-%d %H:%M}\nreason: slept\n---\n")
+                self.start_day(moment.date(), moment)
         else:
             path.unlink(missing_ok=True)
+
+    def start_day(self, day, slept_at):
+        self._write(self.folder(day) / "day.md",
+                    f"---\nstarted: {slept_at:%Y-%m-%d %H:%M}\nreason: slept\n---\n")
 
     # activities
 

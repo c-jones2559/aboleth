@@ -1,0 +1,270 @@
+import json
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import collect  # noqa: E402
+from collect import Collector, NotReady  # noqa: E402
+from server import make_handler  # noqa: E402
+from store import Diary  # noqa: E402
+
+LONDON = ZoneInfo("Europe/London")
+KEY = "k" * 32
+
+
+def at(text):
+    return datetime.fromisoformat(text).replace(tzinfo=LONDON).timestamp()
+
+
+class CollectTest(unittest.TestCase):
+    now = at("2026-07-16T12:00")  # summer, so London isn't on UTC
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "diary"
+        self.sources = Path(temp.name) / "sources"
+        self.sources.mkdir()
+        self.diary = Diary(self.root)  # no location: dawn is 06:00
+        clock = mock.patch("collect.time.time", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.collector = self.make()
+
+    def make(self, **env):
+        return Collector(self.diary, {"ABOLETH_TZ": "Europe/London", "ABOLETH_PHONE_KEY": KEY,
+                                      "ABOLETH_SOURCES": str(self.sources), **env})
+
+    def file(self, day, name):
+        path = self.root / f"2026/07/{day:02}/{name}.md"
+        return path.read_text() if path.exists() else None
+
+    def navidrome(self, *plays, users=("sam",)):
+        folder = self.sources / "navidrome"
+        folder.mkdir(exist_ok=True)
+        db = sqlite3.connect(folder / "navidrome.db")
+        self.addCleanup(db.close)
+        db.executescript("""
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE user (id TEXT, user_name TEXT);
+            CREATE TABLE media_file (id TEXT, title TEXT, artist TEXT);
+            CREATE TABLE scrobbles (id INTEGER PRIMARY KEY, media_file_id TEXT, user_id TEXT,
+                                    submission_time INTEGER);
+            INSERT INTO media_file VALUES ('a', 'Song A', 'Artist'), ('b', 'Song B', 'Artist');
+        """)
+        db.executemany("INSERT INTO user VALUES (?, ?)", [(u, u) for u in users])
+        for user, song, when in plays:
+            db.execute("INSERT INTO scrobbles (media_file_id, user_id, submission_time) "
+                       "VALUES (?, ?, ?)", (song, user, int(at(when))))
+        db.commit()
+        return db
+
+    def jellyfin(self, *rows):
+        folder = self.sources / "jellyfin"
+        folder.mkdir()
+        with sqlite3.connect(folder / "playback_reporting.db") as db:
+            db.execute("CREATE TABLE PlaybackActivity (DateCreated DATETIME, UserId TEXT, ItemId TEXT, "
+                       "ItemType TEXT, ItemName TEXT, PlaybackMethod TEXT, ClientName TEXT, "
+                       "DeviceName TEXT, PlayDuration INT)")
+            db.executemany("INSERT INTO PlaybackActivity VALUES (?, ?, '', ?, ?, '', '', '', ?)", rows)
+        db.close()
+        with sqlite3.connect(folder / "jellyfin.db") as db:
+            db.execute("CREATE TABLE Users (Id TEXT, Username TEXT)")
+            db.execute("INSERT INTO Users VALUES ('AB-CD', 'sam'), ('EF-01', 'alex')")
+        db.close()
+
+    def test_day_rule_for_music(self):
+        self.navidrome(("sam", "a", "2026-07-15T23:30"), ("sam", "a", "2026-07-16T03:00"),
+                       ("sam", "b", "2026-07-16T07:00"))
+        self.collector.run()
+        self.assertIn("plays: 2\ntop_song: Song A by Artist\n", self.file(15, "music"))
+        self.assertIn("- 03:00 Song A by Artist\n", self.file(15, "music"))
+        self.assertIn("- 07:00 Song B by Artist\n", self.file(16, "music"))
+
+        # The watch says sleep began at 01:00, so 03:00 was the next day after all.
+        self.collector.receive(b"sleep | 2026-07-16T00:00:00Z | 2026-07-16T01:45:00Z | Core\n"
+                               b"sleep | 2026-07-16T02:30:00Z | 2026-07-16T06:00:00Z | Deep")
+        self.assertIn("started: 2026-07-16 01:00", self.file(16, "day"))
+        self.collector.run()
+        self.assertNotIn("03:00", self.file(15, "music"))
+        self.assertIn("- 03:00 Song A", self.file(16, "music"))
+        self.assertIn("slept: 5h 15m", self.file(16, "sleep"))
+        self.assertIn("- 01:00 to 07:00, 5h 15m (deep 3h 30m, core 1h 45m)", self.file(16, "sleep"))
+
+    def test_file_goes_when_its_contents_move(self):
+        self.navidrome(("sam", "a", "2026-07-16T03:00"))
+        self.collector.run()
+        self.assertTrue(self.file(15, "music"))
+        self.collector.receive(b"sleep | 2026-07-15T23:00:00Z | 2026-07-16T06:00:00Z | Asleep")
+        self.collector.run()
+        self.assertIsNone(self.file(15, "music"))
+        self.assertTrue(self.file(16, "music"))
+
+    def test_changing_the_day_by_hand_sticks(self):
+        night = b"sleep | 2026-07-16T00:00:00Z | 2026-07-16T06:00:00Z | Asleep"
+        self.collector.receive(night)
+        path = self.root / "2026/07/16/day.md"
+        path.write_text("---\nstarted: 2026-07-16 04:00\n---\n")
+        self.collector.receive(night)
+        self.assertIn("04:00", path.read_text())
+
+    def test_naps_dont_start_a_day(self):
+        self.collector.receive(b"sleep | 2026-07-15T14:00:00Z | 2026-07-15T16:00:00Z | Asleep\n"
+                               b"sleep | 2026-07-15T19:00:00Z | 2026-07-15T19:40:00Z | Asleep\n"
+                               b"sleep | 2026-07-16T06:00:00Z | 2026-07-16T09:00:00Z | Asleep")
+        self.collector.run()
+        self.assertIsNone(self.file(16, "day"))  # stayed up past dawn
+        self.assertIn("- 07:00 to 10:00", self.file(16, "sleep"))
+        self.assertIn("- 15:00 to 17:00", self.file(15, "sleep"))
+
+    def test_hand_edited_files_are_left_alone(self):
+        db = self.navidrome(("sam", "a", "2026-07-16T09:00"))
+        self.collector.run()
+        path = self.root / "2026/07/16/music.md"
+        path.write_text(path.read_text() + "\nmy note\n")
+        db.execute("INSERT INTO scrobbles (media_file_id, user_id, submission_time) VALUES ('b', 'sam', ?)",
+                   (at("2026-07-16T10:00"),))
+        db.commit()
+        self.collector.run()
+        self.assertIn("my note", path.read_text())
+        self.assertNotIn("Song B", path.read_text())
+
+    def test_two_navidrome_users(self):
+        self.navidrome(("sam", "a", "2026-07-16T09:00"), ("alex", "b", "2026-07-16T09:00"),
+                       users=("sam", "alex"))
+        self.assertIn("set NAVIDROME_USER to one of:", self.collector.run()["Navidrome"])
+        self.assertIsNone(self.file(16, "music"))
+        self.assertEqual(self.make(NAVIDROME_USER="Sam").run()["Navidrome"], "working")
+        self.assertNotIn("Song B", self.file(16, "music"))
+
+    def test_navidrome_that_is_shut_down(self):
+        db = self.navidrome(("sam", "a", "2026-07-16T09:00"))
+        db.close()
+        self.assertFalse((self.sources / "navidrome/navidrome.db-wal").exists())
+        self.assertEqual(self.collector.run()["Navidrome"], "working")
+
+    def test_jellyfin(self):
+        self.jellyfin(("2026-07-16 08:00:00.1234567", "abcd", "Movie", "A Film", 1800),
+                      ("2026-07-16 09:00:00.1234567", "abcd", "Movie", "A Film", 3600),
+                      ("2026-07-16 09:30:00", "abcd", "Audio", "A Song", 200),
+                      ("2026-07-16 09:30:00", "abcd", "Episode", "Skipped", 5),
+                      ("2026-07-16 09:30:00", "ef01", "Movie", "Someone else's", 5000))
+        self.assertIn("one of: sam, alex", self.collector.run()["Jellyfin"])
+        self.make(JELLYFIN_USER="sam", JELLYFIN_TZ="UTC").run()
+        self.assertTrue(self.file(16, "watching").endswith("---\n\n- 09:00 A Film (1h 30m)\n"))
+
+    def test_missing_files_are_explained(self):
+        (self.sources / "navidrome").mkdir()
+        self.assertEqual(self.collector.run()["Navidrome"],
+                         "not working: no navidrome.db in the folder it was given")
+        self.assertTrue(self.collector.check()["Jellyfin"].startswith("off"))
+
+    def test_steam_records_changes(self):
+        def games(**totals):
+            return {a: {"name": f"Game {a}", "playtime_forever": t, "playtime_2weeks": 30}
+                    for a, t in totals.items()}
+
+        collector = self.make(STEAM_KEY="x", STEAM_ID="1")
+        for minutes, reply in ((0, games(a=100)), (10, games(a=100)), (20, games(a=110)),
+                               (30, NotReady("down")), (40, games(a=125, b=500))):
+            type(self).now = at("2026-07-16T12:00") + minutes * 60
+            with mock.patch("collect.steam_games", side_effect=[reply]):
+                collector.run()
+        type(self).now = at("2026-07-16T12:00")
+        page = self.file(16, "games")
+        self.assertIn("played: 55m", page)
+        self.assertIn("- Game a (25m, between about 12:10 and 12:40)", page)
+        self.assertIn("- Game b (30m,", page)
+
+    def test_weather(self):
+        self.diary.location = (51.5, -0.1)
+        day = {"weather_code": 61, "temperature_2m_max": 20.5, "temperature_2m_min": 11,
+               "precipitation_sum": 2.5, "sunrise": "2026-07-16T05:02", "sunset": "2026-07-16T21:10"}
+        reply = {"daily": {"time": ["2026-07-16"], **{k: [v] for k, v in day.items()}}}
+        with mock.patch("collect.fetch_json", return_value=reply):
+            self.assertEqual(self.collector.run()["Weather"], "working")
+        self.assertIn("weather: light rain\nhigh_c: 20.5\nlow_c: 11\nrain_mm: 2.5\nsunrise: \"05:02\"",
+                      self.file(16, "weather"))
+
+    def test_calendar_and_reminders(self):
+        result = self.collector.receive(
+            "event | 2026-07-15T18:00:00+01:00 | 2026-07-15T19:00:00+01:00 | No | Pub | quiz 🍺\n"
+            "event | 2026-07-14T00:00:00+01:00 | 2026-07-15T23:59:59+01:00 | Yes | Holiday\n"
+            "event | 2026-07-20T18:00:00+01:00 | 2026-07-20T19:00:00+01:00 | No | Not yet\n"
+            "reminder | 2026-07-15T12:05:00+01:00 | Post parcel\n\nnonsense\n".encode())
+        self.assertEqual(result, {"saved": 4, "skipped": 1})
+        self.collector.run()
+        self.assertTrue(self.file(15, "calendar").endswith(
+            "events: 2\n---\n\n- all day: Holiday\n- 18:00 to 19:00 Pub | quiz 🍺\n"))
+        self.assertTrue(self.file(14, "calendar"))
+        self.assertIsNone(self.file(20, "calendar"))
+        self.assertIn("- 12:05 Post parcel", self.file(15, "reminders"))
+        for bad in (b"nonsense", b"\xff\xfe", b"{}", b"sleep | 0001-01-01T00:00:00Z | x | Core"):
+            with self.assertRaises((ValueError, KeyError)):
+                self.collector.receive(bad)
+
+    def test_health_auto_export(self):
+        def steps(*points):
+            return json.dumps({"data": {"metrics": [{"name": "step_count", "units": "count", "data": [
+                {"date": f"2026-07-15 {hour}:00:00 +0100", "qty": n} for hour, n in points]}]}}).encode()
+
+        self.collector.receive(json.dumps({"data": {
+            "metrics": [{"name": "sleep_analysis", "units": "hr", "data": [
+                {"startDate": "2026-07-15 00:30:00 +0100", "endDate": "2026-07-15 07:30:00 +0100",
+                 "value": "Core", "qty": 7}]}, {"name": "unknown", "data": [{}]}],
+            "workouts": [{"id": "1", "name": "Outdoor Walk", "start": "2026-07-15 15:00:00 +0100",
+                          "end": "2026-07-15 16:10:00 +0100", "distance": {"qty": 5.123, "units": "km"}}],
+        }}).encode())
+        self.collector.receive(steps(("00", 50), ("10", 4000), ("15", 3000)))
+        self.collector.receive(steps(("15", 1000)))  # part of a day mustn't replace all of it
+        self.collector.run()
+        self.assertIn("started: 2026-07-15 00:30", self.file(15, "day"))
+        self.assertIn("steps: 7000\n---\n\n- 15:00 Outdoor Walk (1h 10m, 5.12 km)", self.file(15, "health"))
+        self.assertIn("steps: 50\n", self.file(14, "health"))
+        self.collector.receive(steps(("00", 9000)))  # the same day as a single total
+        self.collector.run()
+        self.assertIn("steps: 9000\n", self.file(15, "health"))
+        self.assertIsNone(self.file(14, "health"))
+
+    def test_only_the_phone_can_send(self):
+        def send(collector, key, body=b"reminder | 2026-07-15T12:05:00Z | Post parcel"):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.diary, "secret", collector))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/api/phone", body,
+                                             {"Authorization": f"Bearer {key}"})
+            try:
+                with urllib.request.urlopen(request) as reply:
+                    return reply.status, json.load(reply)
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, None
+
+        self.assertEqual(send(self.collector, KEY), (200, {"saved": 1, "skipped": 0}))
+        self.assertEqual(send(self.collector, KEY, b"nonsense")[0], 400)
+        self.assertEqual(send(self.collector, "wrong")[0], 401)
+        self.assertEqual(send(self.make(ABOLETH_PHONE_KEY="short"), "short")[0], 401)
+        self.assertEqual(send(self.make(ABOLETH_PHONE_KEY=""), "")[0], 401)
+
+    def test_one_broken_source_doesnt_stop_the_rest(self):
+        self.navidrome(("sam", "a", "2026-07-16T09:00"))
+        self.collector.receive(b"reminder | 2026-07-15T12:05:00Z | Post parcel")
+        with mock.patch("collect.navidrome", side_effect=TypeError("odd")):
+            self.assertIn("TypeError", self.collector.run()["Navidrome"])
+        self.assertTrue(self.file(15, "reminders"))
+        self.assertEqual(self.collector.run()["Navidrome"], "working")
+
+
+if __name__ == "__main__":
+    unittest.main()
