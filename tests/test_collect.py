@@ -1,4 +1,6 @@
+import base64
 import json
+import re
 import sqlite3
 import sys
 import tempfile
@@ -11,6 +13,7 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -362,6 +365,203 @@ travel: "driving 10.0 km, walking 4.2 km"
         for reply in ({}, [], {"days": [{"entries": [{"type": "visit", "from": "?"}]}]}):
             with mock.patch("collect.dawarich", return_value=reply):
                 self.assertIn("changed shape", self.make(DAWARICH_KEY="d").run()["Dawarich"])
+
+    def nextcloud(self, calendars):
+        """A stand-in for Nextcloud, from {path: {name, version, events, tasks}}. Returns what it was asked.
+
+        Its replies are copied from the shape of a real Nextcloud 35's, which lists repeats one by one.
+        """
+        asked = []
+
+        def answer(method, path, body):
+            home = "/cloud/remote.php/dav/calendars/sam/"
+            if path == "/cloud/remote.php/dav/":
+                return [(path, "<d:current-user-principal><d:href>/cloud/remote.php/dav/principals/users/sam/</d:href>"
+                               "</d:current-user-principal>")]
+            if "/principals/" in path:
+                return [(path, f"<cal:calendar-home-set><d:href>{home}</d:href></cal:calendar-home-set>"
+                               "<cal:calendar-user-address-set><d:href>mailto:sam@example.com</d:href>"
+                               "</cal:calendar-user-address-set>")]
+            if method == "PROPFIND":
+                return [(home + "inbox/", "<d:resourcetype><d:collection/><cal:schedule-inbox/></d:resourcetype>")] + [
+                    (f"{home}{key}/", "<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>"
+                     f"<d:displayname>{c['name']}</d:displayname><cs:getctag>{c['version']}</cs:getctag>"
+                     '<cal:supported-calendar-component-set><cal:comp name="VEVENT"/><cal:comp name="VTODO"/>'
+                     "</cal:supported-calendar-component-set>") for key, c in calendars.items()]
+            calendar = calendars[path.split("/")[-2]]
+            found = calendar.get("tasks", [])
+            if "VTODO" not in body:
+                start, end = re.search(r'time-range start="(\w+)" end="(\w+)"', body).groups()
+                found = [text for began, ended, text in calendar["events"] if began < end and ended > start]
+            return [(f"{path}{n}.ics", "<cal:calendar-data>" + escape(
+                f"BEGIN:VCALENDAR\n{text}END:VCALENDAR\n").replace("\n", "&#13;\n") + "</cal:calendar-data>")
+                for n, text in enumerate(found)]
+
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                asked.append((self.command, self.path.split("/")[-2]))
+                allowed = self.headers["Authorization"] == "Basic " + base64.b64encode(b"sam:app").decode()
+                broken = calendars.get(self.path.split("/")[-2], {}).get("broken")
+                self.send_response(401 if not allowed else 500 if broken else 207)
+                self.end_headers()
+                rows = "".join(f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>{prop}</d:prop></d:propstat>"
+                               "</d:response>" for href, prop in answer(self.command, self.path, body))
+                self.wfile.write(f'<?xml version="1.0"?>\n<d:multistatus xmlns:d="DAV:" xmlns:cs="http://calendarserver.org'
+                                 f'/ns/" xmlns:cal="urn:ietf:params:xml:ns:caldav">{rows}</d:multistatus>'.encode())
+
+            do_PROPFIND = do_REPORT = reply
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.cloud = {"NEXTCLOUD_URL": f"http://127.0.0.1:{server.server_port}/cloud/index.php/apps/calendar",
+                      "NEXTCLOUD_USER": "sam", "NEXTCLOUD_PASSWORD": "app"}
+        return asked
+
+    @staticmethod
+    def event(uid, start, end, title, *more):
+        starts, ends = (f":{t}" if "T" in t else f";VALUE=DATE:{t}" for t in (start, end))
+        return start, end, "\n".join(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTART{starts}", f"DTEND{ends}",
+                                      f"SUMMARY:{title}", *more, "END:VEVENT", ""])
+
+    def run_at(self, collector, days):
+        with mock.patch("collect.time.time", lambda: self.now + days * 86400):
+            return collector.run()["Nextcloud"]
+
+    def test_nextcloud(self):
+        event = self.event
+        first = self.root / "2024/03/25/entry.md"
+        first.parent.mkdir(parents=True)
+        first.write_text("---\nday: 2024-03-25\nrating: 5\n---\n")
+        personal = {"name": "Personal", "version": 1, "events": [
+            event("choir", "20260714T180000Z", "20260714T190000Z", "Choir\\, up\n stairs", "BEGIN:VALARM",
+                  "SUMMARY:Alarm", "TRIGGER:-PT5M", "END:VALARM"),
+            event("choir", "20260713T180000Z", "20260713T190000Z", "Called off", "STATUS:CANCELLED"),
+            event("no", "20260713T100000Z", "20260713T110000Z", "Said no",
+                  'ATTENDEE;CN="Sam: S";PARTSTAT=DECLINED:mailto:Sam@example.com'),
+            event("late", "20260714T230000Z", "20260715T000000Z", "Past midnight"),
+            event("away", "20260710", "20260712", "Away"),
+            event("trip", "20260710T170000Z", "20260712T140000Z", "Trip"),
+            event("soon", "20260717T180000Z", "20260717T190000Z", "Tomorrow"),
+            event("long", "20200101", "20240328", "Since before the diary"),
+            event("old", "20240501T120000Z", "20240501T123000Z", "Old")]}
+        shared = {"name": "Work, etc", "version": 1, "events": [
+            event("x", "20260714T180000Z", "20260714T190000Z", "Choir\\, upstairs"),
+            event("y", "20260713", "20260714", "Bank holiday")]}
+        asked = self.nextcloud({"personal": personal, "shared": shared})
+        self.collector.receive(b"event | 2026-07-14T19:00:00+01:00 | 2026-07-14T20:00:00+01:00 | No | Choir, upstairs\n"
+                               b"event | 2026-07-15T19:00:00+01:00 | 2026-07-15T20:00:00+01:00 | No | From the phone\n")
+        self.collector.run()
+        self.assertTrue(self.file(15, "calendar"))
+
+        collector = self.make(**self.cloud)
+        self.assertEqual(self.run_at(collector, 0), "working")
+        self.assertTrue(self.file(14, "calendar").endswith(
+            "events: 2\n---\n\n- 19:00 to 20:00 Choir, upstairs\n- 00:00 to 01:00 Past midnight\n"))
+        self.assertTrue(self.file(13, "calendar").endswith("events: 1\n---\n\n- all day: Bank holiday\n"))
+        self.assertIsNone(self.file(15, "calendar"))  # the phone's events give way
+        self.assertTrue(self.file(10, "calendar").endswith("- all day: Away\n- 18:00 to 06:00 Trip\n"))
+        self.assertTrue(self.file(11, "calendar").endswith("- all day: Away\n- all day: Trip\n"))
+        self.assertTrue(self.file(12, "calendar").endswith("events: 1\n---\n\n- 06:00 to 15:00 Trip\n"))
+        self.assertIsNone(self.file(17, "calendar"))
+        self.assertIn("13:00 to 13:30 Old", (self.root / "2024/05/01/calendar.md").read_text())
+        self.assertTrue((self.root / "2024/03/27/calendar.md").exists())
+        self.assertFalse((self.root / "2024/03/24").exists())
+
+        # Nothing changed, so nothing is read again, and tomorrow's event turns up when it's tomorrow.
+        asked.clear()
+        self.run_at(collector, 1)
+        self.assertNotIn("REPORT", [method for method, _ in asked])
+        self.assertIn("Tomorrow", self.file(17, "calendar"))
+
+        # One moved, one deleted, and an old one renamed.
+        personal["version"] = 2
+        personal["events"][0] = event("choir", "20260715T180000Z", "20260715T190000Z", "Choir")
+        del personal["events"][5]
+        personal["events"][-1] = event("old", "20240501T120000Z", "20240501T123000Z", "Renamed")
+        asked.clear()
+        self.run_at(collector, 1)
+        self.assertIn("19:00 to 20:00 Choir\n", self.file(15, "calendar"))
+        self.assertNotIn("Trip", self.file(10, "calendar") + self.file(11, "calendar"))
+        self.assertIsNone(self.file(12, "calendar"))
+        self.run_at(collector, 2.5)
+        self.assertIn("Renamed", (self.root / "2024/05/01/calendar.md").read_text())
+
+        # Leaving one out takes it off old days too, and its name can have a comma in it.
+        collector = self.make(**self.cloud, NEXTCLOUD_LEAVE_OUT="nope, work, ETC")
+        self.assertIn("working, 1 calendars: Personal; left out: Work, etc; NEXTCLOUD_LEAVE_OUT has nope,",
+                      collector.check()["Nextcloud"])
+        self.run_at(collector, 2.5)
+        self.assertIsNone(self.file(13, "calendar"))
+        self.assertTrue(self.file(10, "calendar"))
+
+        # A Nextcloud that starts again from nothing only loses the last month.
+        personal.update(version=3, events=[])
+        self.run_at(collector, 4)
+        self.assertIsNone(self.file(10, "calendar"))
+        self.assertTrue((self.root / "2024/05/01/calendar.md").exists())
+
+    def test_nextcloud_in_trouble(self):
+        good = {"name": "Good", "version": 1, "events": [
+            self.event("a", "20260714T180000Z", "20260714T190000Z", "Quiz")]}
+        bad = {"name": "Bad", "version": 1, "events": [], "broken": True}
+        first = self.root / "2026/07/01/entry.md"
+        first.parent.mkdir(parents=True)
+        first.write_text("---\nday: 2026-07-01\nrating: 5\n---\n")
+        asked = self.nextcloud({"bad": bad, "good": good})
+        collector = self.make(**self.cloud)
+        self.assertEqual(collector.run()["Nextcloud"], "not working: Bad: it answered with error 500")
+        self.assertIn("Quiz", self.file(14, "calendar"))
+        collector.said = collector.run()
+        self.assertEqual(collector.connected()["calendar"], "Bad: it answered with error 500")
+        bad["broken"] = False
+        self.assertEqual(collector.run()["Nextcloud"], "working")
+
+        # A wrong password isn't tried over and over, or Nextcloud slows everyone down.
+        collector = self.make(**{**self.cloud, "NEXTCLOUD_PASSWORD": "wrong"})
+        self.assertIn("error 401", collector.run()["Nextcloud"])
+        asked.clear()
+        self.assertIn("refused the password", collector.run()["Nextcloud"])
+        self.assertEqual(asked, [])
+        self.assertTrue(self.file(14, "calendar"))
+
+        # Turned off, what it found stays, and the phone takes over from there.
+        self.now += 86400
+        self.addCleanup(setattr, self, "now", self.now - 86400)
+        collector = self.make()
+        collector.receive(b"event | 2026-07-14T19:00:00+01:00 | 2026-07-14T20:00:00+01:00 | No | Copy\n"
+                          b"event | 2026-07-17T10:00:00+01:00 | 2026-07-17T11:00:00+01:00 | No | From the phone\n")
+        collector.run()
+        self.assertIn("events: 1", self.file(14, "calendar"))
+        self.assertIn("From the phone", self.file(17, "calendar"))
+
+    def test_nextcloud_tasks(self):
+        def task(uid, title, *more):
+            return "\n".join(["BEGIN:VTODO", f"UID:{uid}", f"SUMMARY:{title}", *more, "END:VTODO", ""])
+
+        done = "STATUS:COMPLETED", "COMPLETED:20260715T110500Z"
+        tasks = {"name": "Tasks", "version": 1, "events": [], "tasks": [
+            task("a", "Post parcel", *done), task("b", "Buy stamps", *done), task("c", "Not yet")]}
+        first = self.root / "2026/07/01/entry.md"
+        first.parent.mkdir(parents=True)
+        first.write_text("---\nday: 2026-07-01\nrating: 5\n---\n")
+        self.nextcloud({"tasks": tasks})
+        self.make(**self.cloud).run()
+        self.assertIsNone(self.file(15, "reminders"))  # only when it's asked for
+        collector = self.make(**self.cloud, NEXTCLOUD_TASKS="yes")
+        collector.receive(b"reminder | 2026-07-15T12:05:09+01:00 | Post parcel")
+        collector.run()
+        self.assertTrue(self.file(15, "reminders").endswith("finished: 2\n---\n\n- 12:05 Buy stamps\n- 12:05 Post parcel\n"))
+        # One is unticked, and the other is cleared away once it's done.
+        tasks.update(version=2, tasks=[task("b", "Buy stamps")])
+        collector.run()
+        self.assertTrue(self.file(15, "reminders").endswith("- 12:05 Post parcel\n"))
+        self.assertNotIn("stamps", self.file(15, "reminders"))
 
     def test_weather(self):
         self.diary.location = (51.5, -0.1)

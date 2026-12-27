@@ -131,7 +131,8 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
-| `sleep.md`, `calendar.md`, `reminders.md` | your phone | `.env`, then the phone |
+| `calendar.md` | Nextcloud, or your phone | `.env` |
+| `sleep.md`, `reminders.md` | your phone | `.env`, then the phone |
 | `health.md` (steps, resting heart rate, workouts) | your phone, with Health Auto Export | `.env`, then the phone |
 
 All of it is optional. For the folders, copy `compose.override.example.yaml` to
@@ -140,7 +141,7 @@ All of it is optional. For the folders, copy `compose.override.example.yaml` to
     docker compose up -d --build
     docker compose exec aboleth python collect.py    # says what's working and what isn't
 
-The first run goes back through all the Navidrome, Jellyfin and GitHub history there is. After that the
+The first run goes back through all the Navidrome, Jellyfin, GitHub and calendar history there is. After that the
 last three days are kept up to date. If you edit one of these files by hand, aboleth stops
 updating that file. Its own notes are in `diary/.aboleth`; back that up with the rest.
 
@@ -159,6 +160,27 @@ A stop is an "Unnamed place" until Dawarich has a name for it. There are two way
 - Save the places you go to in Dawarich. Nothing leaves your server.
 - Turn on reverse geocoding in Dawarich, which names shops and streets by itself. Unless you host
   that too, the coordinates of everywhere you go are sent to whoever runs it.
+
+### Nextcloud calendars
+
+Put the address, your username and an app password in `.env`; the notes there say where to make one.
+Any address that opens Nextcloud from the server works. If it answers with error 400, add that
+address to `trusted_domains` in Nextcloud's `config.php`. Nothing in Nextcloud is ever changed.
+
+All your calendars are used, including shared ones, birthdays and ones you subscribe to.
+`python collect.py`, as above, lists their names. To leave some out, put those names in
+`NEXTCLOUD_LEAVE_OUT`, which also takes them off days already filled in.
+
+The first run goes back to your first diary entry. After that a calendar is read again only when
+something in it changes: the last month within ten minutes, and older days within a day.
+Today's events show from the start of the day, and later ones once their day comes. Cancelled events and
+invitations you declined are left out. An event of 24 hours or more shows on each day it covers.
+
+Once Nextcloud has connected, events sent from the phone are ignored, so nothing shows twice. That
+means a calendar that's only on the phone won't show.
+
+With `NEXTCLOUD_TASKS=yes`, tasks you finish in Nextcloud Tasks go in `reminders.md`. They stay there
+if you clear finished tasks.
 
 ### Sending things from an iPhone
 
@@ -179,7 +201,8 @@ iOS versions):
 
 1. Find Health Samples, where Type is Sleep and Start Date is in the last 2 days. Then Repeat with
    Each, and inside it a Text of `sleep | Start Date | End Date | Value`, using the Repeat Item's details.
-2. Find Calendar Events, where Start Date is in the last 2 days. Repeat with Each, with a Text of
+2. Skip this one if you use Nextcloud calendars. Find Calendar Events, where Start Date is in the
+   last 2 days. Repeat with Each, with a Text of
    `event | Start Date | End Date | Is All Day | Title`.
 3. Find Reminders, where Is Completed is on and Completion Date is in the last 2 days. Repeat with
    Each, with a Text of `reminder | Completion Date | Title`.
