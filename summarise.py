@@ -60,7 +60,7 @@ TOKENS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationI
 SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # these would be charged instead of the plan
 
 
-def ask_claude(instructions, material, shape, model):
+def ask_claude(instructions, material, shape, model, patience=PATIENCE):
     """(answer, name of the model, what it used), using the plan that Claude Code is signed in to.
 
     This is the only thing that knows about Claude. To use something else, write another function
@@ -76,7 +76,7 @@ def ask_claude(instructions, material, shape, model):
     with tempfile.TemporaryDirectory() as empty:
         try:
             done = subprocess.run(command, input=material, capture_output=True, text=True, encoding="utf-8",
-                                  timeout=PATIENCE, cwd=empty, env=env)
+                                  timeout=patience, cwd=empty, env=env)
         except FileNotFoundError:
             raise Trouble("there's no claude command here") from None
         except subprocess.TimeoutExpired:
@@ -228,6 +228,25 @@ def fingerprint(*parts):
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
 
 
+def collected(diary, stats, day, only=None):
+    """What was collected for a day, as text. `only` is the names of the files to use."""
+    parts = []
+    for file in diary.facts(day):
+        name, fields, lines = file["name"], file["fields"], file["lines"]
+        if name == "summary" or (only is not None and name not in only):
+            continue
+        fields = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in fields.items() if v and k not in ("day", "source"))
+        if name == "music":  # who was played most says more than hundreds of songs
+            plays = stats.day(day).get("music", Counter())
+            lines = [f"{song} ({n} plays)" if n > 1 else song for song, n in plays.most_common(8)]
+        elif name in ("heart", "files"):  # every hour, or every file, is too much
+            lines = []
+        elif len(lines) > MOST_LINES:
+            lines = [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"]
+        parts.append("\n".join([f"{name}: {fields}".rstrip(": "), *(f"- {line}" for line in lines)]))
+    return "\n\n".join(parts)
+
+
 class Summariser:
     def __init__(self, diary, ask=ask_claude, model="sonnet", long_model="opus", say=print):
         self.diary, self.ask, self.say = diary, ask, say
@@ -295,22 +314,7 @@ class Summariser:
         return found
 
     def _collected(self, day):
-        """What was collected for a day, as text."""
-        parts = []
-        for file in self.diary.facts(day):
-            name, fields, lines = file["name"], file["fields"], file["lines"]
-            if name == "summary":
-                continue
-            fields = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in fields.items() if v and k not in ("day", "source"))
-            if name == "music":  # who was played most says more than hundreds of songs
-                plays = self.stats.day(day).get("music", Counter())
-                lines = [f"{song} ({n} plays)" if n > 1 else song for song, n in plays.most_common(8)]
-            elif name in ("heart", "files"):  # every hour, or every file, is too much
-                lines = []
-            elif len(lines) > MOST_LINES:
-                lines = [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"]
-            parts.append("\n".join([f"{name}: {fields}".rstrip(": "), *(f"- {line}" for line in lines)]))
-        return "\n\n".join(parts)
+        return collected(self.diary, self.stats, day)
 
     def _soundtrack(self, day):
         """Worked out here, so that it's always right."""

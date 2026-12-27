@@ -15,7 +15,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
 
-.logo { display: block; height: 34px; margin: .75rem auto 0; }
+.logo { display: block; width: auto; height: 34px; margin: .75rem auto 0; }
 header {
   display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: .5rem 0;
   position: sticky; top: 0; z-index: 1; background: var(--bg);
@@ -157,7 +157,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 #tabs svg { width: 22px; height: 22px; }
 #tabs [aria-current] { color: var(--mark); font-weight: 650; }
 
-#day, #overview, #trends { max-width: 40rem; margin: 0 auto; }
+#day, #overview, #trends, #ask { max-width: 40rem; margin: 0 auto; }
 #day .head, #overview .head, #trends .head { min-height: 44px; }
 .score { flex: none; display: grid; place-items: center; min-width: 32px; height: 32px; margin-right: .4rem; padding: 0 .4rem; border-radius: 8px; background: var(--mood, var(--line)); font-weight: 700; }
 .score[class*=mood] { color: #17211f; }
@@ -428,3 +428,20 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .medal .disc { border: 2px solid var(--mark); font-size: .95rem; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .medal.fresh .disc { background: var(--mark); color: var(--on-mark); }
 .medal.fresh { font-weight: 650; color: var(--ink); }
+
+#ask { padding-bottom: 5rem; }
+#ask .hint { white-space: pre-line; overflow-wrap: anywhere; }
+#ask > #answers > .chips { margin-top: .75rem; }
+.asked { width: fit-content; max-width: 85%; margin: 1.25rem 0 .6rem auto; padding: .6rem .9rem; border-radius: 14px 14px 4px 14px; background: var(--mark); color: var(--on-mark); white-space: pre-line; overflow-wrap: anywhere; }
+.answer .prose { margin-top: .4rem; }
+.sent summary { min-height: 44px; display: flex; align-items: center; color: var(--soft); font-size: .85rem; cursor: pointer; }
+.sent summary::before { content: "▸"; margin-right: .4rem; }
+.sent[open] summary::before { content: "▾"; }
+.sent-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); justify-items: start; }
+#ask-form {
+  position: fixed; z-index: 1; left: 50%; bottom: calc(var(--tabs) + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: end; gap: .5rem; width: 100%; max-width: 42rem; padding: .6rem 1rem; background: var(--bg); border-top: 1px solid var(--line);
+}
+#question { flex: 1; min-width: 0; height: 46px; max-height: 160px; padding: .65rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); resize: none; }
+#ask-form button:disabled { opacity: .5; cursor: default; }
+body:has(#ask:not([hidden])) :is(#streak, #trophies) { display: none; } /* a chat needs the room */

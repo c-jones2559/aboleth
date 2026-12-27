@@ -49,7 +49,7 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
-## The four tabs
+## The five tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
 then sleep, weather, calendar, places, spending, music, films, games and anything else collected for it. Any other
@@ -73,7 +73,10 @@ those days and the days after are rated, how often it comes up over time, what i
 how it changes with the weather, sleep, steps and the calendar. It says so when nothing is clear, or
 when there are too few days to tell. The bubbles in Overview open the same page.
 
-Offline, both show what they did when last opened with a connection: the current week, month and year,
+**Ask** answers questions about your life, such as "when did I first move to uni?". It's off until you
+[set it up](#ask).
+
+Offline, Overview and Trends show what they did when last opened with a connection: the current week, month and year,
 and the last trends you looked at.
 
 ## Where life was
@@ -211,6 +214,39 @@ night and carries on from there. Each run ends by printing how much it used.
 Days and weeks are written by Sonnet, and months and years by Opus. `--model` and `--long-model` change
 that. To use something other than Claude Code, replace `ask_claude`, the one
 function that knows about it.
+
+## Ask
+
+Type a question on the Ask tab and Claude answers it from your diary, with links to the days it used. It
+can take up to a minute, and you can close the page and come back. Like the summaries, it uses the
+Claude Code that's signed in on the server, and counts towards that plan's limits.
+
+Claude is asked twice. First it gets the question and says what to look for. Then aboleth searches every
+day itself, does the counting, and sends what it found. **These go to Anthropic:**
+
+- your question, and the last three in that chat with their answers
+- the names on your lists in `activities.md`, including people, and your life timeline
+- up to 40 days that match: what you wrote, the rating, the song and what you ticked. Only the parts of a
+  long entry that matter are sent
+- your average rating each month
+- sleep, health, spending, places and the other collected data, but only the kinds the question needs
+
+Each answer lists the days that were sent. Claude gets no tools and no way into the diary, so nothing
+written there can make it change or run anything. The chat is kept on the device you asked from, not on the
+server. If Claude declines a question, the page says so and it isn't asked again. The search looks for
+words, so if an answer seems to miss something, ask again with words you'd have used at the time.
+
+aboleth runs in a container and Claude Code doesn't, so a small program, `claude_helper.py`, passes
+questions between them. It opens no port. It needs aboleth to be in `~/aboleth`, and your user id to match
+`user` in `compose.yaml`. To turn Ask on, in that folder:
+
+    PATH=$HOME/.local/bin:$PATH python3 claude_helper.py --check   # tries it on a made-up day
+    systemctl --user enable --now ~/aboleth/aboleth-claude.service
+    loginctl enable-linger                                         # keeps it running while you're signed out
+    docker compose up -d --build
+
+To turn it off, run `systemctl --user disable --now aboleth-claude.service`. After an update that changes
+`claude_helper.py` or `summarise.py`, run `systemctl --user restart aboleth-claude.service`.
 
 ## Data collected for you
 

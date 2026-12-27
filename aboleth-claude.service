@@ -1,0 +1,14 @@
+# Keeps claude_helper.py running, for the Ask tab. The README says how to turn it on.
+# It expects aboleth in ~/aboleth, and `claude` in ~/.local/bin or /usr/local/bin.
+[Unit]
+Description=Lets aboleth ask Claude
+
+[Service]
+WorkingDirectory=%h/aboleth
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 claude_helper.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
