@@ -26,9 +26,10 @@ FILES = {
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
+    "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/manifest.json": ("manifest.json", "application/manifest+json"),
 }
-PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/manifest.json"}
+PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
