@@ -48,11 +48,11 @@ Back up the `diary` folder; it is the only thing that matters.
 ## The three tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
-then sleep, weather, calendar, music, films, games and anything else collected for it. Any other
+then sleep, weather, calendar, places, music, films, games and anything else collected for it. Any other
 `.md` file you put in a day's folder shows up there too.
 
 **Overview** counts up a week, month or year: ratings, days written, goals, how often each person,
-game and activity came up, sleep, steps, music and the rest. Weeks start on Monday. It's worked out
+game, place and activity came up, sleep, steps, music and the rest. Weeks start on Monday. It's worked out
 from the files each time, so days you fill in later count. "Out of" counts start from your first
 entry, and leave out today until you've written something. Offline, it shows the current week, month
 and year as they were when last opened with a connection.
@@ -121,6 +121,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `watching.md` | Jellyfin with the Playback Reporting plugin | `compose.override.yaml` |
 | `games.md` | Steam, from the day you turn it on | `.env` |
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
+| `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `sleep.md`, `calendar.md`, `reminders.md` | your phone | `.env`, then the phone |
 | `health.md` (steps, resting heart rate, workouts) | your phone, with Health Auto Export | `.env`, then the phone |
@@ -134,6 +135,22 @@ All of it is optional. For the folders, copy `compose.override.example.yaml` to
 The first run goes back through all the Navidrome, Jellyfin and GitHub history there is. After that the
 last three days are kept up to date. If you edit one of these files by hand, aboleth stops
 updating that file. Its own notes are in `diary/.aboleth`; back that up with the rest.
+
+### Places
+
+Dawarich works out from your location where you stopped and for how long. aboleth keeps the names,
+times and distances, and never the coordinates. A stay that runs past the start of a new day shows
+on both days. Visits count without being confirmed in Dawarich, and ones you decline there don't.
+
+The history is gone through once a day, a year's worth every ten minutes, so places you rename and
+old location data you import into Dawarich reach the diary within about a day. Months that had no
+data before are picked up sooner.
+
+A stop is an "Unnamed place" until Dawarich has a name for it. There are two ways to get names:
+
+- Save the places you go to in Dawarich. Nothing leaves your server.
+- Turn on reverse geocoding in Dawarich, which names shops and streets by itself. Unless you host
+  that too, the coordinates of everywhere you go are sent to whoever runs it.
 
 ### Sending things from an iPhone
 

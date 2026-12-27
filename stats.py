@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
-SOURCES = ("sleep", "health", "music", "watching", "games", "github", "calendar", "reminders")
+SOURCES = ("sleep", "health", "music", "watching", "games", "github", "places", "calendar", "reminders")
 AVERAGED = ("rating", "sleep", "steps", "heart")
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
@@ -15,6 +15,9 @@ _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
 _NUMBER = re.compile(r"\d+(\.\d+)?")
 # "- 20:10 Some Film (1h 42m)", as collect.py writes them. Other brackets belong to the name.
 _LINE = re.compile(r"[-*] (?:\d\d:\d\d )?(.+?)(?: \(((?:\d+h )?\d+m)\b[^()]*\))?\s*")
+
+# "- 18:00 to 19:10 Some Cafe (1h 10m)" in places.md, where a place can have no name.
+_PLACE = re.compile(r"[-*] \d\d:\d\d to \d\d:\d\d (?!Unnamed place \()(.+) \((?:\d+h )?\d+m\)\s*")
 
 
 def period(span, day):
@@ -104,6 +107,9 @@ class Stats:
                 for title, length in lines:
                     times[title] += minutes(length) or 0
                 found[name] = times
+            elif name == "places":
+                found["distance"] = number(fields.get("distance_km"))
+                found["places"] = Counter({match[1]: 1 for match in map(_PLACE.fullmatch, body.split("\n")) if match})
             elif name == "github":
                 found["github"] = Counter(title.split(": ", 1)[0] for title, _ in lines)
             elif name == "music":
@@ -209,6 +215,7 @@ class Stats:
             "goals": [[name, reached[name]] for name in listed],
             "songs": ranked({spelled[key]: n for key, n in songs.items()}),
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
-            **{name: total(name) for name in ("games", "watching", "github", "workouts")},
+            **{name: total(name) for name in ("games", "watching", "github", "workouts", "places")},
+            "distance": sum(f.get("distance") or 0 for f in found),
             **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders")},
         }

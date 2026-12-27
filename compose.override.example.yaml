@@ -34,3 +34,16 @@ services:
       # Jellyfin saves times in its own timezone. If `docker exec jellyfin date` (with your
       # container's name) says UTC, use this line. Otherwise it's taken to match ABOLETH_TZ.
       # JELLYFIN_TZ: "UTC"
+
+    # PLACES: lets aboleth reach Dawarich when both run in Docker here. Turn on all of these lines,
+    # and the four at the bottom. Then put DAWARICH_KEY in .env.
+    # networks:
+    #   - default
+    #   - dawarich
+
+# "dawarich_default" is the name Docker gives it when Dawarich's compose file is in a folder called
+# dawarich. `docker network ls` shows them all. Dawarich has to have been started at least once.
+# networks:
+#   dawarich:
+#     name: dawarich_default
+#     external: true

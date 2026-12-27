@@ -5,12 +5,12 @@
 // helpers these functions use.
 
 const TITLES = {
-  calendar: "Calendar", reminders: "Reminders done", watching: "Films and TV", music: "Music",
+  calendar: "Calendar", reminders: "Reminders done", places: "Where you went", watching: "Films and TV", music: "Music",
   games: "Games", github: "GitHub", health: "Workouts",
 };
 const SOURCES = {
   sleep: "sleep", health: "steps and workouts", calendar: "calendar", reminders: "reminders",
-  watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
+  places: "places", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
 const SHORT_LIST = 6;
@@ -65,6 +65,7 @@ function glance(files) {
 function total(name, fields) {
   if (name === "music" && fields.plays) return count(fields.plays, "play");
   if (name === "github" && fields.commits) return count(fields.commits, "commit");
+  if (name === "places" && Number(fields.distance_km)) return `${fields.distance_km} km`;
   return { watching: fields.watched, games: fields.played }[name] || "";
 }
 
@@ -112,6 +113,7 @@ function factCard(day, { name, fields, lines }) {
   const list = make("ul", "lines");
   for (const row of rows) list.append(lineRow(row, timed));
   if (rows.length) card.append(list);
+  if (name === "places" && fields.travel) card.append(make("p", "hint", upperFirst(fields.travel)));
   if (long) {
     const more = plainButton(full ? "Show less" : `Show all ${read.length}`, () => {
       if (full) opened.delete(place);
@@ -197,7 +199,7 @@ function renderDay() {
   }
   const order = Object.keys(TITLES);
   const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
-  const cards = (facts || []).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || !SOURCES[name]));
+  const cards = (facts || []).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || name === "places" || !SOURCES[name]));
   for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) box.append(factCard(entry.day, file));
   box.append(...footnotes(files, facts));
 }

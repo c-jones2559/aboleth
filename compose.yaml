@@ -14,4 +14,6 @@ services:
       STEAM_KEY: "${STEAM_KEY:-}"
       STEAM_ID: "${STEAM_ID:-}"
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      DAWARICH_KEY: "${DAWARICH_KEY:-}"
+      DAWARICH_URL: "${DAWARICH_URL:-}"
       ABOLETH_PHONE_KEY: "${ABOLETH_PHONE_KEY:-}"

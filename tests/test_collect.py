@@ -5,9 +5,10 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -236,6 +237,131 @@ class CollectTest(unittest.TestCase):
         self.assertIn("commits: 2\n", self.file(15, "github"))
         self.assertIn("- 11:00 diary: Old work", self.file(2, "github"))
         self.assertIsNone(self.file(16, "github"))
+
+    def dawarich(self, entries, months):
+        """A stand-in for Dawarich, with made-up places. Returns the server and what it was asked."""
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                url = urllib.parse.urlsplit(self.path)
+                query = dict(urllib.parse.parse_qsl(url.query))
+                asked.append((url.path, query.get("start_at", "")[:10]))
+                status = 401 if self.headers["Authorization"] != "Bearer d" else \
+                    403 if self.headers["Host"] != "localhost" else 200
+                body = months
+                if url.path == "/api/v1/timeline":
+                    start, end = (collect.read_time(query[name]) for name in ("start_at", "end_at"))
+                    if end - start > 31 * 86400:
+                        status = 400
+                    inside = [e for e in entries if collect.read_time(e["started_at"]) <= end
+                              and collect.read_time(e["ended_at"]) > start]
+                    # The real one lists an entry under every date it touches.
+                    body = {"days": [{"date": "x", "entries": inside}, {"date": "y", "entries": inside}]}
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        real = collect.dawarich
+        local = f"http://127.0.0.1:{server.server_port}"
+
+        def through(url, *args, **params):  # "dawarich_app" is only a name inside Docker
+            fetch = collect.fetch_json
+            with mock.patch("collect.fetch_json", lambda address, *rest: fetch(address.replace(url, local), *rest)):
+                return real(url, *args, **params)
+
+        patch = mock.patch("collect.dawarich", through)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return asked
+
+    @staticmethod
+    def visit(number, start, end, name="Unknown Location", **more):
+        return {"type": "visit", "visit_id": number, "name": name, "status": "suggested", "started_at": start,
+                "ended_at": end, "place": {"name": name, "lat": 1.5, "lng": 2.5}, "center": None, **more}
+
+    def test_places(self):
+        visit = self.visit
+        entries = [
+            visit(1, "2026-07-14T18:00:00+01:00", "2026-07-15T09:00:00+01:00", "Home"),
+            visit(2, "2026-07-15T10:00:00+01:00", "2026-07-15T11:10:00+01:00", "Some Cafe (upstairs)"),
+            visit(3, "2026-07-15T12:00:00+01:00", "2026-07-15T12:30:00+01:00"),
+            visit(4, "2026-07-15T13:00:00+01:00", "2026-07-15T13:30:00+01:00", "Wrong", status="declined"),
+            visit(5, "2026-07-15T18:00:00+01:00", "2026-07-16T06:02:00+01:00", "Home"),
+            {"type": "journey", "track_id": 1, "started_at": "2026-07-15T09:00:00+01:00", "distance_unit": "km",
+             "ended_at": "2026-07-15T10:00:00+01:00", "distance": 4.2, "dominant_mode": "walking"},
+            {"type": "journey", "track_id": 2, "started_at": "2026-07-15T17:00:00+01:00", "distance_unit": "km",
+             "ended_at": "2026-07-15T18:00:00+01:00", "distance": 10.0, "dominant_mode": "driving"},
+            {"type": "journey", "track_id": 3, "started_at": "2026-07-15T20:00:00+01:00", "distance_unit": "km",
+             "ended_at": "2026-07-15T21:00:00+01:00", "distance": 0.3, "dominant_mode": "stationary"},
+            {"type": "something new", "started_at": "2026-07-15T10:00:00Z", "ended_at": "2026-07-15T11:00:00Z"},
+        ]
+        months = [{"year": 2026, "months": ["Jul"]}]
+        asked = self.dawarich(entries, months)
+        collector = self.make(DAWARICH_KEY="d")
+        self.assertEqual(collector.run()["Dawarich"], "working")
+        self.assertEqual(self.file(15, "places"), """---
+day: 2026-07-15
+source: Dawarich
+places: 2
+distance_km: 14.2
+travel: "driving 10.0 km, walking 4.2 km"
+---
+
+- 06:00 to 09:00 Home (3h 00m)
+- 10:00 to 11:10 Some Cafe (upstairs) (1h 10m)
+- 12:00 to 12:30 Unnamed place (30m)
+- 18:00 to 06:00 Home (12h 00m)
+""")
+        self.assertIn("- 18:00 to 06:00 Home (12h 00m)", self.file(14, "places"))
+        self.assertIsNone(self.file(16, "places"))  # two minutes past dawn isn't worth a line
+        for path in self.root.rglob("*"):  # coordinates never reach the diary, or our own notes
+            if path.is_file():
+                self.assertNotIn(b"1.5", path.read_bytes())
+
+        # Years of history imported later, and an old place that gets a name.
+        entries.append(visit(6, "2026-02-10T12:00:00+00:00", "2026-02-10T13:00:00+00:00"))
+        months.insert(0, {"year": 2025, "months": ["Oct", "Dec"]})
+        months.append({"year": 2026, "months": ["Feb"]})
+        asked.clear()
+        collector.run()
+        self.assertEqual([start for path, start in asked if path.endswith("timeline")],
+                         ["2026-07-12", "2026-02-01", "2025-12-01", "2025-10-01"])
+        old = self.root / "2026/02/10/places.md"
+        self.assertIn("Unnamed place", old.read_text())
+        entries[-1] = visit(7, "2026-02-10T12:00:00+00:00", "2026-02-10T13:00:00+00:00", "Library")
+        asked.clear()
+        collector.run()
+        self.assertEqual(len(asked), 2)  # the last few days and the list of months, until tomorrow
+        with mock.patch("collect.time.time", lambda: self.now + 86400):
+            collector.run()
+        self.assertIn("Library", old.read_text())
+        self.assertNotIn("Unnamed", old.read_text())
+
+        # Dawarich starting again from nothing doesn't empty the diary.
+        entries.clear()
+        with mock.patch("collect.time.time", lambda: self.now + 2 * 86400):
+            collector.run()
+        self.assertIn("Library", old.read_text())
+        self.assertTrue(self.file(15, "places"))
+
+    def test_places_in_trouble(self):
+        entries = [self.visit(1, "2026-07-15T10:00:00Z", "2026-07-15T11:00:00Z", "Library")]
+        self.dawarich(entries, [])
+        self.assertIn("check DAWARICH_KEY", self.make(DAWARICH_KEY="x").run()["Dawarich"])
+        self.assertIn("APPLICATION_HOSTS", self.make(
+            DAWARICH_KEY="d", DAWARICH_URL="http://dawarich.example.com").run()["Dawarich"])
+        self.assertIn("1 visits in the last week, 1 of them", self.make(DAWARICH_KEY="d").check()["Dawarich"])
+        for reply in ({}, [], {"days": [{"entries": [{"type": "visit", "from": "?"}]}]}):
+            with mock.patch("collect.dawarich", return_value=reply):
+                self.assertIn("changed shape", self.make(DAWARICH_KEY="d").run()["Dawarich"])
 
     def test_weather(self):
         self.diary.location = (51.5, -0.1)
