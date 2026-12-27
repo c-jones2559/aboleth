@@ -82,7 +82,8 @@ def fetch_json(url, params):
         with urllib.request.urlopen(request, timeout=20) as reply:
             return json.load(reply)
     except urllib.error.HTTPError as error:  # never show the address: it can hold a key
-        raise NotReady(f"it answered with error {error.code}") from None
+        hint = {401: ": check the key", 403: ": check the key", 429: ": too busy, will try again"}
+        raise NotReady(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
     except (OSError, ValueError) as error:
         raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
 

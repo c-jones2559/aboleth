@@ -86,6 +86,24 @@ The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth par
 Yes if it lasts all day. Sending the same thing twice is fine. When sleep arrives, it sets the time
 the day started, instead of the "I've slept" button.
 
+To make a shortcut that sends all three, in Apple's Shortcuts app (names can differ a little between
+iOS versions):
+
+1. Find Health Samples, where Type is Sleep and Start Date is in the last 2 days. Then Repeat with
+   Each, and inside it a Text of `sleep | Start Date | End Date | Value`, using the Repeat Item's details.
+2. Find Calendar Events, where Start Date is in the last 2 days. Repeat with Each, with a Text of
+   `event | Start Date | End Date | Is All Day | Title`.
+3. Find Reminders, where Is Completed is on and Completion Date is in the last 2 days. Repeat with
+   Each, with a Text of `reminder | Completion Date | Title`.
+4. Tap each date and set its format to ISO 8601, with Include ISO 8601 Time on.
+5. Put the three Repeat Results in one Text, each on its own line.
+6. Get Contents of URL, with the address above, method POST, the `Authorization` header, and Request
+   Body set to File, using that Text.
+7. In Automation, run it when you wake up and again in the evening, with Run Immediately on. The
+   phone has to be unlocked for Shortcuts to read health data.
+
+The reply says how many things were saved and how many it couldn't understand.
+
 The Health Auto Export app can send to the same address too: a REST API automation in JSON, with
 Summarize Data off for sleep. If it gets error 413, raise `client_max_body_size` in nginx.
 
