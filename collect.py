@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills in each day's data: music, films, games, weather, sleep, calendar and reminders.
+"""Fills in each day's data: music, films, games, code, weather, sleep, calendar and reminders.
 
 Every source is optional and gets its own markdown file in the day's folder, never entry.md.
 Run this file by itself to check which sources are working. Python standard library only.
@@ -25,7 +25,7 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
-FILES = ("sleep", "health", "music", "watching", "games", "calendar", "reminders", "weather")
+FILES = ("sleep", "health", "music", "watching", "games", "github", "calendar", "reminders", "weather")
 
 WEATHER = {
     0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
@@ -75,14 +75,14 @@ def read_time(text):
     raise ValueError(f"Can't read the time {text[:40]!r}. Use ISO 8601 with the time included.")
 
 
-def fetch_json(url, params):
+def fetch_json(url, params, headers=()):
     request = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}",
-                                     headers={"User-Agent": "aboleth"})
+                                     headers={"User-Agent": "aboleth", **dict(headers)})
     try:
         with urllib.request.urlopen(request, timeout=20) as reply:
             return json.load(reply)
     except urllib.error.HTTPError as error:  # never show the address: it can hold a key
-        hint = {401: ": check the key", 403: ": check the key", 429: ": too busy, will try again"}
+        hint = {401: ": check the key, it may have run out", 403: ": check the key and what it's allowed to do", 429: ": too busy, will try again"}
         raise NotReady(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
     except (OSError, ValueError) as error:
         raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
@@ -180,6 +180,50 @@ def steam_games(key, steam_id):
     if "total_count" not in reply:
         raise NotReady("Steam sent nothing back; check STEAM_ID, and that the key is from the same account")
     return {str(g["appid"]): g for g in reply.get("games", [])}
+
+
+def github(token, path, **params):
+    """Up to 100 things from GitHub's API."""
+    return fetch_json(f"https://api.github.com{urllib.parse.quote(path)}", {"per_page": 100, **params},
+                      {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+
+
+def github_repos(token):
+    """Every repository the key can see, the most recently pushed first."""
+    page = 1
+    while batch := github(token, "/user/repos", sort="pushed", page=page):
+        yield from batch
+        if len(batch) < 100:
+            return
+        page += 1
+
+
+def github_commits(token, user, repo, heads, seen):
+    """[(sha, time, title, whether it counts)] for new commits on the branches that have moved.
+
+    Merges and other people's commits don't count, but are listed so they aren't looked at again.
+    """
+    login = user["login"]
+    # GitHub can filter by author, but that misses some of the person's email addresses. So take
+    # everything and check here, except in forks, where nearly all of it is someone else's.
+    filters = [{}]
+    if repo["fork"]:
+        filters = [{"author": login}, {"author": f"{user['id']}+{login}@users.noreply.github.com"}]
+    found = {}
+    for head, only in ((head, only) for head in heads for only in filters):
+        page = 1
+        while True:
+            batch = github(token, f"/repos/{repo['full_name']}/commits", sha=head, page=page, **only)
+            new = [c for c in batch if c["sha"] not in seen and c["sha"] not in found]
+            for c in new:
+                mine = (c["author"] or {}).get("login") == login
+                found[c["sha"]] = (c["sha"], read_time(c["commit"]["author"]["date"]),
+                                   clean(c["commit"]["message"].strip().split("\n")[0]),
+                                   mine and len(c["parents"]) < 2)
+            if len(batch) < 100 or not new:
+                break
+            page += 1
+    return list(found.values())
 
 
 def weather_days(location, zone_name):
@@ -446,9 +490,9 @@ class Collector:
                     self._add(db, "step_count", f"{start:.0f}", start, start,
                               {"qty": qty, "whole_day": len(points) == 1 and start == span[0]})
 
-    def _redo(self, db, day):
+    def _redo(self, db, day, names=FILES):
         """Look again at every file from this day on."""
-        for name in FILES:
+        for name in names:
             current = self._note(db, f"from {name}")
             if current and day.isoformat() < current:
                 self._set_note(db, f"from {name}", day.isoformat())
@@ -470,6 +514,14 @@ class Collector:
                 report["Weather"] = "working"
             except NotReady as error:
                 report["Weather"] = f"not working: {error}"
+        if self.env.get("GITHUB_TOKEN"):
+            try:
+                self._save_github(self.env["GITHUB_TOKEN"])
+                report["GitHub"] = "working"
+            except NotReady as error:
+                report["GitHub"] = f"not working: {error}"
+            except Exception as error:  # an odd reply mustn't stop the others
+                report["GitHub"] = f"not working: {type(error).__name__}: {error}"
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -479,7 +531,8 @@ class Collector:
             db.commit()
             for name, collect in (("sleep", self._sleep), ("health", self._health),
                                   ("music", self._music), ("watching", self._watching),
-                                  ("games", self._games), ("calendar", self._calendar),
+                                  ("games", self._games), ("github", self._github),
+                                  ("calendar", self._calendar),
                                   ("reminders", self._reminders), ("weather", self._weather)):
                 source = {"music": "Navidrome", "watching": "Jellyfin"}.get(name)
                 if source and not (self.sources / source.lower()).is_dir():
@@ -494,6 +547,28 @@ class Collector:
                     db.rollback()
                     report[source or f"{name}.md"] = f"not working: {type(error).__name__}: {error}"
         return report
+
+    def _save_github(self, token):
+        """Look through the repositories that were pushed to since last time, one at a time."""
+        user = github(token, "/user")
+        for repo in github_repos(token):
+            name, pushed = repo["full_name"], repo["pushed_at"]
+            with self.lock, closing(self._open()) as db:
+                before = self._note(db, f"github {name}", {"pushed": "", "heads": []})
+                seen = {r[0] for r in db.execute("SELECT key FROM events WHERE kind = 'commit'")}
+            if not pushed or pushed == before["pushed"]:
+                continue
+            heads = {b["commit"]["sha"] for b in github(token, f"/repos/{name}/branches")}
+            commits = github_commits(token, user, repo, sorted(heads - set(before["heads"])), seen)
+            label = repo["name"] if repo["owner"]["login"] == user["login"] else name
+            with self.lock, closing(self._open()) as db, db:
+                for sha, moment, title, counts in commits:
+                    self._add(db, "commit", sha, moment, moment,
+                              {"repo": label, "title": title, "counts": counts})
+                self._set_note(db, f"github {name}", {"pushed": pushed, "heads": sorted(heads)})
+                if commits:  # a push can hold commits from long before it
+                    first = self.local(min(c[1] for c in commits)).date() - timedelta(days=1)
+                    self._redo(db, first, ("github",))
 
     def _save_steam(self, db, games):
         """Steam only gives totals, so what was played is the change since last time."""
@@ -596,6 +671,17 @@ class Collector:
                  f"and {self.clock(last)})" for title, (first, last, minutes) in games.items()])
         return pages
 
+    def _github(self, db, since):
+        pages = {}
+        for day, rows in self._by_day(self._events(db, "commit", since)).items():
+            # Rebasing makes a second copy of a commit, with the same time and title.
+            lines = list(dict.fromkeys(f"- {self.clock(start)} {data['repo']}: {data['title']}"
+                                       for start, _, data in rows if data["counts"]))
+            if lines:
+                pages[day] = document({"day": day.isoformat(), "source": "GitHub",
+                                       "commits": len(lines)}, lines)
+        return pages
+
     def _sleep(self, db, since):
         pages = {}
         blocks = sleep_blocks(self._events(db, "sleep", since))
@@ -691,6 +777,16 @@ class Collector:
                 len(steam_games(self.env["STEAM_KEY"], self.env["STEAM_ID"]))))
         else:
             report["Steam"] = "off: no STEAM_KEY and STEAM_ID in .env"
+        if self.env.get("GITHUB_TOKEN"):
+            def try_github():
+                repos = list(github_repos(self.env["GITHUB_TOKEN"]))
+                private = [r["full_name"] for r in repos if r["private"]]
+                for name in private[:1] or [r["full_name"] for r in repos[:1]]:
+                    github(self.env["GITHUB_TOKEN"], f"/repos/{name}/branches")
+                return f"working, {len(repos)} repositories, {len(private)} of them private"
+            attempt("GitHub", try_github)
+        else:
+            report["GitHub"] = "off: no GITHUB_TOKEN in .env"
         if self.diary.location:
             attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
         else:

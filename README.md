@@ -95,6 +95,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `music.md` | Navidrome 0.59 or newer | `compose.override.yaml` |
 | `watching.md` | Jellyfin with the Playback Reporting plugin | `compose.override.yaml` |
 | `games.md` | Steam, from the day you turn it on | `.env` |
+| `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `sleep.md`, `calendar.md`, `reminders.md` | your phone | `.env`, then the phone |
 | `health.md` (steps, resting heart rate, workouts) | your phone, with Health Auto Export | `.env`, then the phone |
@@ -105,7 +106,7 @@ All of it is optional. For the folders, copy `compose.override.example.yaml` to
     docker compose up -d --build
     docker compose exec aboleth python collect.py    # says what's working and what isn't
 
-The first run goes back through all the Navidrome and Jellyfin history there is. After that the
+The first run goes back through all the Navidrome, Jellyfin and GitHub history there is. After that the
 last three days are kept up to date. If you edit one of these files by hand, aboleth stops
 updating that file. Its own notes are in `diary/.aboleth`; back that up with the rest.
 
