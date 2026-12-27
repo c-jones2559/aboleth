@@ -29,6 +29,8 @@ FILES = {
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
+    "/monzo": ("monzo.html", "text/html; charset=utf-8"),
+    "/monzo.js": ("monzo.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -40,6 +42,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
 PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/sw.js", "/worker"}
+PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
 
 def local_time(tz_name):
@@ -79,7 +82,7 @@ def page_file(path, version):
 
 def worker_script(version):
     """sw.js, stamped with the version and the addresses of the files to keep."""
-    page = [path if path == "/" else f"{path}?v={version}" for path in FILES if not path.startswith("/login")]
+    page = [path if path == "/" else f"{path}?v={version}" for path in FILES if not path.startswith(("/login", "/monzo"))]
     stamp = f'const VERSION = "{version}";\nconst PAGE = {json.dumps(page)};\n'
     return stamp.encode() + (STATIC / "sw.js").read_bytes()
 
@@ -191,6 +194,11 @@ def make_handler(diary, password="", collector=None):
             # /sw.js is its first address, still asked for by devices that started with it.
             if url.path in ("/worker", "/sw.js"):
                 return self.reply(200, worker_script(page_version()), "text/javascript; charset=utf-8")
+            if url.path == "/monzo/callback":
+                ours = collector and collector.monzo.finish(query)
+                return self.reply(303, b"", "text/plain", [("Location", "/monzo" if ours else "/monzo?expired")])
+            if url.path == "/api/monzo" and collector:
+                return self.reply(200, collector.monzo.status())
             with lock:
                 if url.path == "/api/offline":
                     return self.reply(200, offline_copy(diary, local_time(query.get("tz")), collector))
@@ -247,6 +255,11 @@ def make_handler(diary, password="", collector=None):
 
             if not self.signed_in():
                 return self.reply(401, {"error": "Sign in again."})
+            if path == "/api/monzo/connect" and collector:
+                return self.reply(200, {"address": collector.monzo.begin(data["redirect"])})
+            if path == "/api/monzo/disconnect" and collector:
+                collector.monzo.disconnect()
+                return self.reply(200, collector.monzo.status())
             moment = local_time(data.get("tz"))
             with lock:
                 if path == "/api/entry":

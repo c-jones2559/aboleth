@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 WORKDIR /app
-COPY server.py store.py stats.py collect.py ./
+COPY server.py store.py stats.py collect.py monzo.py ./
 COPY static ./static
-ENV ABOLETH_DIARY=/diary PYTHONUNBUFFERED=1
+ENV ABOLETH_DIARY=/diary ABOLETH_KEYS=/keys PYTHONUNBUFFERED=1
 EXPOSE 8721
 CMD ["python", "server.py"]

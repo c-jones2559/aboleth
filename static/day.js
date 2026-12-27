@@ -5,12 +5,12 @@
 // helpers these functions use.
 
 const TITLES = {
-  calendar: "Calendar", reminders: "Reminders done", places: "Where you went", watching: "Films and TV", music: "Music",
+  calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending", watching: "Films and TV", music: "Music",
   games: "Games", github: "GitHub", heart: "Heart rate", health: "Workouts",
 };
 const SOURCES = {
   sleep: "sleep", health: "steps and workouts", heart: "heart rate", calendar: "calendar", reminders: "reminders",
-  places: "places", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
+  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
 const SHORT_LIST = 6;
@@ -31,6 +31,15 @@ function readLine(line) {
     text: text || rest,
     detail: [until && `until ${until}`, detail].filter(Boolean).join(", "),
   };
+}
+
+const money = (pounds) => Number(pounds).toLocaleString("en-GB", { style: "currency", currency: "GBP" }).replace("-", "−");
+
+// "12:31 £4.50 Some Cafe (eating out)" in spending.md. A refund is -£4.50.
+function readSpent(line) {
+  const [, time, minus, pounds, text, category] = line.match(/^(\d\d:\d\d) (-?)£(\d+\.\d\d) (.+) \(([^()]+)\)$/) || [];
+  if (!time) return readLine(line);
+  return { time, text, detail: `${minus ? "Refund, " : ""}${upperFirst(category)}`, amount: money(minus + pounds) };
 }
 
 function factRow(name, value, detail) {
@@ -66,15 +75,17 @@ function total(name, fields) {
   if (name === "music" && fields.plays) return count(fields.plays, "play");
   if (name === "github" && fields.commits) return count(fields.commits, "commit");
   if (name === "places" && Number(fields.distance_km)) return `${fields.distance_km} km`;
+  if (name === "spending" && fields.spent_gbp) return money(fields.spent_gbp);
   return { watching: fields.watched, games: fields.played }[name] || "";
 }
 
-function lineRow({ time, text, detail }, timed) {
-  const row = make("li", timed ? "timed" : "");
+function lineRow({ time, text, detail, amount }, timed) {
+  const row = make("li", [timed && "timed", amount && "priced"].filter(Boolean).join(" "));
   if (timed) row.append(make("span", "when", time));
   const words = make("span", "", text);
   if (detail) words.append(make("span", "small", detail));
   row.append(words);
+  if (amount) row.append(make("span", "amount", amount));
   return row;
 }
 
@@ -104,7 +115,7 @@ function factCard(day, { name, fields, lines }) {
       card.append(facts);
     }
   }
-  const read = lines.map(readLine);
+  const read = lines.map(name === "spending" ? readSpent : readLine);
   const place = `${day}/${name}`;
   const long = read.length > SHORT_LIST;
   const full = !long || opened.has(place);
@@ -349,6 +360,13 @@ function footnotes(files, facts) {
     const off = named((state) => state === "off");
     if (off.length) say(`Not connected: ${listed(off)}.`);
   } else if (!quiet.length && !Object.keys(files).length) say("Nothing else was collected for this day.");
+  if (entry.day === now.day && sources.spending && sources.spending !== "on") {
+    const setup = make("p", "hint");
+    const link = make("a", "", "Set up spending from Monzo");
+    link.href = "/monzo";
+    setup.append(link);
+    notes.push(setup);
+  }
   if (files.weather?.fields.source) {
     const credit = make("p", "hint", "Weather from ");
     const link = make("a", "", "Open-Meteo");

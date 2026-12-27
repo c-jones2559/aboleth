@@ -325,6 +325,16 @@ function musicCard({ music }) {
   return card;
 }
 
+function spendingCard({ spending }) {
+  // An overview kept on the phone from before spending was counted doesn't have it.
+  if (!spending?.shops.length) return null;
+  const say = (pence) => money(pence / 100);
+  const card = statCard("Spending", say(spending.total));
+  card.append(make("h3", "", "What on"), ranking("kinds", spending.kinds.map(([name, n]) => [upperFirst(name), n]), { say }),
+    make("h3", "", "Where"), ranking("shops", spending.shops, { say }));
+  return card;
+}
+
 function spanPicker() {
   const box = make("div", "spans");
   box.setAttribute("role", "group");
@@ -377,6 +387,7 @@ function renderOverview(trouble = "") {
       measureCard("steps", data),
       // An overview kept on the phone from before places were counted doesn't have them.
       data.places ? rankedCard("places", "Where you went", "", data.places.top, days) : null,
+      spendingCard(data),
       musicCard(data),
       rankedCard("games", "Time in games", inHours(data.games.total), data.games.top, { say: inHours }),
       rankedCard("watching", "Films and TV", inHours(data.watching.total), data.watching.top, { say: inHours }),
