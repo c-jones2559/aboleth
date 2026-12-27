@@ -68,6 +68,11 @@ good or bad year doesn't make everything in it look good or bad. Something needs
 only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
 causes. The sums are in `trends.py`.
 
+Tap an activity, person, game or place there, or search for one, to see the trends for just that: how
+those days and the days after are rated, how often it comes up over time, what it turns up with, and
+how it changes with the weather, sleep, steps and the calendar. It says so when nothing is clear, or
+when there are too few days to tell. The bubbles in Overview open the same page.
+
 Offline, both show what they did when last opened with a connection: the current week, month and year,
 and the last trends you looked at.
 

@@ -232,6 +232,7 @@ function makeReadout(hint) {
       }
       return openDay(place.day);
     }));
+    if (place.thing) line.append(plainButton("See its trends", () => openThing(...place.thing)));
   };
   return line;
 }
@@ -476,7 +477,7 @@ function bubbleCard({ key, name, top }, usual, withKey) {
     bubble.append(ball, make("span", "bubble-name", item), make("span", "bubble-count", String(n)));
     const text = `${item}: ${count(n, "day")}${known ? `, rated ${oneDecimal(mood)} on average` : ""}`;
     bubble.setAttribute("aria-label", text);
-    bubble.onclick = () => readout.show(bubble, {}, text);
+    bubble.onclick = () => readout.show(bubble, { thing: [key, item] }, text);
     field.append(bubble);
   }
   card.append(field);

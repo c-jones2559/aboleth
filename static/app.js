@@ -507,7 +507,7 @@ function renderHead() {
     return;
   }
   if (trending()) {
-    $("title").textContent = "Trends";
+    $("title").textContent = trendThing?.name || "Trends";
     return;
   }
   if (!entry) return;

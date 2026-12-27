@@ -21,7 +21,7 @@ from stats import Stats
 from status import Status
 from store import Conflict, Diary, is_list
 from timeline import Timeline
-from trends import trends
+from trends import trends, trends_of
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -269,6 +269,8 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(200, {**stats.overview(span, day, today), "summary": diary.summary(span, day)})
                 if url.path == "/api/trends":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
+                    if "name" in query:
+                        return self.reply(200, trends_of(stats, query["range"], today, query["key"], query["name"]))
                     return self.reply(200, trends(stats, query["range"], today))
                 if url.path == "/api/achievements":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
