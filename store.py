@@ -239,6 +239,34 @@ def group_key(name):
     return re.sub(r"\W+", "_", name.lower()).strip("_")
 
 
+# ---------- summaries ----------
+
+def summary_key(span, day):
+    """What a day's, week's, month's or year's summary is called, such as week/2026-W53."""
+    year, week, _ = day.isocalendar()
+    return f"{span}/" + {"day": f"{day}", "week": f"{year:04}-W{week:02}",
+                         "month": f"{day:%Y-%m}", "year": f"{day:%Y}"}[span]
+
+
+def read_summary(text):
+    """A summary's title, its paragraphs, and the points under them as [name, text].
+
+    A paragraph that starts with ### is a heading."""
+    fields, body = split_document(text)
+    head = {key: load_scalar(raw[0].split(":", 1)[1]) for key, raw in fields.items() if key}
+    paragraphs, points = [], []
+    for block in re.split(r"\n\s*\n", body.strip()):
+        for part in re.split(r"\n(?=[-*] )", block):  # lines can be wrapped by hand
+            line = " ".join(part.split())
+            point = re.fullmatch(r"[-*] (?:\*\*(.+?):?\*\*:? ?)?(.*)", line)
+            if point:
+                points.append([point[1] or "", point[2]])
+            elif line:
+                paragraphs.append(line)
+    return {"title": head.get("title", ""), "model": head.get("model", ""), "written": head.get("written", ""),
+            "declined": bool(head.get("declined")), "paragraphs": paragraphs, "points": points}
+
+
 # ---------- dawn ----------
 
 def civil_dawn(day, lat, lon):
@@ -601,7 +629,7 @@ class Diary:
         """What was collected for a day: [{name, fields, lines}], one for each file."""
         found = []
         for path in sorted(self.folder(day).glob("*.md")):
-            if path.name.startswith(".") or path.stem in ("entry", "day"):
+            if path.name.startswith(".") or path.stem in ("entry", "day", "summary"):
                 continue
             try:
                 fields, body = split_document(path.read_text(encoding="utf-8", errors="replace"))
@@ -614,6 +642,20 @@ class Diary:
                 "lines": [line for line in lines if line],
             })
         return found
+
+    # summaries, which summarise.py writes
+
+    def summary_path(self, span, day):
+        name = summary_key(span, day).partition("/")[2]
+        if span == "week":
+            return self.root / name[:4] / "weeks" / f"{name}.md"
+        return self.root.joinpath(*name.split("-")) / "summary.md"
+
+    def summary(self, span, day):
+        try:
+            return read_summary(self.summary_path(span, day).read_text(encoding="utf-8", errors="replace"))
+        except FileNotFoundError:
+            return None
 
     # streaks
 

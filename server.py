@@ -101,6 +101,9 @@ def day_facts(diary, day, collector=None):
     for file in files:
         if file["name"] == "heart" and collector:  # its file only has a line for each hour
             file["points"] = collector.heart_graph(day)
+    summary = diary.summary("day", day)
+    if summary:
+        files.append({"name": "summary", "fields": {}, "lines": [], "summary": summary})
     return files
 
 
@@ -236,7 +239,8 @@ def make_handler(diary, password="", collector=None):
                     return self.reply(200, day_facts(diary, parse_day(query["day"]), collector))
                 if url.path == "/api/overview":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
-                    return self.reply(200, stats.overview(query["span"], parse_day(query["day"]), today))
+                    span, day = query["span"], parse_day(query["day"])
+                    return self.reply(200, {**stats.overview(span, day, today), "summary": diary.summary(span, day)})
                 if url.path == "/api/trends":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, trends(stats, query["range"], today))
