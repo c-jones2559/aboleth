@@ -68,6 +68,7 @@ async function loadMap(key, { from, to }, news) {
   const tell = () => found.watchers.forEach((watcher) => watcher());
   const last = to < now.day ? to : now.day;
   found.loading = true;
+  tell();
   try {
     await fetchWorld();
     tell();
@@ -110,7 +111,8 @@ function gather(stops, ratingOf) {
 }
 
 class MapDrawing {
-  constructor(box, found, ratingOf) {
+  constructor(box, found, ratingOf, side = 30) {
+    this.side = side; // room to leave at the left and right
     this.found = found;
     this.ratingOf = ratingOf;
     this.canvas = make("canvas", "map-canvas");
@@ -134,7 +136,7 @@ class MapDrawing {
     for (const { box } of this.found.lines) corners.push([box[0], box[1]], [box[2], box[3]]);
     if (!corners.length) return { x: mapX(-3), y: mapY(54.5), scale: height * 28 };
     const [left, top, right, bottom] = boxOf(corners);
-    const scale = Math.min((width - 60) / Math.max(right - left, 1e-9), (height - 70) / Math.max(bottom - top, 1e-9));
+    const scale = Math.min((width - 2 * this.side) / Math.max(right - left, 1e-9), (height - 70) / Math.max(bottom - top, 1e-9));
     return { x: (left + right) / 2, y: (top + bottom) / 2, scale: Math.min(scale, 12e6) };
   }
 
@@ -254,8 +256,9 @@ class MapDrawing {
       pen.stroke();
     }
     for (const { place, x, y, r } of this.spots.slice(0, 200)) if (place.name) label(place.name, x, y - r - 5, 12, "#ebe8f0", "600");
+    for (const { x, y, r } of this.spots) taken.push([x - r, y - r, x + r, y + r]);
     // Smaller towns get named as there's more room for them.
-    const least = 3e6 / scale ** 0.95 * 40;
+    const least = Math.min(5000, 6e6 / scale);
     let named = 0;
     for (const { name, x, y, size } of world?.towns || []) {
       if (size < least || named > 40) break;
@@ -325,7 +328,7 @@ function openMap(data, key, ratingOf) {
   foot.append(readout, colourKey("Hard days", "Good days"),
     make("p", "map-credit", "Land from Natural Earth, town names from GeoNames, places from your Dawarich"));
   box.replaceChildren();
-  const drawing = new MapDrawing(box, maps.get(key), ratingOf);
+  const drawing = new MapDrawing(box, maps.get(key), ratingOf, 70); // clear of the buttons
   const say = () => {
     if (!drawing.picked) readout.textContent = mapStatus(drawing.found) || hint;
   };

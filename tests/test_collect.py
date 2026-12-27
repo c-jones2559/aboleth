@@ -241,7 +241,7 @@ class CollectTest(unittest.TestCase):
         self.assertIn("- 11:00 diary: Old work", self.file(2, "github"))
         self.assertIsNone(self.file(16, "github"))
 
-    def dawarich(self, entries, months):
+    def dawarich(self, entries, months, tracks=()):
         """A stand-in for Dawarich, with made-up places. Returns the server and what it was asked."""
         asked = []
 
@@ -261,6 +261,8 @@ class CollectTest(unittest.TestCase):
                               and collect.read_time(e["ended_at"]) > start]
                     # The real one lists an entry under every date it touches.
                     body = {"days": [{"date": "x", "entries": inside}, {"date": "y", "entries": inside}]}
+                if url.path == "/api/v1/tracks":
+                    body = {"type": "FeatureCollection", "features": tracks if query["page"] == "1" else []}
                 self.send_response(status)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
@@ -289,6 +291,46 @@ class CollectTest(unittest.TestCase):
     def visit(number, start, end, name="Unknown Location", **more):
         return {"type": "visit", "visit_id": number, "name": name, "status": "suggested", "started_at": start,
                 "ended_at": end, "place": {"name": name, "lat": 1.5, "lng": 2.5}, "center": None, **more}
+
+    def test_map(self):
+        def track(number, start, points, mode="walking", kind="LineString"):
+            return {"type": "Feature", "geometry": {"type": kind, "coordinates": points},
+                    "properties": {"id": number, "start_at": start, "end_at": start, "dominant_mode": mode}}
+
+        bend = [[2.5, 1.5], [2.505, 1.500001], [2.51, 1.5], [2.51, 1.51]]  # the second point is on the way
+        self.dawarich([
+            self.visit(1, "2026-07-14T18:00:00+01:00", "2026-07-15T09:00:00+01:00", "Home"),
+            self.visit(2, "2026-07-15T10:00:00+01:00", "2026-07-15T11:00:00+01:00"),
+            self.visit(3, "2026-07-15T12:00:00+01:00", "2026-07-15T13:00:00+01:00", "Wrong", status="declined"),
+            self.visit(4, "2026-07-15T14:00:00+01:00", "2026-07-15T15:00:00+01:00", "Hidden",
+                       place={"name": "Hidden", "lat": None, "lng": None}),
+        ], {}, [
+            track(1, "2026-07-15T09:30:00+01:00", bend),
+            track(2, "2026-07-15T16:00:00+01:00", [bend[:2], bend[2:]], "driving", "MultiLineString"),
+            track(3, "2026-07-15T17:00:00+01:00", bend, "stationary"),
+            track(4, "2026-07-13T17:00:00+01:00", bend),
+        ])
+        self.collector.env["DAWARICH_KEY"] = "d"
+        before = sorted(self.diary.root.rglob("*"))
+        first, last = date(2026, 7, 14), date(2026, 7, 15)
+        found = self.collector.map(first, last)
+        dawn = self.collector.day_start(last)
+        evening = round((dawn - collect.read_time("2026-07-14T18:00:00+01:00")) / 60)
+        self.assertEqual(found["stops"], [
+            ["2026-07-14", "Home", 1.5, 2.5, evening],
+            ["2026-07-15", "Home", 1.5, 2.5, 15 * 60 - evening],
+            ["2026-07-15", "", 1.5, 2.5, 60]])
+        self.assertEqual(found["lines"], [
+            ["2026-07-15", "walking", [[1.5, 2.5], [1.5, 2.51], [1.51, 2.51]]],
+            ["2026-07-15", "driving", [[1.5, 2.5], [1.5, 2.505]]],
+            ["2026-07-15", "driving", [[1.5, 2.51], [1.51, 2.51]]]])
+        self.assertEqual(sorted(self.diary.root.rglob("*")), before)  # nothing is saved
+        self.assertEqual(self.collector.map(date(2126, 1, 1), date(2126, 1, 2)), {"lines": [], "stops": []})
+        with self.assertRaises(ValueError):
+            self.collector.map(date(2026, 1, 1), date(2026, 3, 1))
+        del self.collector.env["DAWARICH_KEY"]
+        with self.assertRaises(collect.NotReady):
+            self.collector.map(first, last)
 
     def test_places(self):
         visit = self.visit

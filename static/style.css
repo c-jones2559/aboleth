@@ -251,15 +251,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 #map { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
 #map[open] { display: grid; grid-template-rows: auto 1fr; }
 #map .head { padding: max(.4rem, env(safe-area-inset-top)) 1rem .4rem; }
-#map-view { position: relative; min-height: 0; }
+#map-view { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .map-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .map-preview { position: relative; display: block; width: 100%; height: 15rem; margin: .3rem 0 .5rem; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #17161b; }
 .map-preview .map-canvas { touch-action: auto; }
 .map-note { position: absolute; inset: auto .6rem .5rem; margin: 0; font-size: .85rem; text-align: left; color: var(--ink); text-shadow: 0 0 4px #000, 0 0 4px #000; pointer-events: none; }
 .map-buttons { position: absolute; top: .75rem; right: .75rem; display: grid; gap: .4rem; }
 .map-buttons button { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); font-size: 1.3rem; line-height: 1; }
-.map-buttons svg { width: 20px; height: 20px; vertical-align: middle; }
-.map-foot { position: absolute; inset: auto 0 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--sheet) 90%, transparent); }
+.map-foot { min-height: 7.5rem; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); }
 .map-foot .readout, .map-foot .key { margin: 0; }
 .map-credit { margin: .25rem 0 0; font-size: .7rem; color: var(--soft); }
 

@@ -593,6 +593,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.call(path)[0], 200)
         status, headers, body = self.call("/sw.js")
         self.assertRegex(body.decode(), r'^const VERSION = "[0-9a-f]{16}";\nconst PAGE = \["/", ')
+        self.assertNotIn(b"world.json", body)
         self.assertIn("javascript", headers["Content-Type"])
         self.assertEqual(self.call("/api/offline")[0], 401)
         cookie = {"Cookie": self.call("/api/login", {"password": "secret"}, **write)[1]["Set-Cookie"].split(";")[0]}

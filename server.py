@@ -146,7 +146,8 @@ def make_handler(diary, password="", collector=None):
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store" if kind == "application/json" else "no-cache")
+            if "Cache-Control" not in dict(headers):
+                self.send_header("Cache-Control", "no-store" if kind == "application/json" else "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
@@ -194,7 +195,9 @@ def make_handler(diary, password="", collector=None):
                 version = page_version()
                 if query.get("v", version) != version:
                     return self.reply(404, {"error": "That version of the page is gone."})
-                return self.reply(200, *page_file(url.path, version))
+                # The coastline is big and doesn't change with the rest of the page.
+                keep = [("Cache-Control", "private, max-age=604800")] if url.path == "/world.json" else []
+                return self.reply(200, *page_file(url.path, version), keep)
             # /worker has no .js on the end because proxies pick what to cache by the ending.
             # /sw.js is its first address, still asked for by devices that started with it.
             if url.path in ("/worker", "/sw.js"):

@@ -331,7 +331,7 @@ def simplify(points, tolerance):
     return [points[i] for i in sorted(keep)]
 
 
-def dawarich_map(url, key, start, end, tolerance):
+def dawarich_map(url, key, start, end):
     """Where the journeys and visits between two times were, for drawing. This must never be saved.
 
     Returns [(start, mode, [(lat, lon)])] and [(start, end, name, lat, lon)]."""
@@ -352,7 +352,7 @@ def dawarich_map(url, key, start, end, tolerance):
                 # A privacy zone in the middle of a journey leaves it in several parts.
                 parts = shape["coordinates"] if shape["type"] == "MultiLineString" else [shape["coordinates"]]
                 lines[facts["id"]] = [
-                    (began, facts.get("dominant_mode") or "unknown", simplify([(p[1], p[0]) for p in part], tolerance))
+                    (began, facts.get("dominant_mode") or "unknown", simplify([(p[1], p[0]) for p in part], 10))
                     for part in parts if len(part) > 1]
             if len(batch) < TRACKS_AT_ONCE:
                 break
@@ -1213,13 +1213,22 @@ class Collector:
             raise NotReady("no DAWARICH_KEY in .env")
         if not 0 <= (last - first).days <= 31:
             raise ValueError("Ask for a month at most.")
-        start, end = self.day_start(first), self.day_start(last + timedelta(days=1))
-        lines, stops = dawarich_map(*self._dawarich(), start, min(end, time.time()), 10)
+        starts = [self.day_start(first + timedelta(days=n)) for n in range((last - first).days + 2)]
+        start, end = starts[0], min(starts[-1], time.time())
+        if start >= end:
+            return {"lines": [], "stops": []}
+        lines, stops = dawarich_map(*self._dawarich(), start, end)
+
+        def parts(began, ended):  # a stay that runs past the start of a day counts on both
+            for n, (since, until) in enumerate(zip(starts, starts[1:])):
+                if began < until and ended > since:
+                    yield first + timedelta(days=n), round((min(ended, until) - max(began, since)) / 60)
+
         return {
             "lines": [[self.day_of(began).isoformat(), mode, [[round(lat, 5), round(lon, 5)] for lat, lon in points]]
                       for began, mode, points in lines],
-            "stops": [[self.day_of(began).isoformat(), name, round(lat, 5), round(lon, 5), round((ended - began) / 60)]
-                      for began, ended, name, lat, lon in stops],
+            "stops": [[day.isoformat(), name, round(lat, 5), round(lon, 5), minutes]
+                      for began, ended, name, lat, lon in stops for day, minutes in parts(began, ended)],
         }
 
     def _save_dawarich(self):
