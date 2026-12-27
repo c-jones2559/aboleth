@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
   --bg: #1d1c21; --sheet: #28262e; --line: #423e4c; --ink: #ebe8f0; --soft: #aaa4b5;
-  --mark: #b797f5; --on-mark: #1d1429;
+  --mark: #b797f5; --on-mark: #1d1429; --tabs: 54px;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -9,7 +9,7 @@ body {
   margin: 0 auto; max-width: 68rem; background: var(--bg); color: var(--ink);
   font: 1rem/1.45 system-ui, sans-serif;
   padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right))
-    calc(2rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    calc(2rem + var(--tabs) + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
 }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
@@ -38,7 +38,7 @@ h1 { margin: 0; font: 600 1.3rem/1.3 ui-serif, Georgia, serif; }
 }
 
 main { display: grid; gap: 1.75rem; }
-main[inert] { opacity: .5; }
+main[inert], #day[inert] { opacity: .5; }
 .write { display: grid; gap: 1rem; align-content: start; min-width: 0; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 legend, .song span, h2 { padding: 0; margin: 0 0 .4rem; font-size: .9rem; font-weight: 600; color: var(--soft); }
@@ -103,6 +103,37 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .hint { margin: 0 0 .5rem; }
 .adder { display: flex; gap: .5rem; margin: .5rem 0; }
 .adder button, .login button, .main-button { height: 46px; padding: 0 1rem; border: 0; border-radius: 10px; background: var(--mark); color: var(--on-mark); font-weight: 600; }
+
+#tabs {
+  position: fixed; inset: auto 0 0; z-index: 1; display: flex; justify-content: center;
+  padding-bottom: env(safe-area-inset-bottom); background: var(--sheet); border-top: 1px solid var(--line);
+}
+#tabs button {
+  flex: 1; max-width: 12rem; height: var(--tabs); display: grid; place-content: center; justify-items: center; gap: 2px;
+  padding: 0; border: 0; background: none; color: var(--soft); font-size: .8rem; line-height: 1.2;
+}
+#tabs button:focus-visible { outline-offset: -4px; }
+#tabs svg { width: 22px; height: 22px; }
+#tabs [aria-current] { color: var(--mark); font-weight: 650; }
+
+#day { max-width: 40rem; margin: 0 auto; }
+#day .head { min-height: 44px; }
+.score { flex: none; display: grid; place-items: center; min-width: 32px; height: 32px; margin-right: .4rem; padding: 0 .4rem; border-radius: 8px; background: var(--mood, var(--line)); font-weight: 700; }
+.score[class*=mood] { color: #17211f; }
+.prose { margin: .25rem 0 .75rem; font: 1.125rem/1.6 ui-serif, Georgia, serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts { margin: 0; }
+#day > .facts { margin-bottom: .6rem; }
+.fact { display: grid; grid-template-columns: 6.5rem 1fr; gap: .75rem; padding: .5rem 0; }
+.fact + .fact, .written .facts, .lines li + li { border-top: 1px solid var(--line); }
+.fact dt { color: var(--soft); }
+.fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.fact .small, .lines .small { display: block; white-space: pre-line; }
+.lines { list-style: none; margin: 0; padding: 0; }
+.lines li { padding: .5rem 0; overflow-wrap: anywhere; }
+.lines .timed { display: grid; grid-template-columns: 3.5rem 1fr; }
+.when { color: var(--soft); font-variant-numeric: tabular-nums; }
+#day > .hint { margin: .75rem .75rem 0; }
+#day a { color: inherit; }
 
 dialog {
   width: min(100% - 1.5rem, 34rem); max-height: calc(100dvh - 3rem - env(safe-area-inset-top)); padding: 1rem;
