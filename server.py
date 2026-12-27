@@ -7,7 +7,7 @@ import json
 import os
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +22,7 @@ FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/login": ("login.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/merge.js": ("merge.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -29,6 +30,9 @@ FILES = {
 }
 PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/manifest.json"}
 MAX_BODY = 5_000_000
+OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
+# The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
+PUBLIC |= {"/", "/app.js", "/merge.js", "/sw.js"}
 
 
 def local_time(tz_name):
@@ -44,6 +48,25 @@ def parse_day(text):
     if day.isoformat() != text:
         raise ValueError("Dates look like 2026-12-25.")
     return day
+
+
+def worker_script():
+    """sw.js, stamped with the files to keep and their state, so that phones notice an update."""
+    digest = hashlib.sha256()
+    for path in sorted(STATIC.iterdir()):
+        digest.update(path.read_bytes())
+    page = [path for path in FILES if not path.startswith("/login")]
+    stamp = f'const VERSION = "{digest.hexdigest()[:16]}";\nconst PAGE = {json.dumps(page)};\n'
+    return stamp.encode() + (STATIC / "sw.js").read_bytes()
+
+
+def offline_copy(diary, moment):
+    """Everything the page needs to carry on without the server."""
+    now = diary.now(moment)
+    days = [date.fromisoformat(now["calendar"]) - timedelta(days=n) for n in range(OFFLINE_DAYS)]
+    entries = [entry for entry in map(diary.read, days) if entry["version"]]
+    return {"now": now, "groups": diary.groups(), "from": days[-1].isoformat(), "to": days[0].isoformat(),
+            "streaks": diary.streaks(days[-1]), "entries": entries}
 
 
 def clean_entry(data):
@@ -123,7 +146,11 @@ def make_handler(diary, password="", collector=None):
             if url.path in FILES:
                 name, kind = FILES[url.path]
                 return self.reply(200, (STATIC / name).read_bytes(), kind)
+            if url.path == "/sw.js":
+                return self.reply(200, worker_script(), "text/javascript; charset=utf-8")
             with lock:
+                if url.path == "/api/offline":
+                    return self.reply(200, offline_copy(diary, local_time(query.get("tz"))))
                 if url.path == "/api/now":
                     return self.reply(200, diary.now(local_time(query.get("tz"))))
                 if url.path == "/api/activities":
@@ -177,7 +204,9 @@ def make_handler(diary, password="", collector=None):
                 if path == "/api/entry":
                     return self.reply(200, diary.save(parse_day(data["day"]), clean_entry(data), moment))
                 if path == "/api/slept":
-                    diary.set_slept(moment, bool(data["slept"]))
+                    # "at" is when it was tapped, which can be days ago if the phone was offline.
+                    at = datetime.strptime(data["at"], "%Y-%m-%d %H:%M") if data.get("at") else moment
+                    diary.set_slept(at.replace(tzinfo=moment.tzinfo), bool(data["slept"]))
                     return self.reply(200, diary.now(moment))
                 if path == "/api/activities":
                     diary.edit_activities(data["op"], data["group"], data.get("label", ""),
