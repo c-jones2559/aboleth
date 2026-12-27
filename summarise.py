@@ -56,11 +56,12 @@ class Trouble(Exception):
 DECLINED = ("usage policy", "content filtering policy", "safeguards flagged", "safety measures that flagged",
             "can't help with this")
 LIMITED = ("hit your", "usage limit", "limit reached", "rate limit", "temporarily limiting", "credit balance")
+TOKENS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 SIGN_INS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # these would be charged instead of the plan
 
 
 def ask_claude(instructions, material, shape, model):
-    """(answer, name of the model), using the plan that Claude Code is signed in to.
+    """(answer, name of the model, what it used), using the plan that Claude Code is signed in to.
 
     This is the only thing that knows about Claude. To use something else, write another function
     that takes the same four things, raises the same three exceptions, and pass it to Summariser."""
@@ -92,7 +93,9 @@ def read_answer(stdout, stderr=""):
     answer = reply.get("structured_output")
     if isinstance(answer, dict) and not reply.get("is_error"):
         used = reply.get("modelUsage") or {}
-        return answer, max(used, key=lambda name: used[name].get("outputTokens", 0), default="")
+        tokens = sum(n for m in used.values() for key, n in m.items() if key in TOKENS)
+        name = max(used, key=lambda name: used[name].get("outputTokens", 0), default="")
+        return answer, name, Counter(tokens=tokens, dollars=reply.get("total_cost_usd") or 0)
     low = said.lower().replace("’", "'")
     if reply.get("stop_reason") == "refusal" or any(sign in low for sign in DECLINED):
         raise Declined
@@ -226,8 +229,11 @@ def fingerprint(*parts):
 
 
 class Summariser:
-    def __init__(self, diary, ask=ask_claude, model="sonnet", say=print):
-        self.diary, self.ask, self.model, self.say = diary, ask, model, say
+    def __init__(self, diary, ask=ask_claude, model="sonnet", long_model="opus", say=print):
+        self.diary, self.ask, self.say = diary, ask, say
+        # There are few months and years, and seeing patterns in them is harder.
+        self.models = {"day": model, "week": model, "month": long_model, "year": long_model}
+        self.used, self.count = Counter(), 0
         self.stats = Stats(diary)
         self.notes_path = diary.root / ".aboleth" / "summaries.json"
         try:
@@ -458,7 +464,8 @@ class Summariser:
         written = f"{datetime.now():%Y-%m-%d %H:%M}"
         declined = False
         try:
-            answer, model = self.ask(f"{RULES}\n{what}", f"<material>\n{material}\n</material>\n", shape_for(span), self.model)
+            answer, model, used = self.ask(f"{RULES}\n{what}", f"<material>\n{material}\n</material>\n",
+                                           shape_for(span), self.models[span])
         except Declined:
             declined = True
             page = write_page({"declined": "Claude", "written": written}, ["Claude declined to summarise this."], [])
@@ -468,6 +475,8 @@ class Summariser:
             self.suspects.append(key)
             return False
         else:
+            self.used.update(used)
+            self.count += 1
             page = self._page(span, day, answer, model, written, material)
             strange = strange_figures(page.split("---", 2)[2], material + self._soundtrack(day) if span == "day" else material)
             self.say(f"{key}: written" + (f", but check these figures: {', '.join(strange)}" if strange else ""))
@@ -497,7 +506,7 @@ class Summariser:
         if span == "day":
             points.insert(2, ("Soundtrack", one_line(self._soundtrack(day))))
         title = tidy(answer["title"]).rstrip(".")
-        return write_page({"title": title, "model": model or self.model, "written": written}, text,
+        return write_page({"title": title, "model": model or self.models[span], "written": written}, text,
                           [(name, text) for name, text in points if text])
 
     def _all(self, wanted, today):
@@ -513,12 +522,22 @@ class Summariser:
 
     def night(self, today, old=0, tonight=None):
         """New days, then the longer ones that are ready, then some of the old days, newest first."""
+        # Counted by the night, so running this again an hour later doesn't add more.
+        tonight = tonight or f"{date.today()}"
+        if self.notes.get("limit", {}).get("night") == tonight:
+            return
+        try:
+            self._night(today, old, tonight)
+        except Limit:
+            # Leave what's next of the plan alone. Nothing is marked, so it's all still to do tomorrow.
+            self._note("limit", night=tonight)
+            raise
+
+    def _night(self, today, old, tonight):
         days = [day for day in self.entries if day < today]
         recent = [day for day in days if (today - day).days <= RECENT]
         self._all((("day", day) for day in recent), today)
         self.periods(today)
-        # Counted by the night, so running this again after a limit doesn't add more.
-        tonight = tonight or f"{date.today()}"
         done = self.notes.get("old days", {}).get(tonight, 0)
         for day in reversed([day for day in days if day not in recent]):
             if done >= old:
@@ -559,7 +578,8 @@ People: Sam
 def main():
     parser = argparse.ArgumentParser(description="Write summaries of the diary with Claude.")
     parser.add_argument("--diary", type=Path, default=Path(__file__).parent / "diary")
-    parser.add_argument("--model", default="sonnet")
+    parser.add_argument("--model", default="sonnet", help="for days and weeks")
+    parser.add_argument("--long-model", default="opus", help="for months and years")
     parser.add_argument("--old", type=int, default=0, help="how many older days to catch up on each night")
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--check", action="store_true", help="try it on a made-up day, sending nothing from the diary")
@@ -570,10 +590,10 @@ def main():
 
     if wanted.check:
         try:
-            answer, model = ask_claude(f"{RULES}\n{ASKS['day'][0]}", MADE_UP, shape_for("day"), wanted.model)
+            answer, model, used = ask_claude(f"{RULES}\n{ASKS['day'][0]}", MADE_UP, shape_for("day"), wanted.model)
         except (Declined, Limit, Trouble) as error:
             sys.exit(f"It isn't working: {type(error).__name__}: {error}")
-        print(json.dumps({"model": model, **answer}, indent=2, ensure_ascii=False))
+        print(json.dumps({"model": model, **used, **answer}, indent=2, ensure_ascii=False))
         return
     if not (wanted.diary / "activities.md").is_file():
         sys.exit(f"There's no diary in {wanted.diary}.")
@@ -597,7 +617,7 @@ def main():
         def say(text):
             print(f"{datetime.now():%Y-%m-%d %H:%M} {text}", flush=True)
 
-        summariser = Summariser(diary, model=wanted.model, say=say)
+        summariser = Summariser(diary, model=wanted.model, long_model=wanted.long_model, say=say)
         try:
             if wanted.days or wanted.sample:
                 days = wanted.days or summariser.sample(wanted.sample, today)
@@ -605,10 +625,14 @@ def main():
             else:
                 summariser.night(today, wanted.old)
         except Limit as error:
-            say(f"stopping until next time: {error}")
+            say(f"stopping, and carrying on another night: {error}")
         except Trouble as error:
             say(str(error))
             sys.exit(1)
+        finally:
+            if summariser.count:
+                say(f"{summariser.count} written with {summariser.used['tokens']:,} tokens, which would cost "
+                    f"about ${summariser.used['dollars']:.2f} without a plan")
 
 
 if __name__ == "__main__":
