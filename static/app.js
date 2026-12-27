@@ -510,7 +510,7 @@ function renderHead() {
     return;
   }
   if (dayless()) {
-    $("title").textContent = trending() ? "Trends" : "Ask";
+    $("title").textContent = trending() ? trendThing?.name || "Trends" : "Ask";
     return;
   }
   if (!entry) return;

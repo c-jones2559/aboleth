@@ -87,7 +87,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 .grow textarea { width: 100%; resize: none; overflow: hidden; background: var(--sheet); }
 ::placeholder { color: var(--soft); opacity: 1; }
-.song input, .adder input, .login input, #search, dialog label:not(.check, .chip) input {
+.song input, .adder input, .login input, #search, .thing-search, dialog label:not(.check, .chip) input {
   width: 100%; height: 46px; padding: 0 .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet);
 }
 .song span { display: block; }
@@ -257,6 +257,24 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .pair-faces { flex: none; display: flex; }
 .pair-faces .disc { width: 46px; height: 46px; }
 .pair-faces .disc + .disc { margin-left: -12px; box-shadow: 0 0 0 3px var(--sheet); }
+.lifts li, .pairs li { position: relative; }
+.thing { min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.pair-names .thing, .lift-name .thing { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
+.pair-names .thing:not(.whole) { padding: .5rem 0; margin: -.5rem 0; }
+.thing.whole::after { content: ""; position: absolute; inset: 0; }
+.thing-search { width: 100%; }
+.things { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0 .3rem; }
+.thing-chip { min-height: 40px; padding: .3rem .8rem; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); font-weight: 400; }
+.thing-chip .small { margin-left: .4rem; }
+.thing-top { display: flex; align-items: center; gap: 1rem; padding: .9rem; }
+.thing-top .disc { flex: none; }
+.thing-top strong { display: block; font-size: 1.3rem; }
+.thing-top .small { display: block; }
+.thing-top .plain { padding-left: 0; }
+.back { margin-bottom: .25rem; }
+.gridline.usual { border-top: 1px dashed var(--soft); }
+.faint .bar { opacity: .45; }
+.ticks.named span { padding: 0 1px; font-size: .72rem; line-height: 1.25; white-space: pre-line; }
 .gaps { display: flex; gap: 2px; }
 .gap { flex: 1; min-width: 0; display: grid; align-content: start; padding: 0; border: 0; background: none; }
 .gap-plot { position: relative; height: 7rem; background: linear-gradient(var(--soft), var(--soft)) center / 100% 1px no-repeat; }

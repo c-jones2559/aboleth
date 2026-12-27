@@ -68,6 +68,11 @@ good or bad year doesn't make everything in it look good or bad. Something needs
 only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
 causes. The sums are in `trends.py`.
 
+Tap an activity, person, game or place there, or search for one, to see the trends for just that: how
+those days and the days after are rated, how often it comes up over time, what it turns up with, and
+how it changes with the weather, sleep, steps and the calendar. It says so when nothing is clear, or
+when there are too few days to tell. The bubbles in Overview open the same page.
+
 **Ask** answers questions about your life, such as "when did I first move to uni?". It's off until you
 [set it up](#ask).
 
@@ -195,8 +200,9 @@ To have it done every night, run `crontab -e` and add this line, with your own p
     10 5-8 * * * cd ~/aboleth && PATH=$HOME/.local/bin:$PATH python3 summarise.py >> ~/.local/state/aboleth-summaries.log 2>&1
 
 That does new days, and longer ones once they're over. Add `--old 60` to also catch up on 60 older days a
-night, newest first. It tries again each hour in case a limit was reached, and never does more than
-that many old days in one night.
+night, newest first. Running more than once covers the server being busy or offline, and never does
+more than that many old days in one night. If your plan's limit is reached, it stops until the next
+night and carries on from there. Each run ends by printing how much it used.
 
 - Only days with something written in them get a summary.
 - If you change an entry, its summary is rewritten, and so are the week, month and year it's in. Data that
@@ -205,7 +211,8 @@ that many old days in one night.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
 
-`--model` picks the model. To use something other than Claude Code, replace `ask_claude`, the one
+Days and weeks are written by Sonnet, and months and years by Opus. `--model` and `--long-model` change
+that. To use something other than Claude Code, replace `ask_claude`, the one
 function that knows about it.
 
 ## Ask
@@ -359,7 +366,7 @@ same numbers as `user` in `compose.yaml`.
 
 A payment counts on the day it was made, following the same day rule, and refunds are taken off the day
 they arrive. Left out: declined payments, money coming in, moving money to pots or between your own Monzo
-accounts, the other person's spending on a joint account, accounts that aren't in pounds, and anything
+accounts, anything in Monzo's Savings category, the other person's spending on a joint account, accounts that aren't in pounds, and anything
 Monzo leaves out of its own spending totals. The last two weeks are looked at every ten minutes and the
 last three months once a day, so changing a category in Monzo changes it here.
 

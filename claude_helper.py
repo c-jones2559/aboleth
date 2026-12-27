@@ -30,8 +30,8 @@ class Request(socketserver.StreamRequestHandler):
             if len(sent) > MOST:
                 raise Trouble("that's too long")
             asked = json.loads(sent)
-            answer, model = self.server.ask(asked["instructions"], asked["material"], asked["shape"],
-                                            self.server.model, PATIENCE)
+            answer, model, _ = self.server.ask(asked["instructions"], asked["material"], asked["shape"],
+                                               self.server.model, PATIENCE)
             reply = {"answer": answer, "model": model}
         except Declined:
             reply = {"problem": "declined"}
@@ -72,7 +72,7 @@ def main():
     if wanted.check:
         from ask import ANSWER, ANSWER_SHAPE
         try:
-            answer, _ = ask_claude(ANSWER, f"The days:\n\n2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?",
+            answer, *_ = ask_claude(ANSWER, f"The days:\n\n2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?",
                                    ANSWER_SHAPE, wanted.model, PATIENCE)
         except (Declined, Limit, Trouble) as error:
             sys.exit(f"It isn't working: {type(error).__name__}: {error}")

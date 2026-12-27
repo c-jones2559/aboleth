@@ -156,7 +156,7 @@ class AskTest(unittest.TestCase):
         def ask(instructions, material, shape, model, patience):
             if material in errors:
                 raise errors[material]
-            return {"heard": [instructions, material, shape]}, model
+            return {"heard": [instructions, material, shape]}, model, {}
 
         self.door(ask)
         self.assertEqual(stat.S_IMODE(os.stat(self.link).st_mode), 0o600)
@@ -181,7 +181,7 @@ class AskTest(unittest.TestCase):
             hold.wait(5)
             if error:
                 raise error[0]
-            return self.ask(instructions, material, shape)
+            return *self.ask(instructions, material, shape), {}
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.diary, "", None, Helper(self.link)))
         threading.Thread(target=server.serve_forever, daemon=True).start()

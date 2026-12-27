@@ -450,11 +450,14 @@ async function fetchFacts(day) {
 }
 
 const scrolls = {};
-const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendRange }[name] || (() => entry?.day))();
+const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsKey() }[name] || (() => entry?.day))();
 
 function showTab(name) {
   const before = [...$("tabs").children].find((button) => button.hasAttribute("aria-current")).dataset.tab;
-  if (name === before) return window.scrollTo({ top: 0 });
+  if (name === before) {
+    if (name === "trends" && trendThing) return closeThing();
+    return window.scrollTo({ top: 0 });
+  }
   if (placing) stopPlacing();
   scrolls[before] = [scrollKey(before), window.scrollY];
   $("day").hidden = name !== "day";

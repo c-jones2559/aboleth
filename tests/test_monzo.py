@@ -230,6 +230,21 @@ class MonzoTest(unittest.TestCase):
         self.collector.run()
         self.assertTrue(self.file("2026-07-15"))
 
+    def test_savings_are_left_out_of_days_already_saved(self):
+        self.bank.transactions["acc_1"] = [
+            bought("Cafe", 5, "2024-03-05T12:00:00Z"), bought("Nest Egg", 100, "2024-03-05T13:00:00Z", category="savings"),
+            bought("Nest Egg", 100, "2024-03-06T13:00:00Z", category="savings")]
+        self.connect()
+        with mock.patch("collect.NOT_SPENDING", []):  # as it was before
+            self.collector.run()
+        self.assertIn("spent_gbp: 105.00", self.file("2024-03-05"))
+        self.assertTrue(self.file("2024-03-06"))
+        self.bank.locked = True  # the old days can't be asked for again
+        self.collector = self.make()
+        self.collector.run()
+        self.assertIn("spent_gbp: 5.00\n---\n\n- 12:00 £5.00 Cafe (eating out)\n", self.file("2024-03-05"))
+        self.assertIsNone(self.file("2024-03-06"))
+
     def test_when_connecting_goes_wrong(self):
         self.assertFalse(self.collector.monzo.finish({"state": "", "code": "good"}))
         self.collector.monzo.begin(BACK)

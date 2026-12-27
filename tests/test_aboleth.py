@@ -19,7 +19,7 @@ from stats import Stats, period  # noqa: E402
 from status import Status  # noqa: E402
 from store import Conflict, Diary, civil_dawn  # noqa: E402
 from timeline import Timeline  # noqa: E402
-from trends import trends  # noqa: E402
+from trends import trends, trends_of  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
 DAY = date(2026, 12, 25)
@@ -463,7 +463,7 @@ class TrendsTest(unittest.TestCase):
 
     LAST = date(2026, 12, 20)
 
-    def trends(self, make_day, days=900, span="all", seed=1):
+    def trends(self, make_day, days=900, span="all", seed=1, thing=None):
         chance = random.Random(seed)
         with tempfile.TemporaryDirectory() as temp:
             diary = Diary(temp)
@@ -477,6 +477,8 @@ class TrendsTest(unittest.TestCase):
                 (folder / "entry.md").write_text(
                     f"---\nrating: {min(10, max(1, round(rating)))}\nactivities: [{', '.join(sorted(ticks))}]\n---\n")
                 (folder / "weather.md").write_text(f"---\nweather: {weather[0]}\nhigh_c: {weather[1]}\n---\n")
+            if thing:
+                return trends_of(Stats(diary), span, self.LAST, "activities", thing)
             return trends(Stats(diary), span, self.LAST)
 
     @staticmethod
@@ -531,6 +533,41 @@ class TrendsTest(unittest.TestCase):
         found = self.trends(day)
         self.assertEqual([row["name"] for row in found["after"]], ["party"])
         self.assertLess(found["after"][0]["rated"], found["after"][0]["usual"])
+
+    def test_just_one_thing(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            weekend = (self.LAST - timedelta(days=899 - n)).weekday() >= 5
+            if chance.random() < (0.8 if weekend else 0.2):
+                ticks.add("walk")
+                rating += 1.5
+                if chance.random() < 0.6:
+                    ticks.add("cake")
+            if n > 890:
+                ticks.add("swim")
+            return rating, ticks, weather
+        found = self.trends(day, thing="walk")
+        self.assertTrue(found["same"]["clear"])
+        self.assertAlmostEqual(found["same"]["rated"] - found["same"]["usual"], 1.5, delta=0.4)
+        self.assertEqual([row["b"][1] for row in found["together"]], ["cake"])
+        self.assertTrue(found["charts"]["weekday"]["clear"])
+        shares = {name: part for name, _, part in found["charts"]["weekday"]["bars"]}
+        self.assertGreater(shares["Sat"], 0.6)
+        self.assertLess(shares["Tue"], 0.35)
+        self.assertEqual(sum(n for _, n, _ in found["often"]), found["days"])
+        self.assertEqual(self.trends(day, thing="cake")["together"][0]["b"][1], "walk")
+
+        few = self.trends(day, thing="swim")
+        self.assertEqual((few["days"], few["same"], few["charts"]), (9, None, {}))
+        self.assertEqual(self.trends(day, thing="nothing")["days"], 0)
+        self.assertEqual(self.trends(day, days=0, thing="walk")["days"], 0)
+
+    def test_one_thing_with_no_links(self):
+        looks = [self.trends(self.noise, seed=seed, thing=f"thing {seed}") for seed in range(6)]
+        clear = [chart["clear"] for found in looks for chart in found["charts"].values()]
+        self.assertGreater(len(clear), 20)
+        self.assertLessEqual(sum(clear), 2)
+        self.assertLessEqual(sum(found[when]["clear"] for found in looks for when in ("same", "after")), 1)
 
     def test_too_little_to_go_on(self):
         for days in (0, 1, 3, 20):
