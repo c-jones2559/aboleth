@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+from achievements import achievements
 from collect import Collector
 from stats import Stats
 from store import Conflict, Diary, is_list
@@ -31,6 +32,7 @@ FILES = {
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
+    "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -41,7 +43,8 @@ PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manif
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/sw.js", "/worker"}
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/overview.js", "/trends.js", "/achievements.js",
+           "/sw.js", "/worker"}
 
 
 def local_time(tz_name):
@@ -212,6 +215,9 @@ def make_handler(diary, password="", collector=None):
                 if url.path == "/api/trends":
                     today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
                     return self.reply(200, trends(stats, query["range"], today))
+                if url.path == "/api/achievements":
+                    today = date.fromisoformat(diary.now(local_time(query.get("tz")))["day"])
+                    return self.reply(200, achievements(stats, today))
                 if url.path == "/api/entry":
                     return self.reply(200, diary.read(parse_day(query["day"])))
             self.reply(404, {"error": "Not found."})

@@ -343,3 +343,16 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
   main { grid-template-columns: 3fr 2fr; gap: 2.5rem; }
   .grow::after, .grow textarea { min-height: 26rem; }
 }
+
+#trophies { display: block; margin: 0 auto; }
+#trophies.fresh { padding: 0 1rem; border: 1px solid var(--mark); border-radius: 22px; font-weight: 650; text-decoration: none; }
+#achievements { height: 100dvh; padding-top: 0; }
+#achievements > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }
+.track-card { padding: .75rem 0; border-top: 1px solid var(--line); }
+.track-card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.track-card .track { margin-bottom: .3rem; }
+.medals { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr)); gap: .75rem .25rem; padding: .4rem 0; }
+.medal { display: grid; justify-items: center; align-content: start; gap: .3rem; padding: 0; border: 0; background: none; font-size: .75rem; line-height: 1.25; color: var(--soft); }
+.medal .disc { border: 2px solid var(--mark); font-size: .95rem; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.medal.fresh .disc { background: var(--mark); color: var(--on-mark); }
+.medal.fresh { font-weight: 650; color: var(--ink); }
