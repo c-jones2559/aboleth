@@ -329,6 +329,14 @@ class StatsTest(unittest.TestCase):
         self.assertEqual([(g["key"], g["top"]) for g in found["groups"]], [("people", [["alex", 2], ["sam", 1]])])
         self.assertEqual(found["songs"], [["Night Song", 1]])
 
+    def test_places(self):
+        self.put("2026-12-28", "places", "---\nplaces: 2\ndistance_km: 4.5\n---\n\n- 06:00 to 09:00 Home (3h 00m)\n"
+                 "- 10:00 to 11:10 Cafe (upstairs) (1h 10m)\n- 12:00 to 12:30 Unnamed place (30m)\n- 18:00 to 01:00 Home (7h 00m)\n")
+        self.put("2026-12-29", "places", "---\nplaces: 1\n---\n\n- 06:00 to 09:00 Home (3h 00m)\n")
+        found = self.overview("week", "2026-12-28")
+        self.assertEqual(found["distance"], 4.5)
+        self.assertEqual(found["places"]["top"], [["Home", 2], ["Cafe (upstairs)", 1]])
+
     def test_days_before_the_diary_dont_count_against_it(self):
         self.log("2026-12-26", rating="6")
         self.log("2026-12-27", rating="7")

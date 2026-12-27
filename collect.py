@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills in each day's data: music, films, games, code, weather, sleep, calendar and reminders.
+"""Fills in each day's data: music, films, games, code, places, weather, sleep, calendar and reminders.
 
 Every source is optional and gets its own markdown file in the day's folder, never entry.md.
 Run this file by itself to check which sources are working. Python standard library only.
@@ -25,7 +25,10 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
-FILES = ("sleep", "health", "music", "watching", "games", "github", "calendar", "reminders", "weather")
+FILES = ("sleep", "health", "music", "watching", "games", "github", "places", "calendar", "reminders",
+         "weather")
+MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
+UNNAMED = "Unnamed place"
 
 WEATHER = {
     0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
@@ -75,14 +78,15 @@ def read_time(text):
     raise ValueError(f"Can't read the time {text[:40]!r}. Use ISO 8601 with the time included.")
 
 
-def fetch_json(url, params, headers=()):
+def fetch_json(url, params, headers=(), hints=()):
     request = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}",
                                      headers={"User-Agent": "aboleth", **dict(headers)})
     try:
         with urllib.request.urlopen(request, timeout=20) as reply:
             return json.load(reply)
     except urllib.error.HTTPError as error:  # never show the address: it can hold a key
-        hint = {401: ": check the key, it may have run out", 403: ": check the key and what it's allowed to do", 429: ": too busy, will try again"}
+        hint = {401: ": check the key, it may have run out", 403: ": check the key and what it's allowed to do", 429: ": too busy, will try again",
+                **dict(hints)}
         raise NotReady(f"it answered with error {error.code}{hint.get(error.code, '')}") from None
     except (OSError, ValueError) as error:
         raise NotReady(f"couldn't reach it ({type(error).__name__})") from None
@@ -224,6 +228,72 @@ def github_commits(token, user, repo, heads, seen):
                 break
             page += 1
     return list(found.values())
+
+
+def dawarich(url, key, path, **params):
+    host = urllib.parse.urlsplit(url).hostname or ""
+    headers = {"Authorization": f"Bearer {key}"}
+    # Dawarich only answers to the names in its APPLICATION_HOSTS. The one it has inside Docker isn't
+    # there, but localhost is.
+    if "." not in host or host.endswith(".internal"):
+        headers["Host"] = "localhost"
+    return fetch_json(url.rstrip("/") + path, params, headers, {
+        401: ": check DAWARICH_KEY",
+        403: ": its APPLICATION_HOSTS has to include localhost, or the address in DAWARICH_URL",
+        404: ": check DAWARICH_URL, or Dawarich may need updating"})
+
+
+def dawarich_places(url, key, start, end):
+    """[(kind, id, start, end, data)] for the visits and journeys between two times, at most 31 days apart.
+
+    Where they were is left out: only names, times and distances are ever kept.
+    """
+    def utc(moment):
+        return f"{datetime.fromtimestamp(moment, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+    reply = dawarich(url, key, "/api/v1/timeline", start_at=utc(start), end_at=utc(end), distance_unit="km")
+    found, odd = {}, 0
+    try:
+        entries = [entry for day in reply["days"] for entry in day["entries"]]
+    except (KeyError, TypeError):
+        raise NotReady("its answer has changed shape, so aboleth needs updating") from None
+    for entry in entries:  # anything that lasts past midnight is listed under both days
+        try:
+            kind = entry["type"]
+            if kind not in ("visit", "journey"):
+                continue
+            began, ended = read_time(entry["started_at"]), read_time(entry["ended_at"])
+            if kind == "visit":
+                if entry.get("status") == "declined":
+                    continue
+                place = clean(entry.get("name") or (entry.get("place") or {}).get("name") or "")
+                # What Dawarich calls a place it has no name for.
+                data = {"name": "" if place in ("Unknown Location", "Suggested place") else place}
+                name = entry.get("visit_id")
+            else:
+                mode = clean(entry.get("dominant_mode") or "unknown")
+                if mode == "stationary":
+                    continue
+                data = {"km": float(entry["distance"]) * (1.609344 if entry.get("distance_unit") == "mi" else 1),
+                        "mode": mode}
+                name = entry.get("track_id")
+            found[kind, str(name or f"{began:.0f}")] = (began, ended, data)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            odd += 1
+    if odd and not found:
+        raise NotReady("its answer has changed shape, so aboleth needs updating")
+    return [(*which, *rest) for which, rest in found.items()]
+
+
+def dawarich_months(url, key):
+    """Every month with location history, newest first, as "2026-07"."""
+    names = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    try:
+        return sorted((f"{int(year['year'])}-{names.index(month[:3].lower()) + 1:02}"
+                       for year in dawarich(url, key, "/api/v1/points/tracked_months")
+                       for month in year["months"]), reverse=True)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise NotReady("its list of months has changed shape, so aboleth needs updating") from None
 
 
 def weather_days(location, zone_name):
@@ -522,6 +592,14 @@ class Collector:
                 report["GitHub"] = f"not working: {error}"
             except Exception as error:  # an odd reply mustn't stop the others
                 report["GitHub"] = f"not working: {type(error).__name__}: {error}"
+        if self.env.get("DAWARICH_KEY"):
+            try:
+                self._save_dawarich()
+                report["Dawarich"] = "working"
+            except NotReady as error:
+                report["Dawarich"] = f"not working: {error}"
+            except Exception as error:
+                report["Dawarich"] = f"not working: {type(error).__name__}: {error}"
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -532,6 +610,7 @@ class Collector:
             for name, collect in (("sleep", self._sleep), ("health", self._health),
                                   ("music", self._music), ("watching", self._watching),
                                   ("games", self._games), ("github", self._github),
+                                  ("places", self._places),
                                   ("calendar", self._calendar),
                                   ("reminders", self._reminders), ("weather", self._weather)):
                 source = {"music": "Navidrome", "watching": "Jellyfin"}.get(name)
@@ -569,6 +648,54 @@ class Collector:
                 if commits:  # a push can hold commits from long before it
                     first = self.local(min(c[1] for c in commits)).date() - timedelta(days=1)
                     self._redo(db, first, ("github",))
+
+    def _dawarich(self):
+        return self.env.get("DAWARICH_URL") or "http://dawarich_app:3000", self.env["DAWARICH_KEY"]
+
+    def _save_dawarich(self):
+        """Look at the last few days, and at some of the older months.
+
+        Old days can change at any time: a Google Timeline gets imported, or a place gets a name. So
+        a month that's new is looked at straight away, and all of them are gone through once a day.
+        """
+        now = time.time()
+        self._save_places(now - (REDO_DAYS + 1) * 86400, now)
+        months = dawarich_months(*self._dawarich())
+        with self.lock, closing(self._open()) as db:
+            state = self._note(db, "dawarich", {"known": [], "todo": [], "began": 0})
+        if not state["todo"] and now - state["began"] >= 86400:
+            state.update(todo=list(months), began=now)
+        else:
+            new = set(months) - set(state["known"])
+            state["todo"] = sorted(new | set(state["todo"]), reverse=True)
+        state["known"] = months
+        for _ in range(MONTHS_AT_ONCE):
+            # Taken off the list before trying, so a month that Dawarich can't answer for doesn't
+            # hold up the rest. It gets another go the next day.
+            month = state["todo"].pop(0) if state["todo"] else None
+            with self.lock, closing(self._open()) as db, db:
+                self._set_note(db, "dawarich", state)
+            if not month:
+                return
+            first = datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc)
+            following = (first + timedelta(days=31)).replace(day=1)
+            self._save_places(first.timestamp(), following.timestamp() - 1)
+
+    def _save_places(self, start, end):
+        """Swap what's known about a stretch of time for what Dawarich says now."""
+        found = dawarich_places(*self._dawarich(), start, end)
+        if not found:
+            return  # more likely that Dawarich lost its history than that there was never any
+        inside = "FROM events WHERE kind IN ('visit', 'journey') AND start <= ? AND end > ?"
+        with self.lock, closing(self._open()) as db, db:
+            before = set(db.execute(f"SELECT kind, start, end, data {inside}", (end, start)))
+            db.execute(f"DELETE {inside}", (end, start))
+            for kind, key, began, ended, data in found:
+                self._add(db, kind, key, began, ended, data)
+            changed = before ^ set(db.execute(f"SELECT kind, start, end, data {inside}", (end, start)))
+            if changed:
+                first = self.local(min(row[1] for row in changed)).date() - timedelta(days=1)
+                self._redo(db, first, ("places",))
 
     def _save_steam(self, db, games):
         """Steam only gives totals, so what was played is the change since last time."""
@@ -618,7 +745,8 @@ class Collector:
         else:
             if current != page:
                 self.diary._write(path, page)
-            db.execute("INSERT OR REPLACE INTO files VALUES (?, ?)",
+            db.execute("INSERT INTO files VALUES (?, ?) ON CONFLICT (path) DO UPDATE "
+                       "SET hash = excluded.hash WHERE hash <> excluded.hash",
                        (key, hashlib.sha256(page.encode()).hexdigest()))
         db.commit()
 
@@ -680,6 +808,41 @@ class Collector:
             if lines:
                 pages[day] = document({"day": day.isoformat(), "source": "GitHub",
                                        "commits": len(lines)}, lines)
+        return pages
+
+    def _places(self, db, since):
+        """Each day's visits, with one that lasts past the end of a day cut in two."""
+        visits, journeys = {}, {}
+        starts = {}
+
+        def day_start(day):
+            if day not in starts:
+                starts[day] = self.day_start(day)
+            return starts[day]
+
+        for start, end, data in self._events(db, "visit", since):
+            day = self.day_of(start)
+            while day_start(day) < end:
+                after = day + timedelta(days=1)
+                began, ended = max(start, day_start(day)), min(end, day_start(after))
+                if ended - began >= min(300, end - start):  # not just the last minute of a long stay
+                    visits.setdefault(day, []).append((began, ended, data["name"]))
+                day = after
+        for start, _, data in self._events(db, "journey", since):
+            modes = journeys.setdefault(self.day_of(start), {})
+            modes[data["mode"]] = modes.get(data["mode"], 0) + data["km"]
+        pages = {}
+        for day in visits.keys() | journeys.keys():
+            rows, modes = visits.get(day, []), journeys.get(day, {})
+            travel = [f"{'other' if mode == 'unknown' else mode} {km:.1f} km"
+                      for mode, km in sorted(modes.items(), key=lambda m: -m[1]) if km >= 0.05]
+            if rows or travel:
+                pages[day] = document(
+                    {"day": day.isoformat(), "source": "Dawarich",
+                     "places": len({name for _, _, name in rows if name}),
+                     "distance_km": round(sum(modes.values()), 1), "travel": ", ".join(travel)},
+                    [f"- {self.clock(start)} to {self.clock(end)} {name or UNNAMED} ({length(end - start)})"
+                     for start, end, name in sorted(rows)])
         return pages
 
     def _sleep(self, db, since):
@@ -771,6 +934,7 @@ class Collector:
             "music": state("Navidrome", (self.sources / "navidrome").is_dir()),
             "games": state("Steam", bool(self.env.get("STEAM_KEY") and self.env.get("STEAM_ID"))),
             "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
+            "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
             "weather": state("Weather", bool(self.diary.location)),
         }
 
@@ -811,6 +975,17 @@ class Collector:
             attempt("GitHub", try_github)
         else:
             report["GitHub"] = "off: no GITHUB_TOKEN in .env"
+        if self.env.get("DAWARICH_KEY"):
+            def try_dawarich():
+                months = dawarich_months(*self._dawarich())
+                now = time.time()
+                recent = [row for row in dawarich_places(*self._dawarich(), now - 7 * 86400, now) if row[0] == "visit"]
+                named = sum(1 for row in recent if row[4]["name"])
+                return (f"working, {len(months)} months of history, {len(recent)} visits in the last week, "
+                        f"{named} of them with a name")
+            attempt("Dawarich", try_dawarich)
+        else:
+            report["Dawarich"] = "off: no DAWARICH_KEY in .env"
         if self.diary.location:
             attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
         else:

@@ -301,6 +301,7 @@ function totalsCard(data) {
   if (data.days) rows.push(["Days written", `${inWhole(data.written)} of ${inWhole(data.days)}`]);
   if (data.words) rows.push(["Words written", inWhole(data.words)]);
   if (averages.heart !== null) rows.push(["Resting heart rate", `${inWhole(averages.heart)} bpm on average`]);
+  if (data.distance) rows.push(["Travelled", `${data.distance < 100 ? oneDecimal(data.distance) : inWhole(data.distance)} km`]);
   if (data.workouts.total) rows.push(["Workouts", `${inWhole(data.workouts.total)}`]);
   if (data.calendar) rows.push(["Calendar", count(data.calendar, "event")]);
   if (data.reminders) rows.push(["Reminders done", inWhole(data.reminders)]);
@@ -374,6 +375,8 @@ function renderOverview(trouble = "") {
       rankedCard("songs", "Your songs", "", data.songs, days),
       measureCard("sleep", data),
       measureCard("steps", data),
+      // An overview kept on the phone from before places were counted doesn't have them.
+      data.places ? rankedCard("places", "Where you went", "", data.places.top, days) : null,
       musicCard(data),
       rankedCard("games", "Time in games", inHours(data.games.total), data.games.top, { say: inHours }),
       rankedCard("watching", "Films and TV", inHours(data.watching.total), data.watching.top, { say: inHours }),
