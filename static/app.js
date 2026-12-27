@@ -178,6 +178,7 @@ function sync() {
     syncing = sendAll().finally(() => {
       syncing = null;
       showStatus();
+      checkAchievements();
       if (again) {
         again = false;
         syncTimer = setTimeout(sync, 800);
@@ -403,6 +404,7 @@ async function refresh() {
   updateStreaks();
   showStatus();
   if (overviewing()) fetchOverview();
+  checkAchievements();
 }
 
 const onDevice = (day) => drafts.get(day) || copies.get(day);
@@ -1098,6 +1100,7 @@ $("song").onkeydown = (event) => {
   if (event.key === "Enter") $("song").blur();
 };
 for (const button of $("tabs").children) button.onclick = () => showTab(button.dataset.tab);
+$("trophies").onclick = openAchievements;
 $("edit").onclick = () => {
   editing = !editing;
   adding = null;
@@ -1153,4 +1156,5 @@ navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when sp
 
 recallFacts();
 recallOverviews();
+recallAchievements();
 start();

@@ -57,6 +57,17 @@ from the files each time, so days you fill in later count. "Out of" counts start
 entry, and leave out today until you've written something. Offline, it shows the current week, month
 and year as they were when last opened with a connection.
 
+## Achievements
+
+"Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
+different people, with the day each was reached. Goals have their own streaks there, and collected
+data such as music, steps and places has milestones too. The longest streak is what counts, so breaking
+one doesn't take anything away.
+
+Nothing is stored about them. They're worked out from the files each time, so days you fill in later
+count, with the right dates. The line under the streak says when there's a new one. The milestones
+are the lists of numbers at the top of `achievements.py`.
+
 ## Activities and goals
 
 Each `## ` heading in `activities.md` is a group on the page, and each `- ` line under it is

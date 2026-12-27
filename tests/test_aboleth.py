@@ -13,6 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from achievements import achievements  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats, period  # noqa: E402
 from store import Conflict, Diary, civil_dawn  # noqa: E402
@@ -324,7 +325,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.diary.save(DAY, self.diary.read(DAY), NOW)["written"], "teatime")
 
 
-class StatsTest(unittest.TestCase):
+class FolderTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -340,6 +341,8 @@ class StatsTest(unittest.TestCase):
     def log(self, day, **changes):
         self.diary.save(date.fromisoformat(day), entry(**changes), NOW)
 
+
+class StatsTest(FolderTest):
     def overview(self, span, day, today="2027-01-03"):
         return self.stats.overview(span, date.fromisoformat(day), date.fromisoformat(today))
 
@@ -429,6 +432,56 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(self.overview("week", "2026-12-28")["written"], 0)
 
 
+class AchievementsTest(FolderTest):
+    def tracks(self, today):
+        return {t["id"]: t for t in achievements(self.stats, date.fromisoformat(today))}
+
+    def test_a_streak_keeps_what_it_earned(self):
+        for n in (*range(1, 9), 10, 11):
+            self.log(f"2026-12-{n:02}", text="two words", rating="10" if n == 4 else "5")
+        streak = self.tracks("2026-12-12")["streak"]
+        self.assertEqual((streak["value"], streak["now"], streak["next"]), (8, 2, 14))
+        self.assertEqual(streak["reached"], [[3, "2026-12-03"], [7, "2026-12-07"]])
+        found = self.tracks("2026-12-13")
+        self.assertEqual(found["streak"]["now"], 0)
+        self.assertEqual(found["written"]["reached"], [[1, "2026-12-01"], [10, "2026-12-11"]])
+        self.assertEqual((found["words"]["value"], found["perfect"]["reached"]), (20, [[1, "2026-12-04"]]))
+        self.log("2026-12-09", text="filled in later")
+        self.assertEqual(self.tracks("2026-12-12")["streak"]["value"], 11)
+
+    def test_a_thousand_days(self):
+        first = date(2024, 1, 1)
+        for n in range(1000):
+            self.put((first + timedelta(days=n)).isoformat(), "entry", "hello\n")
+        last = (first + timedelta(days=999)).isoformat()
+        self.assertEqual(self.tracks(last)["streak"]["reached"][-1], [1000, last])
+
+    def test_goal_streaks_match_the_log(self):
+        (self.root / "activities.md").write_text(
+            "## Goals\n- 📖 read [5 days to 2026-12-05]\n- run\n- old (hidden)\n")
+        self.log("2026-12-05", activities={"goals": ["read"]})
+        self.log("2026-12-06", activities={"goals": ["read", "run"]})
+        self.log("2026-12-07", activities={"goals": ["read"]})
+        found = self.tracks("2026-12-08")
+        self.assertEqual(found["goal read"]["reached"], [[3, "2026-12-03"], [7, "2026-12-07"]])
+        self.assertEqual(found["goal read"]["now"], self.diary.streaks(date(2026, 12, 8))["read"])
+        self.assertEqual((found["goal run"]["value"], found["goal run"]["now"]), (1, 0))
+        self.assertNotIn("goal old", found)
+
+    def test_collected(self):
+        self.put("2026-01-01", "games", "- Chess (40m)\n")
+        self.put("2026-01-02", "games", "- Chess (30m)\n")
+        self.put("2026-01-02", "health", "---\nsteps: 12000\n---\n")
+        self.put("2026-01-09", "health", "---\nsteps: 90000\n---\n")
+        found = self.tracks("2026-01-05")
+        self.assertEqual((found["games"]["value"], found["games"]["reached"]), (1, [[1, "2026-01-02"]]))
+        self.assertEqual(found["best"]["value"], 12000)
+        self.assertNotIn("music", found)
+
+    def test_nothing_there(self):
+        self.assertEqual([t["value"] for t in self.tracks("2026-01-05").values()], [0])
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -497,6 +550,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25")[0], 401)
         self.assertEqual(self.call("/api/overview?span=week&day=2026-12-25", **cookie)[0], 200)
         self.assertEqual(self.call("/api/overview?span=week&day=9999-12-31", **cookie)[0], 400)
+        self.assertEqual(self.call("/api/achievements")[0], 401)
+        self.assertEqual(self.call("/api/achievements", **cookie)[0], 200)
         self.assertEqual(self.call("/../server.py", **cookie)[0], 404)
         self.assertEqual(self.call("/api/entry", entry(day="2026-12-25", text="hi"), **write, **cookie)[0], 200)
         self.assertEqual(self.call("/api/entry", entry(day="2026-12-25", text="x"), **write, **cookie)[0], 409)
