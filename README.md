@@ -74,8 +74,16 @@ still match, and days from before something moved to another group move with it.
 
 Names in `(aka ...)` count as the same person or thing everywhere, so renaming something on the
 page keeps its old name there. `(hidden)` things are off the page but still in the catalogue, the
-magnifying glass on each group, which lists and searches everything in it. All of this can be
+magnifying glass or search box on each group, which lists and searches everything in it. All of this can be
 changed from the page too, with "Edit activities and goals".
+
+`People` and `Games` have sections of their own, apart from the activities, with a search box. It
+finds anyone by any of their names, spelled roughly right, including names in old entries that
+aren't on the list. Picking one of those for today puts them on the list.
+
+People who haven't been picked in about six months (183 days) are put away: off the page, but still
+in the search. Nothing is changed in `activities.md`, and picking them brings them back. Someone new
+to the list gets six months from when they joined it, which is noted in `diary/.aboleth/added.json`.
 
 The group called `Goals` is different: it shows as a daily checklist with streaks. To carry on a
 streak from another app, put its length and the last day it covers after the name:

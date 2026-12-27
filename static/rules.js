@@ -60,4 +60,57 @@ function settle(activities, groups) {
   return settled;
 }
 
-if (typeof module !== "undefined") module.exports = { isCovered, periodOf, runUpTo, settle, shift };
+// People and games have sections and lists of their own. is_list() in store.py is the same.
+const isKind = (group, kind) => group.key === kind || Boolean(group.aliases?.includes(kind));
+const isList = (group) => isKind(group, "people") || isKind(group, "games");
+
+const AWAY_AFTER = 183; // days without being picked before someone is put away
+
+// ---------- finding a name without knowing how it's spelled ----------
+
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const wordsOf = (text) => plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+// How many letters to change, add, drop or swap to get from `typed` to the start of `word`,
+// or to all of it.
+function slips(typed, word) {
+  let [before, row] = [[], Array.from({ length: word.length + 1 }, (_, i) => i)];
+  for (let i = 1; i <= typed.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= word.length; j += 1) {
+      const swapped = i > 1 && j > 1 && typed[i - 1] === word[j - 2] && typed[i - 2] === word[j - 1];
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (typed[i - 1] !== word[j - 1]),
+        swapped ? before[j - 2] + 1 : Infinity);
+    }
+    [before, row] = [row, next];
+  }
+  return { whole: row[word.length], start: Math.min(...row) };
+}
+
+// How well one typed word fits a word of a name: 0 is best, Infinity isn't a match.
+function fit(typed, word) {
+  if (word === typed) return 0;
+  if (word.startsWith(typed)) return 1;
+  if (word.includes(typed)) return 3;
+  const allowed = typed.length < 3 ? 0 : typed.length < 6 ? 1 : 2;
+  const { whole, start } = slips(typed, word);
+  if (whole <= allowed) return 3 + whole;
+  // The start of a longer word is a poorer guess, so it takes more letters, the first one right.
+  return typed.length > 3 && start <= allowed && word[0] === typed[0] ? 5 + start : Infinity;
+}
+
+// How well what was typed fits any of the names something goes by, lower being better.
+function nameFit(typed, names) {
+  const wanted = wordsOf(typed);
+  const whole = plain(typed.trim());
+  return Math.min(...names.map((name) => {
+    if (plain(name) === whole) return -1;
+    if (!wanted.length) return plain(name).includes(whole) ? 1 : Infinity; // an emoji, say
+    const words = wordsOf(name);
+    const fits = wanted.map((word) => Math.min(...words.map((other) => fit(word, other))));
+    // Names with more in them than was asked for come after ones without.
+    return Math.max(...fits) + (words.length > wanted.length ? 0.5 : 0);
+  }));
+}
+
+if (typeof module !== "undefined") module.exports = { isCovered, isList, nameFit, periodOf, runUpTo, settle, shift };

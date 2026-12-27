@@ -1,7 +1,7 @@
 // Run with: node --test tests/*.js
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isCovered, periodOf, runUpTo, settle, shift } = require("../static/rules.js");
+const { isCovered, isList, nameFit, periodOf, runUpTo, settle, shift } = require("../static/rules.js");
 
 const item = (name, aliases = []) => ({ name, aliases });
 const group = (key, items, aliases = []) => ({ key, items, aliases });
@@ -36,4 +36,25 @@ test("weeks start on Monday and can cross into another year", () => {
   assert.deepEqual(range("month", "2028-02-10"), ["2028-02-01", "2028-02-29"]);
   assert.deepEqual(range("month", "2026-12-31"), ["2026-12-01", "2026-12-31"]);
   assert.deepEqual(range("year", "2026-05-05"), ["2026-01-01", "2026-12-31"]);
+});
+
+test("names are found by any of their names, misspelled or not, best first", () => {
+  const people = [["Katherine", "Kit"], ["Kathy"], ["Cathryn"], ["Mark"], ["Mary Ann"], ["Marianne"], ["José"], ["Al"], ["Alan"], ["Li"]];
+  const find = (typed) => people.map((names) => [nameFit(typed, names), names[0]])
+    .filter(([fit]) => fit < Infinity).sort((a, b) => a[0] - b[0]).map(([, name]) => name);
+  assert.deepEqual(find("kit"), ["Katherine"]);
+  assert.deepEqual(find("jose"), ["José"]);
+  assert.deepEqual(find("al"), ["Al", "Alan"]);
+  assert.equal(find("kathryn")[0], "Cathryn");
+  assert.ok(find("katehrine").includes("Katherine"));
+  assert.equal(find("ann mary")[0], "Mary Ann");
+  assert.equal(find("mari")[0], "Marianne");
+  assert.deepEqual(find("l"), ["Li", "Al", "Alan"]);
+  assert.deepEqual(find("zzz"), []);
+});
+
+test("people and games keep their sections when renamed", () => {
+  assert.ok(isList(group("people", [])));
+  assert.ok(isList(group("friends", [], ["people"])));
+  assert.ok(!isList(group("sleep", [])));
 });

@@ -110,8 +110,9 @@ function openMenu(node, subject) {
     choices.push(["Edit", () => openEditor(group, item)]);
   } else {
     const by = (step) => () => editActivities({ op: "move_group", group: group.name, section, item: { by: step } });
-    choices.push(["Move up", by(-1)], ["Move down", by(1)]);
-    choices.push(["Rename or put elsewhere", () => openGroupEditor(group, section)]);
+    const fixed = !section && isList(group); // people and games stay in their own place
+    if (!fixed) choices.push(["Move up", by(-1)], ["Move down", by(1)]);
+    choices.push([fixed ? "Rename" : "Rename or put elsewhere", () => openGroupEditor(group, section)]);
   }
   menu.replaceChildren(...choices.map(([text, action]) => {
     const button = make("button", "", text);

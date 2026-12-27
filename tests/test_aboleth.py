@@ -257,23 +257,61 @@ class StoreTest(unittest.TestCase):
         self.assertIn("fun: [walk]\n", self.path.read_text())
         self.assertNotIn("hobbies", self.path.read_text())
         self.arrange("rename_group", "People", {"name": "Choir"}, section="Band")
-        after = self.arrange("move_group", "People", {"by": 1})  # past Goals, which is always last
-        self.assertEqual([g[0] for g in after], ["Fun", "Goals", "People", "Places"])
-        self.arrange("move_group", "Fun", {"by": -1})  # already first
+        after = self.arrange("move_group", "Places", {"by": -1})
+        self.assertEqual([g[0] for g in after], ["People", "Goals", "Places", "Fun"])
+        self.arrange("move_group", "Places", {"by": -1})  # already first, since people come before activities
+        after = self.arrange("move_group", "Places", {"by": 1})
+        self.assertEqual([g[0] for g in after], ["People", "Goals", "Fun", "Places"])
         after = self.arrange("nest_group", "Fun", {"into": "Places"})
         self.assertEqual(after[-1], ["Places", "home", "Fun/walk", "Fun/chess"])
         self.assertEqual(self.diary.read(DAY)["activities"]["places"], ["walk"])
         after = self.arrange("nest_group", "People", {"into": ""}, section="Choir")
-        self.assertEqual(after[1:3], [["People", "alex"], ["Choir", "sam", "kim"]])
+        self.assertEqual(after[:2], [["People", "alex"], ["Choir", "sam", "kim"]])
         self.assertEqual(self.diary.read(DAY)["activities"], {"choir": ["sam"], "places": ["walk"]})
-        self.assertTrue(self.diary.activities_path.read_text().startswith("# mine\n\n## Goals\n- read\n\n## People\n"))
+        self.assertTrue(self.diary.activities_path.read_text().startswith("# mine\n\n## People\n- alex\n\n## Choir\n"))
         for op, group, item in (("rename_group", "Goals", {"name": "x"}), ("rename_group", "Choir", {"name": "people"}),
                                 ("rename_group", "Choir", {"name": "Rating"}), ("rename_group", "Choir", {"name": " "}),
-                                ("nest_group", "Places", {"into": "People"}), ("nest_group", "Choir", {"into": "Goals"})):
+                                ("nest_group", "Places", {"into": "People"}),
+                                ("nest_group", "People", {"into": "Choir"}), ("nest_group", "Choir", {"into": "Goals"})):
             before = self.diary.activities_path.read_text()
             with self.assertRaises(ValueError):
                 self.arrange(op, group, item)
             self.assertEqual(self.diary.activities_path.read_text(), before)
+
+    def test_what_was_picked(self):
+        self.diary.activities_path.write_text("## Folk (aka People)\n- alex (aka Al)\n- kim\n\n## Games\n- chess\n")
+        for day, people in (("2021/03/01", "[al, Robin]"), ("2021/03/02", "[robin, ROBIN, alex]"), ("2026/12/01", "[Kim]")):
+            folder = self.root / day
+            folder.mkdir(parents=True)
+            (folder / "entry.md").write_text(f"---\npeople: {people}\n---\n")
+        expected = {"alex": {"days": 2, "last": "2021-03-02"}, "ROBIN": {"days": 2, "last": "2021-03-02"},
+                    "kim": {"days": 1, "last": "2026-12-01"}}
+        self.assertEqual(self.diary.catalogues(["folk", "games"]), {"folk": expected, "games": {}})
+        # Changed, new and deleted files are noticed.
+        (self.root / "2021/03/02/entry.md").write_text("---\npeople: [kim]\n---\n")
+        (self.root / "2026/12/01/entry.md").unlink()
+        self.assertEqual(self.diary.catalogue("folk"), {
+            "alex": {"days": 1, "last": "2021-03-01"}, "Robin": {"days": 1, "last": "2021-03-01"},
+            "kim": {"days": 1, "last": "2021-03-02"}})
+
+    def test_when_things_were_added(self):
+        def added(day):
+            group = self.diary.groups()[0]
+            return self.diary.added(group, self.diary.catalogue("people"), date.fromisoformat(day))
+
+        path = self.diary.activities_path
+        path.write_text("## People\n- alex\n- sam\n")
+        self.diary.save(DAY, entry(activities={"people": ["alex"]}), NOW)
+        # Nothing says when sam was added, so it counts from now. alex has been picked, so that counts.
+        self.assertEqual(added("2026-12-27"), {"sam": "2026-12-27"})
+        path.write_text("## People\n- alexandra (aka alex)\n- samuel (aka sam)\n- kim\n")
+        self.assertEqual(added("2027-02-01"), {"samuel": "2026-12-27", "kim": "2027-02-01"})
+        path.write_text("## People\n- samuel\n")
+        added("2027-03-01")
+        path.write_text("## People\n- samuel\n- alexandra\n")  # taken off, then put back
+        self.assertEqual(added("2027-04-01"), {"samuel": "2026-12-27", "alexandra": "2027-04-01"})
+        (self.root / ".aboleth/added.json").write_text("broken")
+        self.assertEqual(added("2027-05-01"), {"samuel": "2027-05-01", "alexandra": "2027-05-01"})
 
     def test_entry_time(self):
         saved = self.diary.save(DAY, entry(text="hi", written="2026-12-25 22:15"), NOW)

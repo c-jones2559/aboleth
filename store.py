@@ -12,6 +12,7 @@ from pathlib import Path
 RESERVED = {"day", "written", "updated", "rating", "song"}
 FALLBACK_DAWN = time(6, 0)
 GOALS = "goals"  # the group in activities.md that is ticked daily and keeps streaks
+LISTS = ("people", "games")  # groups with a section of their own on the page, and a list to search
 
 DEFAULT_ACTIVITIES = """\
 # Activities
@@ -208,6 +209,11 @@ def settler(groups):
     return settle
 
 
+def is_list(group):
+    """Whether a group is the people or the games, whatever it has been renamed to."""
+    return any(key in LISTS for key in (group["key"], *group["aliases"]))
+
+
 def split_blocks(lines, mark):
     """What comes before the first heading, then a block of lines for each heading."""
     blocks = [[]]
@@ -259,6 +265,7 @@ class Diary:
     def __init__(self, root, location=None):
         self.root = Path(root)
         self.location = location
+        self.kept_ticks = {}  # entry.md path -> (what the file looked like, the lists in it)
         self.root.mkdir(parents=True, exist_ok=True)
         self.activities_path = self.root / "activities.md"
         if not self.activities_path.exists():
@@ -535,9 +542,10 @@ class Diary:
                 parts[j], parts[j + step] = parts[j + step], parts[j]
             blocks[i] = join_blocks(parts)
         else:
-            # Goals are always shown last, wherever they are in the file.
+            # Goals, people and games have a place of their own, wherever they are in the file.
+            apart = {GOALS, *(g["key"] for g in self._read_groups(lines) if is_list(g))}
             spots = [n for n, b in enumerate(blocks) if b and b[0].startswith("## ")
-                     and group_key(parse_heading(b[0][3:])[0]) not in (GOALS, "", *RESERVED)]
+                     and group_key(parse_heading(b[0][3:])[0]) not in (*apart, "", *RESERVED)]
             j = spots.index(i) + step if i in spots else -1
             if 0 <= j < len(spots):
                 blocks[i], blocks[spots[j]] = blocks[spots[j]], blocks[i]
@@ -553,6 +561,8 @@ class Diary:
             raise ValueError("Goals can't be mixed with activities.")
         if into and into not in groups:
             raise ValueError("That group no longer exists.")
+        if into and not section and is_list(groups[key]):
+            raise ValueError(f"{groups[key]['name']} has a section of its own, so it can't go inside a group.")
         if into == key or not (into or section):
             return lines
         moving = [item for item in groups[key]["items"] if not section or item["section"] == section]
@@ -655,16 +665,67 @@ class Diary:
                 counts[name] += 1
         return counts
 
-    def catalogue(self, key):
-        """How many days each thing in a group appears on, and the last of them."""
-        settle = settler(self.groups())
-        seen = {}
+    def _all_ticks(self):
+        """(day, {field: names}) for every entry, reading only files that changed since last time."""
+        kept = {}
         for path in sorted(self.root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/entry.md")):
-            fields = split_document(path.read_text(encoding="utf-8"))[0]
-            for name in self._ticks(fields, settle).get(key, []):
-                days = seen.get(name, {"days": 0})["days"] + 1
-                seen[name] = {"days": days, "last": "-".join(path.parts[-4:-1])}
-        return seen
+            try:
+                stat = path.stat()
+                look = stat.st_mtime_ns, stat.st_size
+                if self.kept_ticks.get(path, (None,))[0] == look:
+                    kept[path] = self.kept_ticks[path]
+                    continue
+                fields = split_document(path.read_text(encoding="utf-8", errors="replace"))[0]
+            except FileNotFoundError:
+                continue
+            kept[path] = look, {key: load_list(raw) for key, raw in fields.items() if key and key not in RESERVED}
+        self.kept_ticks = kept
+        return [("-".join(path.parts[-4:-1]), lists) for path, (_, lists) in kept.items()]
+
+    def catalogues(self, keys):
+        """{group: {name: how many days it appears on, and the last of them}}
+
+        Names that aren't on the group's list are in here too, under their latest spelling."""
+        groups = self.groups()
+        settle = settler(groups)
+        listed = {g["key"]: {i["name"] for i in g["items"]} for g in groups}
+        found = {key: {} for key in keys}
+        for day, lists in self._all_ticks():
+            ticks = settle({key: names for key, names in lists.items() if key in settle.keys})
+            for key in keys:
+                names = {(n if n in listed.get(key, ()) else n.casefold()): n for n in ticks.get(key, [])}
+                for spelling, name in names.items():
+                    days = found[key].get(spelling, {"days": 0})["days"] + 1
+                    found[key][spelling] = {"name": name, "days": days, "last": day}
+        return {key: {seen.pop("name"): seen for seen in names.values()} for key, names in found.items()}
+
+    def catalogue(self, key):
+        return self.catalogues([key])[key]
+
+    def added(self, group, seen, today):
+        """{name: day} for what joined a group's list after we began keeping track.
+
+        activities.md doesn't say when something was added, and the page needs to know so that it
+        doesn't put someone new away as not picked for months. What was already there when we began
+        counts as added that day if it has never been picked, and long ago if it has."""
+        path = self.root / ".aboleth" / "added.json"
+        try:
+            notes = json.loads(path.read_text(encoding="utf-8"))
+            before = notes.get(group["key"])
+        except (FileNotFoundError, ValueError, AttributeError):
+            notes, before = {}, None
+        dates = {}
+        for item in group["items"]:
+            name = item["name"]
+            known = [before[n] for n in (name, *item["aliases"]) if n in before] if before is not None else []
+            new = today.isoformat() if before is not None or name not in seen else ""
+            dates[name] = min(known, default=new)
+        if dates != before:
+            try:
+                self._write(path, json.dumps({**notes, group["key"]: dates}, ensure_ascii=False, indent=1) + "\n")
+            except OSError as error:
+                print(f"couldn't note when things were added: {error}", flush=True)
+        return {name: day for name, day in dates.items() if day}
 
     # entries
 

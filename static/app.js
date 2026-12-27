@@ -44,6 +44,8 @@ const drafts = recallDays("draft-"); // day -> entry with changes the server has
 const copies = recallDays("copy-"); // day -> entry as the server last had it
 let server = recall("server", null); // {calendar, slept, dawn, from, to, streaks} from the last contact
 let groups = recall("groups", []); // [{name, key, aliases: [old key], sections: [name], items: [{icon, name, aliases, hidden, section}]}]
+let seen = recall("seen", {}); // {"people" or "games" group: {name: {days, last}}}, names not on the list included
+let added = recall("added", {}); // {the same groups: {name: the day it joined the list}}
 let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
 let joined = recall("joined", []); // days where two versions were joined, until it's been seen
@@ -284,6 +286,10 @@ async function fetchMonth() {
   groups = month.groups;
   for (const change of additions) addHere(change);
   remember("groups", groups);
+  const seenChanged = JSON.stringify([seen, added]) !== JSON.stringify([month.seen, month.added]);
+  ({ seen, added } = month);
+  remember("seen", seen);
+  remember("added", added);
   dropFacts((day) => day < month.from);
   for (const [day, files] of Object.entries(month.facts)) storeFacts(day, files);
   const found = new Map(month.entries.map((e) => [e.day, e]));
@@ -291,7 +297,7 @@ async function fetchMonth() {
   for (const day of [...copies.keys()]) if (!found.has(day) && !drafts.has(day) && day <= month.to) dropCopy(day);
   for (const [day, copy] of found) if (!drafts.has(day)) storeCopy(copy);
   if (listsChanged) settleAll();
-  return listsChanged;
+  return listsChanged || seenChanged;
 }
 
 function showStatus() {
@@ -547,13 +553,45 @@ function drawing(viewBox, ...paths) {
 // A group or a section inside one, as a single string.
 const placeOf = (group, section = "") => (section ? `${group.key}/${section}` : group.key);
 
+// A function that says when something in a group was picked, under any of its names:
+// {days, last}, or null if it never was.
+function pickedIn(group) {
+  const table = new Map(Object.entries(seen[group.key] || {}).map(([name, when]) => [name.toLowerCase(), when]));
+  return (item) => {
+    const names = new Set([item.name, ...item.aliases].map((name) => name.toLowerCase()));
+    const found = [...names].map((name) => table.get(name)).filter(Boolean);
+    if (!found.length) return null;
+    return {
+      days: found.reduce((sum, { days }) => sum + days, 0),
+      last: found.map(({ last }) => last).sort().at(-1),
+    };
+  };
+}
+
+// People who haven't been picked in about six months, and didn't join the list since. They're
+// worked out each time, so picking one brings them straight back.
+function peopleAway(group) {
+  if (!isKind(group, "people")) return new Set();
+  const since = shift(now.day, -AWAY_AFTER);
+  const picked = new Set(); // on this device, which the server may not have heard about
+  for (const [day, copy] of [...copies, ...drafts]) {
+    if (day >= since) for (const name of copy.activities[group.key] || []) picked.add(name);
+  }
+  const when = pickedIn(group);
+  return new Set(group.items.filter((item) => {
+    const latest = [when(item)?.last, added[group.key]?.[item.name]].filter(Boolean).sort().at(-1);
+    return latest && latest < since && !picked.has(item.name);
+  }));
+}
+
 function renderGroups() {
   if (isDragging()) return; // drawn again when it's dropped
   const box = $("groups");
   box.replaceChildren();
   $("main").classList.toggle("editing", editing);
   $("edit").textContent = editing ? "Done" : "Edit activities and goals";
-  for (const group of groups) if (group.key !== GOALS) box.append(groupCard(group));
+  $("lists").replaceChildren(...groups.filter(isList).map(groupCard));
+  for (const group of groups) if (group.key !== GOALS && !isList(group)) box.append(groupCard(group));
   if (editing) {
     if (adding === "") box.append(adder("New group name", (name) => ({ op: "add_group", group: name })));
     else box.append(plainButton("Add a group", () => showAdder("")));
@@ -568,12 +606,12 @@ function plainButton(text, action) {
   return button;
 }
 
-// What to show: hidden things only when editing or ticked, plus names on this entry
-// that have since been taken off the list.
-function shownItems(group, section) {
+// What to show: hidden things and people put away only when editing or ticked, plus names on
+// this entry that aren't on the list.
+function shownItems(group, section, away) {
   const chosen = entry.activities[group.key] || [];
   const items = group.items.filter((item) => item.section === section
-    && (editing || !item.hidden || chosen.includes(item.name)));
+    && (editing || !(item.hidden || away.has(item)) || chosen.includes(item.name)));
   if (section || editing) return items;
   const known = new Set(group.items.map((item) => item.name));
   return [...items, ...chosen.filter((name) => !known.has(name)).map((name) => ({ icon: "", name }))];
@@ -583,17 +621,20 @@ function groupCard(group) {
   const card = make("section", "group");
   card.dataset.key = group.key;
   const buttons = [];
-  if (group.items.length) {
+  const away = peopleAway(group);
+  if (group.items.length && !isList(group)) {
     const find = make("button", "round");
     find.append(drawing("0 0 20 20", "M9 3.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11M13 13l4 4"));
     find.setAttribute("aria-label", `${group.name} catalogue`);
     find.onclick = () => openCatalogue(group.key);
     buttons.push(find);
   }
-  if (!foldable(card, "h2", group, "", buttons)) return card;
+  const unfolded = foldable(card, "h2", group, "", buttons, away);
+  if (isList(group)) card.firstElementChild.after(searchButton(group));
+  if (!unfolded) return card;
   for (const section of group.sections) {
     const part = make("div", "section");
-    foldable(part, "h3", group, section, []);
+    foldable(part, "h3", group, section, [], away);
     card.append(part);
   }
   if (editing && group.key !== GOALS) {
@@ -607,13 +648,21 @@ function groupCard(group) {
   return card;
 }
 
+// Looks like a search box, and opens the list with the real one.
+function searchButton(group) {
+  const button = make("button", "find");
+  button.append(drawing("0 0 20 20", "M9 3.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11M13 13l4 4"), `Search all ${group.name.toLowerCase()}`);
+  button.onclick = () => openCatalogue(group.key);
+  return button;
+}
+
 // Fills `box` with a heading, its buttons and its items. Returns whether it's unfolded.
-function foldable(box, level, group, section, buttons) {
+function foldable(box, level, group, section, buttons, away) {
   const place = placeOf(group, section);
   const name = section || group.name;
   const isGoals = group.key === GOALS;
   const unfolded = editing || adding === place || !folded.has(place);
-  const items = shownItems(group, section);
+  const items = shownItems(group, section, away);
   box.classList.add("region");
   box.region = { group, section };
   const title = make(level, "", name);
@@ -649,7 +698,11 @@ function foldable(box, level, group, section, buttons) {
   if (adding === place) box.append(adder(`Add to ${name}`, (label) => ({ op: "add", group: group.name, section, label })));
   if (isGoals && !items.length) box.append(make("p", "hint", "Tap + to add something you want to do every day."));
   const list = make("div", isGoals ? "list" : "list items");
-  for (const item of items) list.append(isGoals ? goalButton(group, item) : activityButton(group, item));
+  for (const item of items) {
+    const button = isGoals ? goalButton(group, item) : activityButton(group, item);
+    if (away.has(item)) button.classList.add("off");
+    list.append(button);
+  }
   box.append(list);
   if (editing && section && !items.length) {
     box.append(plainButton("Remove group", () => editActivities({ op: "remove_section", group: group.name, section })));
@@ -741,25 +794,31 @@ function tappable(button, group, item, after) {
 
 // ---------- the catalogue: everything in a group, hidden or not ----------
 
-let browsing = null; // {key, seen: {name: {days, last}}}
+let browsing = null; // the key of the group on show
 
 async function openCatalogue(key) {
-  browsing = { key, seen: {} };
-  const mine = browsing;
+  browsing = key;
   $("search").value = "";
   renderCatalogue();
   $("catalogue").showModal();
+  $("catalogue").scrollTop = 0;
   await sync();
-  const seen = await api(`/api/catalogue?group=${encodeURIComponent(key)}`).catch(() => null);
-  if (browsing !== mine || !seen) return;
-  mine.seen = seen;
-  renderCatalogue();
+  const latest = await api(`/api/catalogue?group=${encodeURIComponent(key)}`).catch(() => null);
+  if (!latest) return;
+  const news = JSON.stringify(seen[key]) !== JSON.stringify(latest);
+  seen[key] = latest;
+  if (news && browsing === key && $("catalogue").open) renderCatalogue();
 }
 
-const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// Names from entries that aren't on a group's list, most often picked first.
+function unlisted(group) {
+  return Object.entries(seen[group.key] || {}).filter(([name]) => !resolve(group, name))
+    .sort(([, a], [, b]) => b.days - a.days)
+    .map(([name]) => ({ icon: "", name, aliases: [], hidden: false, unlisted: true }));
+}
 
 function renderCatalogue() {
-  const group = groups.find((g) => g.key === browsing.key);
+  const group = groups.find((g) => g.key === browsing);
   if (!group) return $("catalogue").close();
   $("catalogue-title").textContent = group.name;
   $("search").placeholder = `Search or add to ${group.name}`;
@@ -767,8 +826,10 @@ function renderCatalogue() {
   const typed = $("search").value.trim();
   const box = $("found");
   box.replaceChildren();
-  const matches = group.items.filter((item) => [item.name, ...item.aliases].some((n) => plain(n).includes(plain(typed))));
-  if (typed && !resolve(group, typed)) {
+  const away = peopleAway(group);
+  const others = unlisted(group);
+  const when = pickedIn(group);
+  if (typed && !resolve(group, typed) && !others.some(({ name }) => name.toLowerCase() === typed.toLowerCase())) {
     box.append(plainButton(`Add “${typed}”`, async () => {
       if (await editActivities({ op: "add", group: group.name, label: typed })) {
         $("search").value = "";
@@ -776,33 +837,50 @@ function renderCatalogue() {
       }
     }));
   }
-  for (const section of ["", ...group.sections]) {
-    const items = matches.filter((item) => item.section === section);
-    if (!items.length) continue;
-    if (section) box.append(make("h3", "", section));
-    for (const item of items) box.append(catalogueRow(group, item));
+  if (typed) {
+    const matches = [...group.items, ...others]
+      .map((item) => ({ item, fit: nameFit(typed, [item.name, ...item.aliases]), days: when(item)?.days || 0 }))
+      .filter((match) => match.fit < Infinity)
+      .sort((a, b) => a.fit - b.fit || b.days - a.days);
+    for (const { item } of matches) box.append(catalogueRow(group, item, away, when(item)));
+    return;
   }
+  const part = (title, items) => {
+    if (title && items.length) box.append(make("h3", "", title));
+    for (const item of items) box.append(catalogueRow(group, item, away, when(item)));
+  };
+  for (const section of ["", ...group.sections]) part(section, group.items.filter((item) => item.section === section));
+  part("In your entries, but not on this list", others);
 }
 
-function catalogueRow(group, item) {
+function catalogueRow(group, item, away, picked) {
   const row = make("div", "row");
   const button = make("button", "goal");
   const words = make("span", "words");
-  const seen = browsing.seen[item.name];
   const facts = [
     item.aliases.length && `also ${item.aliases.join(", ")}`,
-    item.hidden && "hidden",
-    seen && `${seen.days} ${seen.days === 1 ? "day" : "days"}, last ${format(seen.last, { day: "numeric", month: "short", year: "numeric" })}`,
+    item.hidden ? "hidden" : away.has(item) && "put away",
+    picked && `${count(picked.days, "day")}, last ${format(picked.last, { day: "numeric", month: "short", year: "numeric" })}`,
   ].filter(Boolean);
   words.append(make("span", "", item.name), make("span", "small", facts.join(" · ")));
   const tick = make("span", "tick");
   tick.append(drawing("0 0 20 20", "M5 10.5 8.5 14 15 6.5"));
   button.append(tick, make("span", "icon", item.icon), words);
   button.setAttribute("aria-pressed", String(isTicked(group, item)));
-  button.onclick = () => {
-    button.setAttribute("aria-pressed", String(toggle(group.key, item.name)));
+  button.onclick = async () => {
+    const on = toggle(group.key, item.name);
+    button.setAttribute("aria-pressed", String(on));
     renderGroups();
+    // Someone who's around again belongs on the list, so they're there to tap next time.
+    if (on && item.unlisted && entry.day === now.day) await addToList();
   };
+  const addToList = () => editActivities({ op: "add", group: group.name, label: item.name }, false);
+  if (item.unlisted) {
+    const add = plainButton("Add", addToList);
+    add.setAttribute("aria-label", `Add ${item.name} to the list`);
+    row.append(button, add);
+    return row;
+  }
   const edit = plainButton("Edit", () => openEditor(group, item));
   edit.setAttribute("aria-label", `Edit ${item.name}`);
   row.append(button, edit);
@@ -922,14 +1000,14 @@ function adder(label, changeFor) {
 }
 
 // Returns whether it worked, and puts any problem in the status line.
-async function editActivities(change) {
-  const problem = await tryEdit(change);
+async function editActivities(change, tick = true) {
+  const problem = await tryEdit(change, tick);
   if (problem) setStatus(problem);
   return !problem;
 }
 
-// Returns what went wrong, if anything.
-async function tryEdit(change) {
+// Returns what went wrong, if anything. Adding something ticks it too, unless `tick` is false.
+async function tryEdit(change, tick = true) {
   const before = new Set(groups.find((g) => g.name === change.group)?.items.map((i) => i.name));
   try {
     groups = await api("/api/activities", change);
@@ -948,10 +1026,14 @@ async function tryEdit(change) {
   adding = null;
   settleAll();
   const group = groups.find((g) => g.name === change.group);
-  if (change.op === "add" && !editing && group.key !== GOALS) {
-    // Adding something while writing means it happened today, so tick it too.
+  if (change.op === "add" && group.key !== GOALS) {
     const item = group.items.find((i) => !before.has(i.name)) || resolve(group, change.label);
-    if (item && !isTicked(group, item)) toggle(group.key, item.name);
+    if (item && isList(group)) {
+      added[group.key] = { ...added[group.key], [item.name]: now.day }; // so it isn't put away as old
+      remember("added", added);
+    }
+    // Adding something while writing means it happened today, so tick it too.
+    if (item && tick && !editing && !isTicked(group, item)) toggle(group.key, item.name);
   }
   if (entry.day >= server.from) streaks = countStreaks(entry.day);
   renderGroups();
@@ -1000,7 +1082,13 @@ $("written").onclick = () => {
     $("written").showPicker();
   } catch { /* older browsers open it themselves */ }
 };
-$("search").oninput = renderCatalogue;
+$("search").oninput = () => {
+  renderCatalogue();
+  $("catalogue").scrollTop = 0;
+};
+$("search").onkeydown = (event) => {
+  if (event.key === "Enter") $("search").blur(); // puts the keyboard away
+};
 for (const button of document.querySelectorAll("[data-close]")) button.onclick = () => button.closest("dialog").close();
 $("song").oninput = () => {
   entry.song = $("song").value;
