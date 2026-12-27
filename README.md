@@ -140,6 +140,13 @@ Clearing Safari's website data or deleting the home screen icon also deletes any
 A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays
 on the previous day until you tap "I've slept".
 
+## On this day
+
+When today is open on Log and you wrote something on the same date in earlier years, there's a line
+for each year above the entry. Swipe sideways for more, and tap one to open that day. They're kept
+on the device a week ahead, so they show without a signal too, but opening the whole day needs one.
+29 February only comes up on 29 February.
+
 ## Data collected for you
 
 Every ten minutes aboleth fills in files next to `entry.md`, following the same day rule:

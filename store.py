@@ -11,6 +11,7 @@ from pathlib import Path
 
 RESERVED = {"day", "written", "updated", "rating", "song"}
 FALLBACK_DAWN = time(6, 0)
+MEMORY_LENGTH = 200  # letters of an old entry shown on its anniversary, more than a line holds
 GOALS = "goals"  # the group in activities.md that is ticked daily and keeps streaks
 LISTS = ("people", "games")  # groups with a section of their own on the page, and a list to search
 
@@ -750,6 +751,22 @@ class Diary:
             "text": body,
             "activities": self._ticks(fields, settler(self.groups())),
         }
+
+    def memories(self, day):
+        """What was written on this date in earlier years, latest first: [{day, rating, text}].
+
+        The text is cut short. With none, it's what was ticked, or else the song."""
+        found = []
+        for path in sorted(self.root.glob(f"[0-9][0-9][0-9][0-9]/{day:%m/%d}/entry.md"), reverse=True):
+            year = int(path.parts[-4])
+            if not 0 < year < day.year:
+                continue
+            entry = self.read(day.replace(year=year))
+            ticked = [name for names in entry["activities"].values() for name in names]
+            text = " ".join(entry["text"].split()) or ", ".join(ticked) or entry["song"]
+            if text or entry["rating"]:
+                found.append({"day": entry["day"], "rating": entry["rating"], "text": text[:MEMORY_LENGTH]})
+        return found
 
     def save(self, day, entry, moment):
         path = self.folder(day) / "entry.md"
