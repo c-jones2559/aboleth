@@ -71,6 +71,7 @@ def ask_claude(instructions, material, shape, model):
         "--output-format", "json", "--json-schema", json.dumps(shape), "--system-prompt", instructions,
     ]
     env = {name: value for name, value in os.environ.items() if name not in SIGN_INS}
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"  # no usage figures or error reports
     with tempfile.TemporaryDirectory() as empty:
         try:
             done = subprocess.run(command, input=material, capture_output=True, text=True, encoding="utf-8",
