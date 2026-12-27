@@ -13,4 +13,5 @@ services:
       ABOLETH_LON: "${ABOLETH_LON:-}"
       STEAM_KEY: "${STEAM_KEY:-}"
       STEAM_ID: "${STEAM_ID:-}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
       ABOLETH_PHONE_KEY: "${ABOLETH_PHONE_KEY:-}"

@@ -186,6 +186,57 @@ class CollectTest(unittest.TestCase):
         self.assertIn("- Game a (25m, between about 12:10 and 12:40)", page)
         self.assertIn("- Game b (30m,", page)
 
+    def test_github(self):
+        def commit(sha, when, message, parents=1, author="sam"):
+            return {"sha": sha, "parents": [{}] * parents, "author": author and {"login": author},
+                    "commit": {"message": message, "author": {"date": when}}}
+
+        first = commit("1", "2026-07-15T13:00:00Z", "Add a page\n\nDetails")
+        replies = {
+            "/user": {"login": "sam", "id": 7},
+            "/user/repos": [
+                {"full_name": "sam/diary", "name": "diary", "pushed_at": "a", "owner": {"login": "sam"},
+                 "fork": False},
+                {"full_name": "band/site", "name": "site", "pushed_at": "a", "owner": {"login": "band"},
+                 "fork": True},
+                {"full_name": "sam/empty", "name": "empty", "pushed_at": None, "owner": {"login": "sam"},
+                 "fork": False}],
+            "/repos/sam/diary/branches": [{"commit": {"sha": "1"}}],
+            "/repos/band/site/branches": [{"commit": {"sha": "9"}}],
+            "/repos/sam/diary/commits": [first],
+            "/repos/band/site/commits": [
+                commit("9", "2026-07-16T02:00:00Z", "Fix"),
+                commit("8", "2026-07-16T02:00:00Z", "By someone else", author="alex"),
+                commit("7", "2026-07-16T02:00:00Z", "By nobody known", author=None)],
+        }
+        asked = []
+
+        def fetch(url, params, headers=()):
+            asked.append(url)
+            self.assertEqual(dict(headers)["Authorization"], "Bearer t")
+            return replies[url.removeprefix("https://api.github.com")]
+
+        with mock.patch("collect.fetch_json", fetch):
+            collector = self.make(GITHUB_TOKEN="t")
+            self.assertEqual(collector.run()["GitHub"], "working")
+            self.assertTrue(self.file(15, "github").endswith(
+                "commits: 2\n---\n\n- 14:00 diary: Add a page\n- 03:00 band/site: Fix\n"))
+            asked.clear()
+            collector.run()
+            self.assertEqual(len(asked), 2)  # nothing was pushed, so nothing more to ask
+
+            # A later push with an old commit, a rebased copy and a merge.
+            replies["/user/repos"][0]["pushed_at"] = "b"
+            replies["/repos/sam/diary/branches"] = [{"commit": {"sha": "4"}}]
+            replies["/repos/sam/diary/commits"] = [
+                commit("4", "2026-07-16T10:00:00Z", "Merge", 2),
+                commit("3", "2026-07-15T13:00:00Z", "Add a page"),
+                commit("2", "2026-07-02T10:00:00Z", "Old work"), first]
+            collector.run()
+        self.assertIn("commits: 2\n", self.file(15, "github"))
+        self.assertIn("- 11:00 diary: Old work", self.file(2, "github"))
+        self.assertIsNone(self.file(16, "github"))
+
     def test_weather(self):
         self.diary.location = (51.5, -0.1)
         day = {"weather_code": 61, "temperature_2m_max": 20.5, "temperature_2m_min": 11,
