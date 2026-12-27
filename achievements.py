@@ -117,7 +117,7 @@ def achievements(stats, today):
     minutes = {"games": 0, "watching": 0}
     recorded = recorded_days(diary.root, today)
     for day in sorted(recorded | covered.keys()):
-        found = stats._day(day) if day in recorded else {}
+        found = stats.day(day) if day in recorded else {}
         ticks = settle({k: v for k, v in found.get("ticked", {}).items() if k in settle.keys})
         if found.get("filled") or any(ticks.values()):
             tracks["streak"].add(day)

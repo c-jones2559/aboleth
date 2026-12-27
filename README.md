@@ -45,17 +45,27 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
-## The three tabs
+## The four tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
 then sleep, weather, calendar, places, music, films, games and anything else collected for it. Any other
 `.md` file you put in a day's folder shows up there too.
 
-**Overview** counts up a week, month or year: ratings, days written, goals, how often each person,
-game, place and activity came up, sleep, steps, music and the rest. Weeks start on Monday. It's worked out
-from the files each time, so days you fill in later count. "Out of" counts start from your first
-entry, and leave out today until you've written something. Offline, it shows the current week, month
-and year as they were when last opened with a connection.
+**Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
+hardest days, goals, sleep, steps, places, music and the rest. People, games and activities are
+bubbles, bigger for more days, and greener or redder when those days were rated above or below the
+average. They stay grey with fewer than three rated days. Weeks start on Monday. It's worked out from
+the files each time, so days you fill in later count. "Out of" counts start from your first entry, and
+leave out today until you've written something.
+
+**Trends** looks for what goes with better and worse days, what turns up together, and what changes with
+the weather, sleep, steps and the calendar. Each day is compared with others in the same month, so a
+good or bad year doesn't make everything in it look good or bad. Something needs at least 15 days, and
+only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
+causes. The sums are in `trends.py`.
+
+Offline, both show what they did when last opened with a connection: the current week, month and year,
+and the last trends you looked at.
 
 ## Achievements
 

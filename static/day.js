@@ -410,7 +410,7 @@ async function fetchFacts(day) {
 }
 
 const scrolls = {};
-const scrollKey = (name) => (name === "overview" ? rangeKey() : entry?.day);
+const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendRange }[name] || (() => entry?.day))();
 
 function showTab(name) {
   const before = [...$("tabs").children].find((button) => button.hasAttribute("aria-current")).dataset.tab;
@@ -419,12 +419,14 @@ function showTab(name) {
   scrolls[before] = [scrollKey(before), window.scrollY];
   $("day").hidden = name !== "day";
   $("overview").hidden = name !== "overview";
+  $("trends").hidden = name !== "trends";
   $("main").hidden = name !== "log";
   for (const button of $("tabs").children) {
     if (button.dataset.tab === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
   if (name === "overview") enterOverview();
+  else if (name === "trends") enterTrends();
   else {
     renderHead();
     renderDay();
