@@ -40,6 +40,7 @@ MONTHS_AT_ONCE = 12  # how much of the location history to look through on each 
 FILE_PAGES = 50  # how much of Nextcloud's file history to read on each check, 200 changes to a page
 FILE_LINES = 20  # past this many in a day, files are counted by folder instead
 UNNAMED = "Unnamed place"
+NOT_SPENDING = ["savings"]  # Monzo categories that are left out. Changing this corrects the days already saved
 RECENT_EVENTS = 31 * 86400  # how far back a changed calendar is looked at straight away
 SAME_TASK = 600  # seconds between two apps noting that the same thing was finished
 LOCKED_OUT = 6 * 3600  # how long to leave Nextcloud alone after it refuses the password
@@ -1183,6 +1184,9 @@ class Collector:
             for day, data in (weather or {}).items():
                 noon = self.midnight(date.fromisoformat(day)) + 43200
                 self._add(db, "weather", day, noon, noon, data)
+            if self._note(db, "not spending") != NOT_SPENDING:  # write every day again from our own copy
+                db.execute("DELETE FROM notes WHERE name = 'from spending'")
+                self._set_note(db, "not spending", NOT_SPENDING)
             db.commit()
             for name, collect in (("sleep", self._sleep), ("health", self._health), ("heart", self._heart),
                                   ("music", self._music), ("watching", self._watching),
@@ -1675,7 +1679,8 @@ class Collector:
 
     def _spending(self, db, since):
         pages = {}
-        for day, rows in self._by_day(self._events(db, "monzo", since)).items():
+        payments = [row for row in self._events(db, "monzo", since) if row[2]["category"] not in NOT_SPENDING]
+        for day, rows in self._by_day(payments).items():
             total = sum(data["pence"] for _, _, data in rows)
             pages[day] = document(
                 {"day": day.isoformat(), "source": "Monzo", "spent_gbp": Decimal(total).scaleb(-2)},

@@ -323,7 +323,7 @@ same numbers as `user` in `compose.yaml`.
 
 A payment counts on the day it was made, following the same day rule, and refunds are taken off the day
 they arrive. Left out: declined payments, money coming in, moving money to pots or between your own Monzo
-accounts, the other person's spending on a joint account, accounts that aren't in pounds, and anything
+accounts, anything in Monzo's Savings category, the other person's spending on a joint account, accounts that aren't in pounds, and anything
 Monzo leaves out of its own spending totals. The last two weeks are looked at every ten minutes and the
 last three months once a day, so changing a category in Monzo changes it here.
 
