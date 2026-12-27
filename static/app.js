@@ -43,7 +43,7 @@ function recallDays(kind) {
 const drafts = recallDays("draft-"); // day -> entry with changes the server hasn't confirmed
 const copies = recallDays("copy-"); // day -> entry as the server last had it
 let server = recall("server", null); // {calendar, slept, dawn, from, to, streaks} from the last contact
-let groups = recall("groups", []); // [{name, key, sections: [name], items: [{icon, name, aliases, hidden, section}]}]
+let groups = recall("groups", []); // [{name, key, aliases: [old key], sections: [name], items: [{icon, name, aliases, hidden, section}]}]
 let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
 let joined = recall("joined", []); // days where two versions were joined, until it's been seen
@@ -151,12 +151,14 @@ let syncing = null; // the sync in progress, if any
 let again = false; // something changed during it
 let syncTimer = 0;
 let retryDelay = 0;
+let oldDaySent = false; // a day from before the month kept here was changed
 
 function changed() {
   // Stamped here, since the server may not hear about it for days.
   entry.written ||= stamp(new Date());
   storeDraft(entry);
   problem = "";
+  renderStreak();
   clearTimeout(syncTimer);
   syncTimer = setTimeout(sync, offline ? retryDelay || 800 : 800);
   showStatus();
@@ -196,6 +198,12 @@ async function sendAll() {
     const days = [...drafts.keys()].sort((a, b) => (b === entry?.day) - (a === entry?.day) || (a < b ? -1 : 1));
     for (const day of days) if (drafts.has(day)) await attempt(() => sendDraft(drafts.get(day)));
     retryDelay = 0;
+    if (oldDaySent) {
+      // Streaks here are counted from a month ago, and what they started from has changed.
+      oldDaySent = false;
+      await attempt(fetchMonth);
+      updateStreaks();
+    }
   } catch {
     if (!offline) return; // signed out, on the way to the login page
     retryDelay = Math.min((retryDelay || 2000) * 2, 60000);
@@ -222,6 +230,7 @@ async function sendDraft(draft) {
     storeDraft(draft);
     try {
       const saved = await api("/api/entry", sent);
+      if (server?.from && saved.day < server.from) oldDaySent = true;
       storeCopy(saved);
       draft.version = saved.version;
       draft.tried = [];
@@ -275,6 +284,7 @@ async function fetchMonth() {
   // A day with a draft keeps the copy the draft was based on, which joining needs.
   for (const day of [...copies.keys()]) if (!found.has(day) && !drafts.has(day) && day <= month.to) dropCopy(day);
   for (const [day, copy] of found) if (!drafts.has(day)) storeCopy(copy);
+  if (listsChanged) settleAll();
   return listsChanged;
 }
 
@@ -294,6 +304,7 @@ function showStatus() {
 async function open(day) {
   const mine = ++loadCount;
   retry = () => open(day);
+  if (placing) stopPlacing();
   sync();
   const here = drafts.get(day) || structuredClone(copies.get(day));
   if (here) show(here);
@@ -319,6 +330,7 @@ async function open(day) {
 
 function show(next, couldNotFetch = false) {
   entry = next;
+  entry.activities = settle(entry.activities, groups);
   unknown = couldNotFetch;
   render();
   showStatus();
@@ -374,33 +386,57 @@ async function refresh() {
   const latest = copies.get(entry.day) || blank(entry.day);
   if (!drafts.has(entry.day) && fetched && latest.version !== entry.version) show(structuredClone(latest));
   else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
+  updateStreaks();
   showStatus();
 }
+
+const onDevice = (day) => drafts.get(day) || copies.get(day);
 
 // Streaks for any day in the month kept here, counting days that haven't been sent yet.
 function countStreaks(day) {
   if (!server?.from || day < server.from) return {};
   const group = groups.find((g) => g.key === GOALS);
-  const counts = {};
-  for (const goal of group?.items || []) {
-    let count = server.streaks[goal.name] || 0;
-    const [, length, until] = goal.carried?.match(/^(\d+) days to (.+)$/) || [];
-    for (let d = server.from; d < day; d = shift(d, 1)) {
-      const carried = until && d <= until ? length - (asDate(until) - asDate(d)) / 86400000 : 0;
-      const ticked = (drafts.get(d) || copies.get(d))?.activities[GOALS] || [];
-      if (carried > 0) count = carried;
-      else count = ticked.some((name) => resolve(group, name) === goal) ? count + 1 : 0;
-    }
-    counts[goal.name] = count;
+  return Object.fromEntries((group?.items || []).map((goal) => [goal.name, runUpTo(day, {
+    from: server.from,
+    start: server.streaks[goal.name] || 0,
+    carried: goal.carried,
+    done: (d) => (onDevice(d)?.activities[GOALS] || []).some((name) => resolve(group, name) === goal),
+  })]));
+}
+
+// After something changed on days other than the one on screen.
+function updateStreaks() {
+  renderStreak();
+  if (entry.day < server.from) return;
+  const counted = countStreaks(entry.day);
+  if (JSON.stringify(counted) === JSON.stringify(streaks)) return;
+  streaks = counted;
+  if (adding === null) renderGroups();
+}
+
+// Days in a row with anything written. Until something is written today, it's the run up to yesterday.
+function renderStreak() {
+  $("streak").hidden = !server?.from;
+  if (!server?.from) return;
+  const wrote = (d) => content(onDevice(d) || blank(d)) !== content(blank(d));
+  const today = wrote(now.day);
+  const days = runUpTo(now.day, { from: server.from, start: server.streaks[""] || 0, done: wrote }) + (today ? 1 : 0);
+  $("streak-days").textContent = days;
+  $("streak-words").textContent = days === 1 ? "day in a row" : "days in a row";
+  $("streak-hint").textContent = today ? "" : `Write something today to ${days ? "keep it going" : "start"}`;
+  $("streak").classList.toggle("waiting", !today);
+}
+
+// Lists can change under entries already on this device.
+function settleAll() {
+  for (const e of new Set([entry, ...drafts.values(), ...copies.values()])) {
+    if (e) e.activities = settle(e.activities, groups);
   }
-  return counts;
 }
 
 // ---------- drawing ----------
 
-const asDate = (day) => new Date(`${day}T12:00:00Z`);
 const format = (day, options) => asDate(day).toLocaleDateString("en-GB", { timeZone: "UTC", ...options });
-const shift = (day, by) => new Date(asDate(day).getTime() + by * 86400000).toISOString().slice(0, 10);
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -428,6 +464,7 @@ function render() {
   else streaks = {};
   renderGroups();
   renderNotices();
+  renderStreak();
 }
 
 function renderNotices() {
@@ -485,6 +522,7 @@ function drawing(viewBox, ...paths) {
 const placeOf = (group, section = "") => (section ? `${group.key}/${section}` : group.key);
 
 function renderGroups() {
+  if (isDragging()) return; // drawn again when it's dropped
   const box = $("groups");
   box.replaceChildren();
   $("main").classList.toggle("editing", editing);
@@ -494,7 +532,7 @@ function renderGroups() {
     if (adding === "") box.append(adder("New group name", (name) => ({ op: "add_group", group: name })));
     else box.append(plainButton("Add a group", () => showAdder("")));
   }
-  const goals = groups.find((g) => g.key === GOALS) || { name: "Goals", key: GOALS, sections: [], items: [] };
+  const goals = groups.find((g) => g.key === GOALS) || { name: "Goals", key: GOALS, aliases: [], sections: [], items: [] };
   $("goals").replaceChildren(groupCard(goals));
 }
 
@@ -547,8 +585,11 @@ function groupCard(group) {
 function foldable(box, level, group, section, buttons) {
   const place = placeOf(group, section);
   const name = section || group.name;
+  const isGoals = group.key === GOALS;
   const unfolded = editing || adding === place || !folded.has(place);
   const items = shownItems(group, section);
+  box.classList.add("region");
+  box.region = { group, section };
   const title = make(level, "", name);
   const tally = make("span", "tally");
   const count = () => {
@@ -556,7 +597,7 @@ function foldable(box, level, group, section, buttons) {
     // A group's own count takes in its sections, since folding it hides them too.
     const names = section ? group.items.filter((i) => i.section === section).map((i) => i.name) : chosen;
     const ticked = names.filter((n) => chosen.includes(n)).length;
-    if (group.key === GOALS) tally.textContent = items.length ? `${ticked}/${items.length}` : "";
+    if (isGoals) tally.textContent = items.length ? `${ticked}/${items.length}` : "";
     else tally.textContent = ticked || "";
   };
   counters.set(tally, count);
@@ -567,15 +608,23 @@ function foldable(box, level, group, section, buttons) {
   add.onclick = () => showAdder(place);
   const head = make("div", "head");
   head.append(title, ...buttons, add);
+  if (!isGoals) title.subject = { group, section };
   if (!editing) head.append(foldButton(name, place, unfolded));
+  else if (!isGoals) {
+    const more = make("button", "round");
+    more.append(drawing("0 0 20 20", "M4 10h.01M10 10h.01M16 10h.01"));
+    more.setAttribute("aria-label", `Rename or move ${name}`);
+    more.onclick = () => openMenu(title, title.subject);
+    head.append(more);
+  }
   box.append(head);
   if (!unfolded) return false;
 
   if (adding === place) box.append(adder(`Add to ${name}`, (label) => ({ op: "add", group: group.name, section, label })));
-  const body = make("div", group.key === GOALS ? "" : "items");
-  for (const item of items) body.append(group.key === GOALS ? goalButton(group, item) : activityButton(group, item));
-  if (items.length) box.append(body);
-  else if (group.key === GOALS) box.append(make("p", "hint", "Tap + to add something you want to do every day."));
+  if (isGoals && !items.length) box.append(make("p", "hint", "Tap + to add something you want to do every day."));
+  const list = make("div", isGoals ? "list" : "list items");
+  for (const item of items) list.append(isGoals ? goalButton(group, item) : activityButton(group, item));
+  box.append(list);
   if (editing && section && !items.length) {
     box.append(plainButton("Remove group", () => editActivities({ op: "remove_section", group: group.name, section })));
   }
@@ -617,9 +666,10 @@ function toggle(key, name) {
   return on;
 }
 
-function streakText(name, done) {
-  const days = (streaks[name] || 0) + (done ? 1 : 0);
-  if (!done && entry.day < now.day) return "Not ticked";
+function streakText({ name, carried }, done) {
+  const counts = done || isCovered(carried, entry.day);
+  const days = (streaks[name] || 0) + (counts ? 1 : 0);
+  if (!counts && entry.day < now.day) return "Not ticked";
   return days ? `${days}-day streak` : "Start your streak";
 }
 
@@ -628,12 +678,12 @@ const isTicked = (group, item) => (entry.activities[group.key] || []).includes(i
 function goalButton(group, item) {
   const button = make("button", "goal");
   const words = make("span", "words");
-  const streak = make("span", "small", streakText(item.name, isTicked(group, item)));
+  const streak = make("span", "small", streakText(item, isTicked(group, item)));
   words.append(make("span", "", item.name), streak);
   const tick = make("span", "tick");
   tick.append(drawing("0 0 20 20", "M5 10.5 8.5 14 15 6.5"));
   button.append(tick, make("span", "icon", item.icon), words);
-  return tappable(button, group, item, (on) => { streak.textContent = streakText(item.name, on); });
+  return tappable(button, group, item, (on) => { streak.textContent = streakText(item, on); });
 }
 
 function activityButton(group, item) {
@@ -648,6 +698,7 @@ function activityButton(group, item) {
 // Tapping ticks it, or opens it for changes while editing.
 function tappable(button, group, item, after) {
   button.classList.toggle("off", Boolean(item.hidden));
+  if (item.aliases) button.subject = { group, item }; // not for names that are no longer on the list
   if (editing) {
     button.setAttribute("aria-label", `Edit ${item.name}`);
     button.onclick = () => openEditor(group, item);
@@ -775,11 +826,52 @@ function openEditor(group, item) {
   $("editor").showModal();
 }
 
-function resolve(group, name) {
-  const wanted = name.toLowerCase();
-  return group.items.find((item) => item.name === name)
-    || group.items.find((item) => item.name.toLowerCase() === wanted)
-    || group.items.find((item) => item.aliases.some((alias) => alias.toLowerCase() === wanted));
+function openGroupEditor(group, section) {
+  const name = section || group.name;
+  $("group-title").textContent = name;
+  $("group-name").value = name;
+  $("group-problem").textContent = "";
+  // Groups go one level deep, so only a group with none inside can go in another.
+  const others = groups.filter((g) => g !== group && g.key !== GOALS);
+  const homes = [["On its own", ""], ...(section ? [[group.name, group.name]] : []),
+    ...(section || !group.sections.length ? others.map((g) => [`Inside ${g.name}`, g.name]) : [])];
+  if (section) homes[1][0] = `Inside ${group.name}`;
+  const start = section ? group.name : "";
+  $("group-place").replaceChildren(...homes.map(([text, value]) => {
+    const chip = make("label", "chip");
+    const radio = make("input");
+    Object.assign(radio, { type: "radio", name: "home", value, checked: value === start });
+    chip.append(radio, make("span", "", text));
+    return chip;
+  }));
+  $("group-place").parentNode.hidden = homes.length === 1;
+  $("group-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const renamed = $("group-name").value.trim();
+    const into = $("group-form").elements.home.value;
+    let problem = "";
+    let [currentGroup, currentSection] = [group.name, section];
+    if (renamed !== name) {
+      problem = await tryEdit({ op: "rename_group", group: currentGroup, section, item: { name: renamed } });
+      if (!problem && section) currentSection = renamed;
+      else if (!problem) currentGroup = renamed;
+    }
+    if (!problem && into !== start) {
+      problem = await tryEdit({ op: "nest_group", group: currentGroup, section: currentSection, item: { into } });
+    }
+    if (!problem) return $("group-editor").close();
+    $("group-problem").textContent = problem;
+    // The rename may have worked, so start again from how things are now.
+    if (currentGroup !== group.name || currentSection !== section) {
+      openGroupEditorAgain(currentGroup, currentSection, problem);
+    }
+  };
+  if (!$("group-editor").open) $("group-editor").showModal();
+}
+
+function openGroupEditorAgain(groupName, section, problem) {
+  openGroupEditor(groups.find((g) => g.name === groupName), section);
+  $("group-problem").textContent = problem;
 }
 
 function showAdder(key) {
@@ -828,22 +920,8 @@ async function tryEdit(change) {
     syncTimer = setTimeout(sync, 4000);
   }
   adding = null;
-  for (const group of groups) {
-    // Something renamed keeps its old name as an alias, so follow it.
-    const names = entry.activities[group.key];
-    if (names) entry.activities[group.key] = [...new Set(names.map((name) => resolve(group, name)?.name || name))];
-  }
+  settleAll();
   const group = groups.find((g) => g.name === change.group);
-  if (change.op === "update" && change.item.group !== change.group) {
-    // Moved to another group: take today's tick along. Earlier days keep theirs where it was.
-    const names = entry.activities[group.key] || [];
-    const target = groups.find((g) => g.name === change.item.group);
-    const item = resolve(target, change.item.name.trim());
-    if (names.includes(change.label) && item) {
-      entry.activities[group.key] = names.filter((name) => name !== change.label);
-      if (!isTicked(target, item)) toggle(target.key, item.name);
-    }
-  }
   if (change.op === "add" && !editing && group.key !== GOALS) {
     // Adding something while writing means it happened today, so tick it too.
     const item = group.items.find((i) => !before.has(i.name)) || resolve(group, change.label);
@@ -859,7 +937,7 @@ async function tryEdit(change) {
 function addHere(change) {
   let group = groups.find((g) => g.name === change.group);
   if (!group) {
-    group = { name: change.group, key: change.group.toLowerCase(), sections: [], items: [] };
+    group = { name: change.group, key: change.group.toLowerCase(), aliases: [], sections: [], items: [] };
     groups.push(group);
   }
   const label = change.label.replace(/(\s*(\(hidden\)|\(aka [^()]*\)|\[[^\]]*\]))+$/, "") || change.label;

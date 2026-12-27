@@ -1,4 +1,5 @@
 import json
+import random
 import re
 import sys
 import tempfile
@@ -114,15 +115,50 @@ class StoreTest(unittest.TestCase):
         goals(22, "read", "tidy")
         goals(23, "read", "stretch", "tidy")
         goals(24, "read", "stretch", "tidy")
-        self.assertEqual(self.diary.streaks(DAY), {"read": 3, "stretch": 42, "tidy": 3, "swim": 0})
+        self.assertEqual(self.diary.streaks(DAY), {"": 3, "read": 3, "stretch": 42, "tidy": 3, "swim": 0})
         # Looking back at a day inside the carried streak
         self.assertEqual(self.diary.streaks(date(2026, 12, 20))["stretch"], 37)
         self.diary.edit_activities("remove", "Goals", "stretch")
         self.assertNotIn("stretch", self.diary.streaks(DAY))
 
+    def test_streaks_match_a_plain_count(self):
+        # Random diaries, with days filled in late and out of order, against the obvious way of counting.
+        rng = random.Random(7)
+        for _ in range(30):
+            with tempfile.TemporaryDirectory() as folder:
+                diary = Diary(folder)
+                length, until = rng.randint(1, 9), DAY - timedelta(days=rng.randint(1, 9))
+                diary.edit_activities("add", "Goals", "read")
+                diary.edit_activities("add", "Goals", f"swim [{length} days to {until}]")
+                days = [DAY - timedelta(days=n) for n in range(1, 25)]
+                rng.shuffle(days)
+                done = {}
+                for day in days:
+                    done[day] = [g for g in ("read", "swim") if rng.random() < .85]
+                    text = "hi" if rng.random() < .8 else ""
+                    diary.save(day, entry(text=text, activities={"goals": done[day]}), NOW)
+                    done[day] += [""] if text or done[day] else []
+                expected = {}
+                for name in ("", "read", "swim"):
+                    day, count = DAY - timedelta(days=1), 0
+                    while name in done.get(day, []) or (name == "swim" and 0 <= (until - day).days < length):
+                        day, count = day - timedelta(days=1), count + 1
+                    expected[name] = count
+                self.assertEqual(diary.streaks(DAY), expected)
+
+    def test_backfilled_files_join_the_streaks(self):
+        self.diary.edit_activities("add", "Goals", "read [3 days to 2026-12-24]")
+        self.diary.save(date(2026, 12, 24), entry(text="hi"), NOW)
+        self.assertEqual(self.diary.streaks(DAY), {"": 1, "read": 3})
+        for n in range(10, 24):  # files dropped into the folder, overlapping what was carried
+            path = self.root / f"2026/12/{n}/entry.md"
+            path.parent.mkdir(parents=True)
+            path.write_text("---\ngoals: [read]\n---\n" if n != 12 else "---\nmood: good\n---\n")
+        self.assertEqual(self.diary.streaks(DAY), {"": 12, "read": 12})
+
     def test_goals_work_without_the_group(self):
         self.diary.activities_path.write_text("## People\n- alex\n")
-        self.assertEqual(self.diary.streaks(DAY), {})
+        self.assertEqual(self.diary.streaks(DAY), {"": 0})
         self.diary.edit_activities("add", "Goals", "read")
         self.assertEqual(self.diary.activities_path.read_text(), "## People\n- alex\n\n## Goals\n- read\n")
 
@@ -168,9 +204,63 @@ class StoreTest(unittest.TestCase):
         self.update("read", group="Goals", name="read a page")
         self.assertEqual(self.diary.read(DAY)["activities"]["people"], ["Alexandra", "sam"])
         self.assertEqual(self.diary.catalogue("people")["Alexandra"], {"days": 1, "last": "2026-12-25"})
-        self.assertEqual(self.diary.streaks(date(2026, 12, 26)), {"read a page": 10})
+        self.assertEqual(self.diary.streaks(date(2026, 12, 26)), {"": 1, "read a page": 10})
         self.diary.save(DAY, {**self.diary.read(DAY), "activities": {"people": ["al", "Alexandra"]}}, NOW)
         self.assertIn("people: [Alexandra]\n", self.path.read_text())
+
+    ARRANGE = ("# mine\n\n## People\n- alex\n\n### Band\n- sam\n- kim\n\n## Goals\n- read\n\n"
+               "## Hobbies\n- walk\n- chess\n\n## Places\n- home\n")
+
+    def arrange(self, op, group, item, label="", section=""):
+        self.diary.edit_activities(op, group, label, section, item)
+        return [[g["name"], *(f"{i['section']}/{i['name']}".strip("/") for i in g["items"])] for g in self.diary.groups()]
+
+    def test_moving_and_hiding(self):
+        self.diary.activities_path.write_text(self.ARRANGE)
+        self.diary.save(DAY, entry(activities={"hobbies": ["chess", "walk"], "people": ["alex"]}), NOW)
+        after = self.arrange("move", "People", {"group": "People", "section": "Band", "before": "kim"}, "alex")
+        self.assertEqual(after[0], ["People", "Band/sam", "Band/alex", "Band/kim"])
+        after = self.arrange("move", "Hobbies", {"group": "Places", "section": "", "before": ""}, "chess")
+        self.assertEqual(after[2:], [["Hobbies", "walk"], ["Places", "home", "chess"]])
+        # The day it was ticked on follows it, on the page and in the counts.
+        self.assertEqual(self.diary.read(DAY)["activities"], {"people": ["alex"], "hobbies": ["walk"], "places": ["chess"]})
+        self.assertEqual(self.diary.catalogue("places"), {"chess": {"days": 1, "last": "2026-12-25"}})
+        self.arrange("hide", "Places", {"hidden": True}, "chess")
+        self.assertTrue(self.item("chess", "places")["hidden"])
+        self.arrange("add", "People", None, "home")
+        for group, target in (("People", "Places"), ("Goals", "Places"), ("Places", "Goals"), ("Places", "Nowhere")):
+            before = self.diary.activities_path.read_text()
+            with self.assertRaises(ValueError):
+                self.arrange("move", group, {"group": target, "section": "", "before": ""}, "read" if group == "Goals" else "home")
+            self.assertEqual(self.diary.activities_path.read_text(), before)
+
+    def test_arranging_groups(self):
+        self.diary.activities_path.write_text(self.ARRANGE)
+        self.diary.save(DAY, entry(activities={"hobbies": ["walk"], "people": ["sam"]}), NOW)
+        self.arrange("rename_group", "Hobbies", {"name": "Fun"})
+        self.assertIn("## Fun (aka Hobbies)\n", self.diary.activities_path.read_text())
+        self.assertEqual(self.diary.read(DAY)["activities"], {"people": ["sam"], "fun": ["walk"]})
+        self.diary.save(DAY, {**self.diary.read(DAY), "text": "hi"}, NOW)
+        self.assertIn("fun: [walk]\n", self.path.read_text())
+        self.assertNotIn("hobbies", self.path.read_text())
+        self.arrange("rename_group", "People", {"name": "Choir"}, section="Band")
+        after = self.arrange("move_group", "People", {"by": 1})  # past Goals, which is always last
+        self.assertEqual([g[0] for g in after], ["Fun", "Goals", "People", "Places"])
+        self.arrange("move_group", "Fun", {"by": -1})  # already first
+        after = self.arrange("nest_group", "Fun", {"into": "Places"})
+        self.assertEqual(after[-1], ["Places", "home", "Fun/walk", "Fun/chess"])
+        self.assertEqual(self.diary.read(DAY)["activities"]["places"], ["walk"])
+        after = self.arrange("nest_group", "People", {"into": ""}, section="Choir")
+        self.assertEqual(after[1:3], [["People", "alex"], ["Choir", "sam", "kim"]])
+        self.assertEqual(self.diary.read(DAY)["activities"], {"choir": ["sam"], "places": ["walk"]})
+        self.assertTrue(self.diary.activities_path.read_text().startswith("# mine\n\n## Goals\n- read\n\n## People\n"))
+        for op, group, item in (("rename_group", "Goals", {"name": "x"}), ("rename_group", "Choir", {"name": "people"}),
+                                ("rename_group", "Choir", {"name": "Rating"}), ("rename_group", "Choir", {"name": " "}),
+                                ("nest_group", "Places", {"into": "People"}), ("nest_group", "Choir", {"into": "Goals"})):
+            before = self.diary.activities_path.read_text()
+            with self.assertRaises(ValueError):
+                self.arrange(op, group, item)
+            self.assertEqual(self.diary.activities_path.read_text(), before)
 
     def test_entry_time(self):
         saved = self.diary.save(DAY, entry(text="hi", written="2026-12-25 22:15"), NOW)
