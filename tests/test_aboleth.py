@@ -315,6 +315,28 @@ class StoreTest(unittest.TestCase):
         (self.root / ".aboleth/added.json").write_text("broken")
         self.assertEqual(added("2027-05-01"), {"samuel": "2027-05-01", "alexandra": "2027-05-01"})
 
+    def test_memories(self):
+        def log(day, **changes):
+            self.diary.save(date.fromisoformat(day), entry(**changes), NOW)
+
+        self.assertEqual(self.diary.memories(DAY), [])
+        log("2021-12-25", text="one\n\ntwo " + "x" * 500, rating="8")
+        log("2023-12-25", song="tune", activities={"activities": ["walk", "film"]})
+        log("2024-12-25", rating="6")
+        log("2024-12-24", text="the day before")
+        log("2026-12-25", text="today")
+        log("2027-12-25", text="later")
+        (self.root / "2025/12/25").mkdir(parents=True)
+        (self.root / "2025/12/25/music.md").write_text("- 14:02 Song\n")
+        found = self.diary.memories(DAY)
+        self.assertEqual(found[:2], [{"day": "2024-12-25", "rating": "6", "text": ""},
+                                     {"day": "2023-12-25", "rating": "", "text": "walk, film"}])
+        self.assertEqual(len(found), 3)
+        self.assertEqual((found[2]["text"][:9], len(found[2]["text"])), ("one two x", 200))
+        log("2024-02-29", text="leap")
+        self.assertEqual([m["text"] for m in self.diary.memories(date(2028, 2, 29))], ["leap"])
+        self.assertEqual(self.diary.memories(date(2027, 2, 28)), [])
+
     def test_entry_time(self):
         saved = self.diary.save(DAY, entry(text="hi", written="2026-12-25 22:15"), NOW)
         self.assertEqual(saved["written"], "2026-12-25 22:15")
@@ -606,6 +628,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(json.loads(self.call(f"/api/facts?day={today}", **cookie)[2]), month["facts"][f"{today}"])
         self.assertEqual(self.call(f"/api/facts?day={today}")[0], 401)
         self.assertEqual([e["text"] for e in month["entries"]], ["hi"])
+        self.assertEqual(list(month["memories"])[:2], [f"{today - timedelta(days=1)}", f"{today}"])
+        self.assertEqual(len(month["memories"]), 9)
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "2026-12-20 03:10"}, **write, **cookie)[0], 200)
         self.assertIn("2026-12-20 03:10", (self.root / "2026/12/20/day.md").read_text())
         self.assertEqual(self.call("/api/slept", {"slept": True, "at": "x"}, **write, **cookie)[0], 400)
