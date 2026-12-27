@@ -936,15 +936,16 @@ def sleep_blocks(rows):
         after = bisect.bisect_left(asleep, start - HOUR, key=lambda block: block[1])
         if after == len(asleep) or asleep[after][0] > end + HOUR:
             spans += [(s, e) for s, e in in_bed if start <= s < end]
-    blocks = []
-    for start, end in merged(spans, gap=HOUR):
-        inside = [(s, e) for s, e in spans if start <= s < end]
-        stages = {}
-        for name in ("deep", "core", "rem"):
-            stages[name] = sum(e - s for s, e in merged(
-                (s, e) for s, e, d in rows if d["stage"] == name and start <= s < end))
-        blocks.append((start, end, sum(e - s for s, e in merged(inside)), stages))
-    return blocks
+    # Each block picks out its own part of these by time, which keeps years of history quick.
+    kinds = {name: sorted((s, e) for s, e, d in rows if d["stage"] == name) for name in ("deep", "core", "rem")}
+    spans.sort()
+
+    def total(found, start, end):
+        first, last = (bisect.bisect_left(found, at, key=lambda span: span[0]) for at in (start, end))
+        return sum(e - s for s, e in merged(found[first:last]))
+
+    return [(start, end, total(spans, start, end), {name: total(found, start, end) for name, found in kinds.items()})
+            for start, end in merged(spans, gap=HOUR)]
 
 
 # ---------- the collector ----------
@@ -1073,7 +1074,8 @@ class Collector:
             return
         days = {self.local(s).date() + timedelta(days=n) for kind, s, _, _ in found
                 if kind == "sleep" for n in (0, 1)}
-        before = sleep_blocks(self._events(db, "sleep"))
+        since = self.midnight(min(days) - timedelta(days=2)) if days else time.time()
+        before = sleep_blocks(self._events(db, "sleep", since))
         self._store_steps(db, [f for f in found if f[0] == "step_count"])
         # There can be thousands of these, so they get a small table of their own.
         db.executemany("INSERT OR REPLACE INTO pulse VALUES (?, ?)",
@@ -1082,7 +1084,7 @@ class Collector:
             if kind not in ("step_count", "pulse"):
                 name = data.get("title") or data.get("stage") or data.get("source", "")
                 self._add(db, kind, f"{start:.0f} {name}", start, end, data)
-        after = sleep_blocks(self._events(db, "sleep"))
+        after = sleep_blocks(self._events(db, "sleep", since))
         for day in sorted(days):
             slept = self.night_before(after, day)
             # Only when it's news, so changing day.md by hand sticks.
