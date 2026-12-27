@@ -5,6 +5,7 @@ Every source is optional and gets its own markdown file in the day's folder, nev
 Run this file by itself to check which sources are working. Python standard library only.
 """
 
+import bisect
 import hashlib
 import json
 import os
@@ -312,8 +313,14 @@ def weather_days(location, zone_name):
 ASLEEP = {"asleep", "core", "deep", "rem", "unspecified"}
 
 
+# Some phones give Apple's own numbers for the stages instead of words.
+STAGES = {"0": "in bed", "1": "asleep", "2": "awake", "3": "core", "4": "deep", "5": "rem"}
+
+
 def sleep_stage(text):
-    stage = clean(text).lower().replace("asleep (", "").strip(")")
+    stage = clean(text).lower().replace("_", " ")
+    stage = STAGES.get(stage, stage)
+    stage = stage.replace("asleep (", "").strip(")")
     stage = stage.replace("asleep ", "").replace("inbed", "in bed")
     if stage not in ASLEEP | {"awake", "in bed"}:
         raise ValueError(f"Unknown kind of sleep: {text[:40]!r}")
@@ -324,6 +331,9 @@ def parse_lines(text):
     """One thing per line, which is the easiest format to make in Apple's Shortcuts:
 
         sleep | start | end | Core
+        steps | start | end | how many | which device counted them
+        heart | start | end | resting heart rate
+        workout | start | end | kind | distance (can be left out)
         event | start | end | all day (Yes or No) | title
         reminder | when it was finished | title
     """
@@ -333,8 +343,22 @@ def parse_lines(text):
         kind = kind.strip().lower()
         try:
             if kind == "sleep":
-                start, end, stage = rest.split("|", 2)
+                start, end, stage = rest.split("|")[:3]
                 found.append(("sleep", read_time(start), read_time(end), {"stage": sleep_stage(stage)}))
+            elif kind == "steps":
+                start, end, qty, source = rest.split("|", 3)
+                found.append(("step_sample", read_time(start), read_time(end),
+                              {"qty": read_number(qty), "source": clean(source)}))
+            elif kind == "heart":
+                start, _, qty = rest.split("|")[:3]
+                moment = read_time(start)
+                found.append(("resting_heart_rate", moment, moment, {"qty": read_number(qty)}))
+            elif kind == "workout":
+                start, end, title, *far = rest.split("|", 3)
+                far = clean(far[0]) if far else ""
+                units = re.sub(r"[\d.,\s]", "", far)
+                found.append(("workout", read_time(start), read_time(end), {
+                    "title": clean(title), "distance": read_number(far) if far else None, "units": units}))
             elif kind == "event":
                 start, end, all_day, title = rest.split("|", 3)
                 found.append(("event", read_time(start), read_time(end), {
@@ -349,37 +373,84 @@ def parse_lines(text):
     return found, skipped
 
 
+def read_number(text):
+    """The number in something like "1,234 steps"."""
+    match = re.search(r"\d+(\.\d+)?", text.replace(",", ""))
+    if not match:
+        raise ValueError(f"No number in {text[:40]!r}")
+    return float(match[0])
+
+
 def amount(value):
     return value.get("qty") if isinstance(value, dict) else value
 
 
-def parse_health_export(data):
-    """The JSON that the Health Auto Export app sends."""
+def parse_health_export(data, zone):
+    """The JSON that the Health Auto Export and Marrow apps send."""
+    def when(text):
+        if len(text) == 10:  # a total for a whole date
+            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=zone).timestamp()
+        return read_time(text)
+
     found, skipped = [], 0
-    data = data["data"]
+    data = data.get("data")
+    if not isinstance(data, dict):
+        return [], 0  # such as the message an app sends to test the connection
     for metric in data.get("metrics", []):
         for point in metric.get("data", []):
             try:
                 if metric["name"] == "sleep_analysis":
                     if "sleepStart" in point:  # "Summarize Data" is on: one row a night
                         start, end, stage = point["sleepStart"], point["sleepEnd"], "asleep"
+                    elif "stage" in point:
+                        start, end, stage = point["start"], point["end"], point["stage"]
                     else:
                         start, end, stage = point["startDate"], point["endDate"], point["value"]
                     found.append(("sleep", read_time(start), read_time(end), {"stage": sleep_stage(stage)}))
+                elif metric["name"] == "step_count" and "start" in point and "date" not in point:
+                    found.append(("step_sample", read_time(point["start"]), read_time(point["end"]),
+                                  {"qty": float(point["qty"]), "source": clean(point.get("source") or "")}))
                 elif metric["name"] in ("step_count", "resting_heart_rate"):
-                    moment = read_time(point["date"])
+                    moment = when(point.get("date") or point["start"])
                     found.append((metric["name"], moment, moment, {"qty": float(point["qty"])}))
             except (KeyError, ValueError, TypeError, AttributeError):
                 skipped += 1
     for workout in data.get("workouts", []):
         try:
             distance = workout.get("distance") or {}
+            if workout.get("distance_mi"):
+                distance = {"qty": workout["distance_mi"] * 1.609344, "units": "km"}
             found.append(("workout", read_time(workout["start"]), read_time(workout["end"]), {
-                "title": clean(workout["name"]), "distance": amount(distance),
+                "title": clean(workout.get("name") or workout["activity"]), "distance": amount(distance),
                 "units": distance.get("units", "") if isinstance(distance, dict) else ""}))
         except (KeyError, ValueError, TypeError, AttributeError):
             skipped += 1
     return found, skipped
+
+
+# ---------- steps ----------
+
+def count_steps(rows):
+    """[(start, steps)] without counting a walk twice when two devices recorded it.
+
+    The watch goes first, then whichever counted most. After that, a stretch of steps only counts
+    for the part of its time that nothing before it covered, much as the Health app does it.
+    """
+    sources = {}
+    for start, end, data in rows:
+        sources.setdefault(data["source"], []).append((start, max(end, start + 1), data["qty"]))
+    order = sorted(sources, key=lambda s: ("watch" not in s.lower(), -sum(r[2] for r in sources[s])))
+    counted, covered = [], []
+    for source in order:
+        for start, end, qty in sources[source]:
+            taken = 0
+            for i in range(max(bisect.bisect_right(covered, [start, end]) - 1, 0), len(covered)):
+                if covered[i][0] >= end:
+                    break
+                taken += max(0, min(end, covered[i][1]) - max(start, covered[i][0]))
+            counted.append((start, qty * (1 - taken / (end - start))))
+        covered = merged([*map(tuple, covered), *((s, e) for s, e, _ in sources[source])])
+    return counted
 
 
 # ---------- sleep ----------
@@ -511,7 +582,7 @@ class Collector:
         except UnicodeDecodeError:
             raise ValueError("Send text or JSON.") from None
         if text.lstrip().startswith("{"):
-            found, skipped = parse_health_export(json.loads(text))
+            found, skipped = parse_health_export(json.loads(text), self.zone)
         else:
             found, skipped = parse_lines(text)
         if not found and skipped:
@@ -534,7 +605,7 @@ class Collector:
         self._store_steps(db, [f for f in found if f[0] == "step_count"])
         for kind, start, end, data in found:
             if kind != "step_count":
-                name = data.get("title") or data.get("stage", "")
+                name = data.get("title") or data.get("stage") or data.get("source", "")
                 self._add(db, kind, f"{start:.0f} {name}", start, end, data)
         after = sleep_blocks(self._events(db, "sleep"))
         for day in sorted(days):
@@ -863,6 +934,12 @@ class Collector:
         for start, _, data in self._events(db, "step_count", since):
             day = self.local(start).date() if data["whole_day"] else self.day_of(start)
             steps[day] = steps.get(day, 0) + data["qty"]
+        walked = {}
+        for start, qty in count_steps(self._events(db, "step_sample", since)):
+            day = self.day_of(start)
+            walked[day] = walked.get(day, 0) + qty
+        for day, qty in walked.items():  # in case an app sends totals too
+            steps[day] = max(steps.get(day, 0), qty)
         for start, _, data in self._events(db, "resting_heart_rate", since):
             heart[self.local(start).date()] = round(data["qty"])
         workouts = self._by_day(self._events(db, "workout", since))
@@ -926,7 +1003,7 @@ class Collector:
                 kinds = {row[0] for row in db.execute("SELECT DISTINCT kind FROM events")}
         except (NotReady, sqlite3.Error):
             pass  # nothing collected yet
-        sent = {"sleep": {"sleep"}, "health": {"step_count", "resting_heart_rate", "workout"},
+        sent = {"sleep": {"sleep"}, "health": {"step_count", "step_sample", "resting_heart_rate", "workout"},
                 "calendar": {"event"}, "reminders": {"reminder"}}
         return {
             **{name: "on" if self.phone_key and wanted & kinds else "off" for name, wanted in sent.items()},

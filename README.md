@@ -132,7 +132,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `sleep.md`, `calendar.md`, `reminders.md` | your phone | `.env`, then the phone |
-| `health.md` (steps, resting heart rate, workouts) | your phone, with Health Auto Export | `.env`, then the phone |
+| `health.md` (steps, resting heart rate, workouts) | your phone | `.env`, then the phone |
 
 All of it is optional. For the folders, copy `compose.override.example.yaml` to
 `compose.override.yaml` and follow the notes in it. After changing either file:
@@ -162,38 +162,64 @@ A stop is an "Unnamed place" until Dawarich has a name for it. There are two way
 
 ### Sending things from an iPhone
 
-Anything that can make a web request can send to `https://<your address>/api/phone`, with the
-header `Authorization` set to `Bearer <your ABOLETH_PHONE_KEY>`. Send plain text, one thing per
-line, with times in ISO 8601:
+The watch's data reaches the iPhone's Health app by itself. This gets it from there to aboleth with
+one shortcut in Apple's free Shortcuts app. None of these steps have been checked on a real iPhone
+yet, and names can differ between iOS versions.
+
+**Sleep** (this part is enough by itself):
+
+1. Add **Find Health Samples**. Set Type to Sleep, add the filter Start Date is in the last 2 days,
+   and leave Limit off.
+2. Add **Repeat with Each**, over those Health Samples.
+3. Inside the repeat, add **Text** with `sleep | Start Date | End Date | Value`. Type the word and the
+   `|` marks. The other three are details of the Repeat Item: insert it, tap it and pick the detail.
+   For both dates, set Date Format to ISO 8601 and turn on Include ISO 8601 Time.
+4. After the repeat, add **Text** holding only Repeat Results.
+5. Add **Get Contents of URL**. The URL is `https://<your address>/api/phone`. Under Show More, set
+   Method to POST, add the header `Authorization` with `Bearer <your ABOLETH_PHONE_KEY>`, and set
+   Request Body to File, with the Text from step 4.
+6. Run it once and allow access to Health. The reply looks like `{"saved": 40, "skipped": 0}`.
+
+**Steps and resting heart rate:** make two copies of the first three steps (hold an action and tap
+Duplicate), put them above step 4, and make sure each repeat goes over its own Health Samples. Then:
+
+- In the first copy, set Type to Steps and the Text to
+  `steps | Start Date | End Date | Value | Source`. The source is how steps that the watch and the
+  phone both counted are only added once, so don't leave it out.
+- In the second copy, set Type to Resting Heart Rate and the Text to
+  `heart | Start Date | End Date | Value`.
+- In step 4, put all three Repeat Results in the Text, each on its own line.
+
+**Workouts:** Apple's own actions can't read them. The free [Actions](https://sindresorhus.com/actions)
+app adds one called Find Workout, which needs iOS 26. With it, add another repeat with the Text
+`workout | Start Date | End Date | Type | Distance`. The distance can be left out.
+
+**Making it automatic:** in the Automation tab, add one for App, Is Opened, with an app you open every
+morning and evening, and choose Run Immediately. Health data can only be read while the phone is
+unlocked, so this is more reliable than a time of day. Each run covers two days, and sending the same
+thing twice is fine.
+
+The phone can send these lines, with times in ISO 8601:
 
     sleep | 2026-01-15T00:40:00Z | 2026-01-15T01:25:00Z | Core
+    steps | 2026-01-15T09:00:00Z | 2026-01-15T09:10:00Z | 640 | Alex's Apple Watch
+    heart | 2026-01-15T09:00:00Z | 2026-01-15T09:00:00Z | 58
+    workout | 2026-01-15T17:00:00Z | 2026-01-15T17:45:00Z | Running | 7.2 km
     event | 2026-01-15T18:00:00Z | 2026-01-15T19:00:00Z | No | Band practice
     reminder | 2026-01-15T12:05:00Z | Post the parcel
 
-The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth part of an event is
-Yes if it lasts all day. Sending the same thing twice is fine. When sleep arrives, it sets the time
-the day started, instead of the "I've slept" button.
+The kinds of sleep are Asleep, Core, Deep, REM, Awake and In Bed. The fourth part of an event is Yes
+if it lasts all day. When sleep arrives, it sets the time the day started, instead of the "I've slept"
+button.
 
-To make a shortcut that sends all three, in Apple's Shortcuts app (names can differ a little between
-iOS versions):
+**Apps that can send instead of a shortcut:** both use the same address and header, and neither has
+been tried with aboleth yet. If one gets error 413, raise `client_max_body_size` in nginx.
 
-1. Find Health Samples, where Type is Sleep and Start Date is in the last 2 days. Then Repeat with
-   Each, and inside it a Text of `sleep | Start Date | End Date | Value`, using the Repeat Item's details.
-2. Find Calendar Events, where Start Date is in the last 2 days. Repeat with Each, with a Text of
-   `event | Start Date | End Date | Is All Day | Title`.
-3. Find Reminders, where Is Completed is on and Completion Date is in the last 2 days. Repeat with
-   Each, with a Text of `reminder | Completion Date | Title`.
-4. Tap each date and set its format to ISO 8601, with Include ISO 8601 Time on.
-5. Put the three Repeat Results in one Text, each on its own line.
-6. Get Contents of URL, with the address above, method POST, the `Authorization` header, and Request
-   Body set to File, using that Text.
-7. In Automation, run it when you wake up and again in the evening, with Run Immediately on. The
-   phone has to be unlocked for Shortcuts to read health data.
-
-The reply says how many things were saved and how many it couldn't understand.
-
-The Health Auto Export app can send to the same address too: a REST API automation in JSON, with
-Summarize Data off for sleep. If it gets error 413, raise `client_max_body_size` in nginx.
+- [Marrow](https://marrowhealthapp.com/apple-health-webhook) has a free plan, which its site describes
+  as one active connection. Send Health metrics as JSON, choose only sleep, steps and resting heart
+  rate, and pick Raw samples under More options.
+- Health Auto Export needs its paid plan. Make a REST API automation in JSON, with Summarize Data off
+  for sleep and on for steps.
 
 ## Tests
 

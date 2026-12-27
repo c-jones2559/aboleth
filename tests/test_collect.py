@@ -396,7 +396,7 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertTrue(self.file(14, "calendar"))
         self.assertIsNone(self.file(20, "calendar"))
         self.assertIn("- 12:05 Post parcel", self.file(15, "reminders"))
-        for bad in (b"nonsense", b"\xff\xfe", b"{}", b"sleep | 0001-01-01T00:00:00Z | x | Core"):
+        for bad in (b"nonsense", b"\xff\xfe", b"sleep | 0001-01-01T00:00:00Z | x | Core"):
             with self.assertRaises((ValueError, KeyError)):
                 self.collector.receive(bad)
 
@@ -422,6 +422,66 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.collector.run()
         self.assertIn("steps: 9000\n", self.file(15, "health"))
         self.assertIsNone(self.file(14, "health"))
+
+    def test_watch_data_from_a_shortcut(self):
+        lines = """
+            sleep | 2026-07-15T00:30:00+01:00 | 2026-07-15T07:30:00+01:00 | Core | Sam's Apple Watch
+            steps | 2026-07-15T10:00:00+01:00 | 2026-07-15T10:10:00+01:00 | 1,000 | Sam\u2019s Apple\u00a0Watch
+            steps | 2026-07-15T10:05:00+01:00 | 2026-07-15T10:15:00+01:00 | 900 | Sam's iPhone
+            steps | 2026-07-15T12:00:00+01:00 | 2026-07-15T12:10:00+01:00 | 500 count | Sam's iPhone
+            steps | 2026-07-15T12:02:00+01:00 | 2026-07-15T12:04:00+01:00 | 80 | Another app
+            steps | 2026-07-16T00:20:00+01:00 | 2026-07-16T00:21:00+01:00 | 50 | Sam's Apple Watch
+            heart | 2026-07-15T08:00:00+01:00 | 2026-07-15T08:00:00+01:00 | 58 count/min
+            workout | 2026-07-15T15:00:00+01:00 | 2026-07-15T16:10:00+01:00 | Hiking | 5.12 km
+            workout | 2026-07-15T17:00:00+01:00 | 2026-07-15T17:30:00+01:00 | Yoga
+            steps | 2026-07-15T17:00:00+01:00 | 2026-07-15T17:30:00+01:00 | | Sam's iPhone
+        """.encode()
+        for _ in range(2):  # sending it again changes nothing
+            self.assertEqual(self.collector.receive(lines), {"saved": 9, "skipped": 1})
+            self.collector.run()
+            # 1000 on the watch, half of the 900 that overlap it, 500 on the phone alone, 50 after midnight
+            self.assertTrue(self.file(15, "health").endswith(
+                "steps: 2000\nresting_heart_rate: 58\n---\n\n- 15:00 Hiking (1h 10m, 5.12 km)\n"
+                "- 17:00 Yoga (30m)\n"))
+        self.assertIn("core 7h 00m", self.file(15, "sleep"))
+        self.assertEqual(self.collector.connected()["health"], "on")
+
+    def test_steps_match_a_slow_count(self):
+        random = __import__("random").Random(1)
+        rows = []
+        for source in ("Watch", "iPhone", "Other"):
+            for _ in range(60):
+                start = random.randrange(2000)
+                rows.append((start, start + random.randrange(1, 60), {"qty": 60, "source": source}))
+        order, covered, total = ["Watch", "iPhone", "Other"], set(), 0
+        for source in order:
+            mine = [range(s, e) for s, e, d in rows if d["source"] == source]
+            total += sum(60 * sum(t not in covered for t in r) / len(r) for r in mine)
+            covered.update(t for r in mine for t in r)
+        self.assertAlmostEqual(sum(qty for _, qty in collect.count_steps(sorted(rows, key=lambda r: r[:2]))), total)
+
+    def test_marrow(self):
+        def send(**data):
+            return self.collector.receive(json.dumps({"data": data}).encode())["saved"]
+
+        self.assertEqual(self.collector.receive(b'{"test": true}'), {"saved": 0, "skipped": 0})
+        self.assertEqual(send(metrics=[
+            {"name": "sleep_analysis", "units": "stage", "data": [
+                {"start": "2026-07-14T23:30:00Z", "end": "2026-07-15T06:30:00Z", "qty": 0, "stage": "deep"}]},
+            {"name": "step_count", "units": "count", "data": [
+                {"start": "2026-07-15T09:00:00Z", "end": "2026-07-15T09:10:00Z", "qty": 700, "source": "Watch"},
+                {"start": "2026-07-15T09:00:00Z", "end": "2026-07-15T09:10:00Z", "qty": 650, "source": "iPhone"}]},
+            {"name": "resting_heart_rate", "units": "bpm", "data": [
+                {"start": "2026-07-15T09:00:00Z", "end": "2026-07-15T09:00:00Z", "qty": 57}]}]), 4)
+        self.assertEqual(send(workouts=[{"activity": "Running", "start": "2026-07-15T17:00:00Z",
+                                         "end": "2026-07-15T17:30:00Z", "distance_mi": 3}]), 1)
+        self.collector.run()
+        self.assertIn("deep 7h 00m", self.file(15, "sleep"))
+        self.assertIn("steps: 700\nresting_heart_rate: 57\n", self.file(15, "health"))
+        self.assertIn("- 18:00 Running (30m, 4.83 km)", self.file(15, "health"))
+        self.assertEqual(send(metrics=[{"name": "step_count", "data": [{"date": "2026-07-15", "qty": 900}]}]), 1)
+        self.collector.run()
+        self.assertIn("steps: 900\n", self.file(15, "health"))
 
     def test_only_the_phone_can_send(self):
         def send(collector, key, body=b"reminder | 2026-07-15T12:05:00Z | Post parcel"):
