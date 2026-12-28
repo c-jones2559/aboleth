@@ -1,7 +1,8 @@
 """Reads who someone wrote to on Discord, and when, with their own account's token.
 
 It only ever asks to read. Nothing here can send, react, join or mark anything as read. What anyone
-wrote is thrown away as soon as it arrives: only times, names and how many messages are kept.
+wrote is thrown away as soon as it arrives: only times, names and how many messages are kept. The one
+time it's passed on is when someone taps a chat on the Day tab, and then it goes to the page and nowhere else.
 
 Discord's rules don't allow programs to use a person's account, so this goes slowly, says what it is,
 and stops as soon as Discord objects. https://docs.discord.com/developers has the details.
@@ -9,6 +10,7 @@ and stops as soon as Discord objects. https://docs.discord.com/developers has th
 
 import http.client
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -23,9 +25,11 @@ TRIES = 5  # how often to ask again for the same thing when told to wait
 HOUR = 3600
 NIGHT = 4  # the hour to look for new messages
 AGAIN = 86400  # how much of a server to look at again, because its search can lag behind
+TAPPED = 3  # seconds that someone waiting at the page can be held up by other reading
 UNFINISHED = 2 * 86400  # how long a call can go on before it's taken to have no end
 WRITTEN = (0, 19)  # messages and replies. The other types are notices, such as someone joining
 CALL = 3
+SPOKEN = (*WRITTEN, 20, 23)  # what to show of a conversation. The last two are bots answering
 DIRECT, GROUP = 1, 3
 EPOCH = 1420070400  # Discord's ids count milliseconds from the start of 2015
 CHECK_ACCOUNT, BLOCKED = 40002, 40333
@@ -86,6 +90,22 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
+def words(message):
+    """What a message says, as plain text with Discord's codes turned into names."""
+    text = str(message.get("content") or "")
+    for user in message.get("mentions") or []:
+        text = re.sub(rf"<@!?{re.escape(str(user['id']))}>", lambda _: f"@{person(user)}", text)
+    text = re.sub(r"<a?:(\w+):\d+>", r":\1:", text)
+    parts = [text, *(f"[sticker: {sticker.get('name', '')}]" for sticker in message.get("sticker_items") or [])]
+    for copy in message.get("message_snapshots") or []:
+        parts.append(f"[forwarded] {words(copy.get('message') or {})}".rstrip())
+    return "\n".join(part for part in parts if part.strip())
+
+
+def web(address):
+    return str(address).startswith("https://")
+
+
 class Discord:
     """`load` gives back the notes from last time, and `save` keeps rows and notes together.
 
@@ -102,25 +122,48 @@ class Discord:
         self.load, self.save, self.zone, self.done = load, save, zone, done
         self.status = "working, starting"
         self.stop = threading.Event()
+        self.turn = threading.Lock()  # one request at a time, whoever it's for
+        self.quiet = 0  # when Discord said it can be asked again
+        self.objected = ""  # what Discord said when it refused, after which nothing more is asked
 
     # asking
 
-    def _once(self, path, params):
+    def _once(self, path, params, timeout=30):
         """(status, headers, body) for one request, always a GET."""
         address = f"{API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
         request = urllib.request.Request(address, headers={"Authorization": self.token, "User-Agent": "aboleth"})
         try:
-            with OPENER.open(request, timeout=30) as reply:
+            with OPENER.open(request, timeout=timeout) as reply:
                 return reply.status, reply.headers, reply.read()
         except urllib.error.HTTPError as error:
             with error:
                 return error.code, error.headers, error.read()
 
-    def get(self, path, **params):
+    def get(self, path, tapped=False, **params):
+        """`tapped` is for someone waiting at the page. It gives up sooner, but goes no faster."""
+        if not self.turn.acquire(timeout=TAPPED if tapped else -1):
+            raise Trouble("aboleth is in the middle of reading Discord. Try again in a minute")
+        try:
+            if self.objected:
+                raise Stopped(self.objected)
+            return self._ask(path, params, tapped)
+        except Stopped as error:
+            self.objected = str(error)
+            self.status = f"not working: {error}"
+            raise
+        finally:
+            self.turn.release()
+            if not tapped:
+                time.sleep(0.02)  # so that someone at the page gets a turn
+
+    def _ask(self, path, params, tapped):
         for _ in range(TRIES):
-            self.stop.wait(PACE)
+            left = self.quiet - time.time()
+            if tapped and left > TAPPED:
+                raise Trouble("Discord asked to slow down. Try again in a minute")
+            self.stop.wait(max(PACE, left))
             try:
-                status, headers, body = self._once(path, params)
+                status, headers, body = self._once(path, params, *([7] if tapped else []))
             except ValueError:  # a line break or an odd letter in the token. The error would show it
                 raise Stopped("DISCORD_TOKEN has something in it that can't be part of a token") from None
             except (OSError, http.client.HTTPException) as error:
@@ -132,13 +175,13 @@ class Discord:
             said = reply if isinstance(reply, dict) else {}
             if status == 200 and reply is not None:
                 if headers.get("X-RateLimit-Remaining") == "0":
-                    self.stop.wait(min(self._seconds(headers.get("X-RateLimit-Reset-After")), PATIENCE))
+                    self.quiet = time.time() + min(self._seconds(headers.get("X-RateLimit-Reset-After")), PATIENCE)
                 return reply
             if status in (202, 429):  # still getting its search ready, or asked too often
                 wait = self._seconds(said.get("retry_after", headers.get("Retry-After"))) + 1
+                self.quiet = time.time() + wait
                 if wait > PATIENCE:
                     raise Later("Discord asked for a long wait, so the rest comes later", wait)
-                self.stop.wait(wait)
                 continue
             if status == 401:
                 raise Stopped("Discord didn't accept DISCORD_TOKEN. Put a new one in .env, then restart aboleth")
@@ -193,7 +236,7 @@ class Discord:
         chats = [c for c in self._account("/users/@me/channels") if c["type"] in (DIRECT, GROUP)]
         servers = self._account("/users/@me/guilds")
         self.save([], notes, [name for chat in chats for name in self._names(chat)]
-                  + [("Server", server["id"], server["name"], None) for server in servers])
+                  + [("Server", server["id"], server["name"], None) for server in servers], chats=self._whose(chats))
         closed = 0
         for n, (read, place) in enumerate([*((self._chat, c) for c in chats), *((self._server, s) for s in servers)]):
             if not notes["done"]:
@@ -207,6 +250,42 @@ class Discord:
         notes["done"] = time.time()
         self.save([], notes, [])
         return f"working, {len(chats)} chats and {len(servers)} servers" + (f", {closed} couldn't be read" if closed else "")
+
+    @staticmethod
+    def _whose(chats):
+        """{person's id: id of the direct chat with them}"""
+        return {c["recipients"][0]["id"]: c["id"] for c in chats if c["type"] == DIRECT and c.get("recipients")}
+
+    # one conversation, for someone who tapped on it
+
+    def find_chat(self, user):
+        """The direct chat with someone, if it's open, and all the others while at it."""
+        chats = self._whose(self.get("/users/@me/channels", tapped=True))
+        return chats.get(user), chats
+
+    def conversation(self, kind, number, me, start, end, after=0):
+        """(one page of messages, the id to go on from or None). In a server it's only their own."""
+        after = max(after, id_at(start) - 1)
+        if kind == "Channel":
+            server, number = number
+            reply = self.get(f"/guilds/{server}/messages/search", tapped=True, author_id=me, channel_id=number,
+                             sort_by="timestamp", sort_order="asc", include_nsfw="true", limit=25, min_id=after, max_id=id_at(end))
+            page = [m for hit in reply["messages"] for m in hit if m["author"]["id"] == me]
+            whole = reply.get("total_results", 0) <= len(page)
+        else:
+            page = self.get(f"/channels/{number}/messages", tapped=True, limit=100, after=after)
+            whole = len(page) < 100
+        page = sorted(page, key=lambda m: int(m["id"]))
+        inside = [m for m in page if after < int(m["id"]) and sent(m["id"]) < end]
+        found = []
+        for m in inside:
+            files = [{"name": " ".join(str(f.get("filename") or "file").split()), "url": f["url"]}
+                     for f in m.get("attachments") or [] if web(f.get("url"))]
+            text = words(m) if m["type"] in SPOKEN else "[call]" if m["type"] == CALL else ""
+            if text or files:
+                found.append({"at": sent(m["id"]), "who": person(m["author"]), "mine": m["author"]["id"] == me,
+                              "text": text, "files": files})
+        return found, None if whole or len(inside) < len(page) or not inside else inside[-1]["id"]
 
     @staticmethod
     def _names(chat):

@@ -417,7 +417,14 @@ The first run can take hours if there is a lot to read. If it's interrupted it c
 it looks for new messages once a night, from 04:00, so a day is complete the next morning.
 
 It keeps when you wrote, the name of the person, group or channel, and how many messages, plus who was in a
-direct call and how long the call lasted. What anyone wrote is never saved. In a direct chat Discord sends the
+direct call and how long the call lasted. What anyone wrote is never saved.
+
+Tap a chat on the Day tab to read what was said that day. aboleth asks Discord for it there and then, and passes
+it to the page. It isn't saved on the server or the device, isn't there offline, and never goes to Claude. In a server it
+shows only your own messages. If Discord won't show a chat any more, you can still see your own side from the data
+package: turn on its line in `compose.override.yaml`. Chats without a message from you that day aren't listed.
+
+In a direct chat Discord sends the
 other person's messages too, and they're dropped straight away. In servers it only asks for yours.
 
 What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and Server-2 instead of the names on

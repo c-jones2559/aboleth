@@ -18,8 +18,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collect import Collector
-from discord_history import person, sent
+from discord_history import person, sent, web
 from store import Diary
 
 WANTED = re.compile(r"(?:.*/)?(messages/(?:index|c?(\d+)/(channel|messages))|servers/index)\.json", re.IGNORECASE)
@@ -42,6 +41,25 @@ def read(path):
             else:  # everything but the ids is let go of here
                 messages[match[2]] = [int(message["ID"]) for message in found]
     return titles, servers, channels, messages
+
+
+def conversation(path, number, start, end):
+    """Someone's own messages in one channel between two times, or nothing if the package isn't there."""
+    try:
+        with zipfile.ZipFile(path) as package:
+            for item in package.infolist():
+                match = WANTED.fullmatch(item.filename)
+                if match and match[2] == number and match[3].lower() == "messages":
+                    found = json.loads(package.read(item).decode("utf-8-sig"))
+                    break
+            else:
+                return []
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return []
+    found = sorted((m for m in found if start <= sent(m["ID"]) < end), key=lambda m: int(m["ID"]))
+    return [{"at": sent(m["ID"]), "who": "", "mine": True, "text": str(m.get("Contents") or ""),
+             "files": [{"name": url.partition("?")[0].rpartition("/")[2] or "file", "url": url}
+                       for url in str(m.get("Attachments") or "").split() if web(url)]} for m in found]
 
 
 def owner(channels):
@@ -88,19 +106,24 @@ def bring_in(collector, path):
         raise ValueError("it doesn't say whose it is")
     if notes.get("me", me) != me:
         raise ValueError("it's from a different account than the one already read")
-    rows, names = [], []
+    rows, names, chats = [], [], {}
     for number, ids in messages.items():
         if not ids:
             continue
         to, called = place(number, channels.get(number, {}), titles.get(number), me, servers)
         names += called
+        if to[0] == "Friend":
+            chats[to[1]] = number
         rows += [("discord message", str(i), sent(i), sent(i), {"to": to}) for i in ids]
     first, last = min(int(row[1]) for row in rows), max(int(row[1]) for row in rows)
-    collector._save_discord(rows, {**notes, "me": me, "from": max(last, notes.get("from", 0))}, names, newest=False)
+    collector._save_discord(rows, {**notes, "me": me, "from": max(last, notes.get("from", 0))}, names, newest=False,
+                            chats={**chats, **collector.discord_chats()})
     return len(rows), sum(1 for ids in messages.values() if ids), sent(first), sent(last)
 
 
 def main():
+    from collect import Collector  # here, because it uses the part above
+
     parser = argparse.ArgumentParser(description="Import the messages from a Discord data package.")
     parser.add_argument("package", type=Path)
     parser.add_argument("--diary", type=Path, default=Path(__file__).parent / "diary")

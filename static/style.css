@@ -175,6 +175,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .lines { list-style: none; margin: 0; padding: 0; }
 .lines li { padding: .5rem 0; overflow-wrap: anywhere; }
 .lines .timed { display: grid; grid-template-columns: 3.5rem 1fr; }
+.chat-name { min-height: 2.75rem; margin: -.6rem 0; padding: .6rem 0; border: 0; background: none; color: var(--mark); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.talk { grid-column: 1 / -1; display: flex; flex-direction: column; gap: .3rem; padding: .75rem 0 .25rem; min-width: 0; }
+.talk .message { align-self: flex-start; max-width: 85%; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: .9rem; overflow-wrap: anywhere; }
+.talk .mine { align-self: flex-end; background: var(--line); }
+.talk .said { white-space: pre-wrap; }
+.talk .message a { display: inline-block; max-width: 100%; }
 .lines .priced { grid-template-columns: 3.5rem 1fr auto; column-gap: .5rem; }
 .priced .amount { color: var(--ink); }
 .when { color: var(--soft); font-variant-numeric: tabular-nums; }

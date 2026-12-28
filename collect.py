@@ -20,14 +20,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+from collections import Counter
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import discord_import
 import standins
-from discord_history import Discord
+from discord_history import Closed, Discord
+from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
 
@@ -1333,7 +1336,7 @@ class Collector:
         with self.lock, closing(self._open()) as db:
             return self._note(db, "discord", {})
 
-    def _save_discord(self, rows, notes, names, newest=True):
+    def _save_discord(self, rows, notes, names, newest=True, chats=()):
         """`names` are (kind, id, name, server's id). With `newest` off they're from long ago."""
         with self.lock, closing(self._open()) as db, db:
             for row in rows:
@@ -1344,11 +1347,59 @@ class Collector:
                 if rows or register.has(*name[:2]):  # not everyone they could write to
                     register.give(*name, newest=newest)
             self._set_note(db, "discord names", register.known)
+            if chats:  # {person's id: the direct chat with them}
+                self._set_note(db, "discord chats", {**self._note(db, "discord chats", {}), **dict(chats)})
             if register.renamed:
                 db.execute("DELETE FROM notes WHERE name = 'from discord'")  # so old days get the new name
             if rows:
                 first = self.local(min(row[2] for row in rows)).date() - timedelta(days=1)
                 self._redo(db, first, ("discord",))
+
+    def discord_chats(self):
+        with self.lock, closing(self._open()) as db:
+            return self._note(db, "discord chats", {})
+
+    def conversation(self, day, name, after=0):
+        """What was said in one of a day's chats, fetched each time and never saved."""
+        start, end = self.day_start(day), self.day_start(day + timedelta(days=1))
+        with self.lock, closing(self._open()) as db:
+            register = standins.Register(self._note(db, "discord names"))
+            places = Counter(tuple(json.loads(row[0])["to"]) for row in db.execute(
+                "SELECT data FROM events WHERE kind = 'discord message' AND start >= ? AND start < ?", (start, end)))
+            chats, me = self._note(db, "discord chats", {}), self._note(db, "discord", {}).get("me")
+            servers = {stand_in: key.partition(" ")[2] for key, stand_in in register.known["ids"].items()}
+        same = [place for place, _ in places.most_common() if register.name(*place) == name]
+        if not same:
+            raise ValueError("There's no chat by that name on this day.")
+        kind, number = same[0]
+        chat = chats.get(number) if kind == "Friend" else number
+        if kind == "Server":
+            raise NotReady("Discord doesn't say which channel this was in")
+        problem = "Discord isn't connected"
+        if self.discord and me:
+            try:
+                if not chat:
+                    chat, found = self.discord.find_chat(number)
+                    self._save_discord([], self._discord_notes(), [], chats=found)
+                if chat:
+                    where = (servers.get(register.known["servers"].get(register.known["ids"][f"Channel {number}"])), number) \
+                        if kind == "Channel" else chat
+                    found, more = self.discord.conversation(kind, where, me, start, end, after)
+                    return {"messages": [{**m, "at": self.clock(m["at"])} for m in found], "more": more,
+                            "side": kind == "Channel"}
+                problem = "this chat is closed in Discord"
+            except Closed:
+                problem = "Discord won't show this chat"
+            except DiscordTrouble as error:
+                problem = str(error)
+            except Exception as error:  # only its kind, since the words could hold part of a message
+                problem = f"Discord's answer was odd ({type(error).__name__})"
+        # The data package has their own side, if it's been made readable from here.
+        package = Path(self.env.get("ABOLETH_PACKAGE") or "/import/package.zip")
+        own = discord_import.conversation(package, chat or number, start, end) if not after else []
+        if not own:
+            raise NotReady(problem)
+        return {"messages": [{**m, "at": self.clock(m["at"])} for m in own], "more": None, "side": True, "problem": problem}
 
     def _nextcloud(self):
         settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
