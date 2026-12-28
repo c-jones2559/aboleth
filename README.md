@@ -85,6 +85,11 @@ when there are too few days to tell. The bubbles in Overview open the same page.
 **Ask** answers questions about your life, such as "when did I first move to uni?". It's off until you
 [set it up](#ask).
 
+On a touchscreen, swipe left or right to move between days on Log and Day, between weeks, months or
+years on Overview, and between topics in Trends. A swipe stops at today, and the arrows still go past
+it. In Trends, swiping right from a single activity or person goes back to the list. Swipes that start on a graph, a
+row that scrolls sideways or the very edge of the screen are left alone.
+
 Offline, Overview and Trends show what they did when last opened with a connection: the current week, month and year,
 and the last trends you looked at.
 
