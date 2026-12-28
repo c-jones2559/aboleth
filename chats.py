@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 from collections import namedtuple
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 from discord_history import CALL, SPOKEN, id_at, sent, web
@@ -73,6 +73,8 @@ class Chats:
     # writing
 
     def _write(self):
+        with suppress(PermissionError):  # when the folder is someone else's. The file is still private
+            self.path.parent.chmod(0o700)
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))  # so it's private from the start
         db = sqlite3.connect(self.path, timeout=PATIENCE)
         db.executescript(TABLES)
