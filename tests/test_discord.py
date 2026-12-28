@@ -191,17 +191,55 @@ class DiscordTest(unittest.TestCase):
         self.assertIn("messages: 150", self.file(15))
 
     def test_waits_when_told_to(self):
-        self.instead = [(429, {}, {"retry_after": 7.5}), (200, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "3"}, {"id": ME})]
+        self.instead = [(429, {}, {"retry_after": 7.5})]
         self.collector.discord.visit()
         self.assertIn(8.5, self.waits)
+        self.collector.discord.quiet = 0
+        self.instead = [(200, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "3"}, {"id": ME})]
+        self.collector.discord.visit()
         self.assertIn(3.0, self.waits)
         self.instead = [(429, {"Retry-After": "7200"}, b"slow down")]
         with self.assertRaises(Later) as caught:
             self.collector.discord.visit()
         self.assertEqual(caught.exception.wait, 7201)
-        self.instead = [(429, {}, {"retry_after": 1})] * 5
+        self.collector.discord.quiet = 0
+        self.instead = [(429, {}, {"retry_after": 1})] * 3
         with self.assertRaises(Later):
             self.collector.discord.visit()
+        self.assertEqual(self.collector.discord.paused(), 3600)
+
+    def test_keeps_to_a_share_of_the_limit(self):
+        discord = self.collector.discord
+
+        def limits(limit, left, resets):
+            return 200, {"X-RateLimit-Limit": str(limit), "X-RateLimit-Remaining": str(left), "X-RateLimit-Reset-After": str(resets)}, []
+
+        self.instead = [limits(4, 3, 30), limits(4, 2, 20), limits(4, 1, 10), limits(100, 99, 10), (200, {}, [])]
+        for _ in range(5):
+            discord.get("/x")
+        # 3 in 30 seconds, and a wait for the count to start again once those are used. Never faster than usual.
+        self.assertEqual([wait for wait in self.waits if wait], [2, 10, 10, 10, 10])
+        self.assertEqual(discord.allowed, 2)
+
+    def test_slows_down_when_told_to_and_remembers(self):
+        self.instead = [(429, {"Retry-After": "90"}, {"retry_after": 1})] * 2
+        self.collector.discord.get("/users/@me")
+        self.assertEqual([round(wait, 2) for wait in self.waits], [2, 91, 91])
+        self.instead = [(429, {}, {"retry_after": 3000})]
+        with self.assertRaises(Later):
+            self.collector.discord.get("/users/@me")
+        self.asked.clear()
+
+        again = self.make()  # as after a restart
+        again.discord.stop = mock.Mock(wait=self.waits.append, is_set=mock.Mock(side_effect=[False, True]))
+        again.discord.forever()
+        self.assertEqual((self.asked, self.waits[-1]), ([], 3001))
+        self.assertIn("carries on after 12:50", again.discord.status)
+        self.assertRegex(again.check()["Discord"], r"paused until 12:50 .*, 4\.7 seconds between requests")
+        self.now += 3002
+        again.discord.visit()
+        self.assertGreater(self.waits[-1], 4.7)
+        self.assertEqual((again.chats.pause()[1], again.discord.pace), (2, 2))  # it's all read
 
     def test_stops_when_discord_objects(self):
         for status, body in ((401, {"message": "401: Unauthorized", "code": 0}), (403, {"code": 40002}),

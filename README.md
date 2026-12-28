@@ -494,7 +494,8 @@ last three months once a day, so changing a category in Monzo changes it here.
 
 aboleth can read your Discord history with your own account's token. **Discord's rules don't allow programs
 to use a person's account**, so there's some risk of losing it. aboleth keeps that risk down but can't
-remove it: it only reads, waits two seconds between requests, waits when Discord asks, doesn't pretend to be the
+remove it: it only reads, waits at least two seconds between requests, keeps to 75% of the speed Discord allows, slows down
+more each time Discord asks (which it remembers after a restart), doesn't pretend to be the
 Discord app, and stops as soon as Discord objects.
 
 **Whoever has the token can use your account**: read everything and write as you. Keep it in `.env` and
