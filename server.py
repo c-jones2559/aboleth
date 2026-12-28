@@ -31,6 +31,8 @@ FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/merge.js": ("merge.js", "text/javascript; charset=utf-8"),
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
+    "/facts.js": ("facts.js", "text/javascript; charset=utf-8"),
+    "/pixel.woff2": ("pixel.woff2", "font/woff2"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/annotate.js": ("annotate.js", "text/javascript; charset=utf-8"),
@@ -50,7 +52,7 @@ FILES = {
     "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/manifest.json": ("manifest.json", "application/manifest+json"),
 }
-PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
+PUBLIC = {"/facts.js", "/pixel.woff2", "/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
@@ -92,6 +94,8 @@ def page_file(path, version):
     body = (STATIC / name).read_bytes()
     if name.endswith(".html"):
         body = re.sub(rb'((?:href|src)="/[\w-]+\.\w+)"', rb'\1?v=' + version.encode() + rb'"', body)
+    if name.endswith(".css"):
+        body = re.sub(rb'url\("(/[\w-]+\.\w+)"\)', rb'url("\1?v=' + version.encode() + rb'")', body)
     return body, kind
 
 

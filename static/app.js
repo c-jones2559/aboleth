@@ -461,7 +461,23 @@ function renderStreak() {
   $("streak-words").textContent = days === 1 ? "day in a row" : "days in a row";
   $("streak-hint").textContent = today ? "" : `Write something today to ${days ? "keep it going" : "start"}`;
   $("streak").classList.toggle("waiting", !today);
+  if (days !== splashed.days) splashed = { days, turn: 0 };
+  renderSplash();
 }
+
+// A fact about the streak's number, from facts.js. Tapping it shows another.
+let splashed = { days: null, turn: 0 };
+
+function renderSplash() {
+  const facts = factsAbout(splashed.days);
+  $("splash").hidden = !facts.length;
+  $("splash").textContent = facts[splashed.turn % facts.length] || "";
+}
+
+$("splash").addEventListener("click", () => {
+  splashed.turn++;
+  renderSplash();
+});
 
 // What was written on this date in earlier years, while today is on screen. Tapping one opens that day.
 function renderMemories() {
