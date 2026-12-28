@@ -127,4 +127,8 @@ class Reminder:
             time.sleep(EVERY)
 
     def start(self):
+        try:
+            Settings(self.diary).make_topic()
+        except OSError as error:
+            print(f"Reminder: couldn't save a topic ({type(error).__name__})", flush=True)
         threading.Thread(target=self.forever, daemon=True).start()

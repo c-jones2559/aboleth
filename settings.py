@@ -29,7 +29,7 @@ USUAL = {
     "claude": dict.fromkeys(SEEN, True),
     "summaries": {"on": True, "old": None},
     "page": {"hidden": [], "fun_facts": True, "on_this_day": True},
-    # A nudge through ntfy. The topic is made up here, and "page" is where tapping the reminder goes.
+    # A nudge through ntfy. A topic is made up when there is none, and "page" is where tapping the reminder goes.
     "reminder": {"on": False, "time": "21:00", "address": "", "topic": "", "page": ""},
 }
 
@@ -106,14 +106,29 @@ class Settings:
                     raise ValueError("There's no such setting.")
                 if name in ("address", "page"):
                     value = web_address(value)
+                if name == "topic" and isinstance(value, str):
+                    value = value.strip()
+                    if not _fits(section, name, value):
+                        raise ValueError("A topic can only have letters, numbers, - and _, and 64 of them at most.")
                 if not _fits(section, name, value):
                     raise ValueError("That setting can't be that.")
                 found[section][name] = value
-        if found["reminder"]["on"] and not found["reminder"]["topic"]:
-            # ntfy has no other lock: whoever knows the name can read it, so it can't be one to guess.
-            found["reminder"]["topic"] = f"aboleth-{secrets.token_hex(12)}"
+        if "reminder" in changes and not found["reminder"]["topic"]:
+            # ntfy has no other lock: whoever knows the name can read it, so it isn't one to guess.
+            found["reminder"]["topic"] = f"aboleth-{secrets.token_hex(8)}"
         self.diary._write(self.path, json.dumps(found, indent=1) + "\n")
         return found
+
+    def make_topic(self):
+        """Have a topic ready to be shown on the page, unless the file needs putting right first."""
+        try:
+            json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            return
+        if not self.read()["reminder"]["topic"]:
+            self.change({"reminder": {}})
 
     def kept_back(self):
         """The names of what Claude isn't to see."""

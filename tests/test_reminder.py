@@ -136,9 +136,27 @@ class ReminderTest(unittest.TestCase):
 
     def test_topic_is_made_once(self):
         topic = self.settings.read()["reminder"]["topic"]
-        self.assertRegex(topic, r"^aboleth-[0-9a-f]{24}$")
+        self.assertRegex(topic, r"^aboleth-[0-9a-f]{16}$")
         self.assertEqual(self.change(on=False)["topic"], topic)
         self.assertEqual(self.change(on=True)["topic"], topic)
+
+    def test_choosing_a_topic(self):
+        self.assertEqual(self.change(topic=" my_diary-1 ")["topic"], "my_diary-1")
+        self.assertRegex(self.change(topic="")["topic"], r"^aboleth-")
+        for wrong in ("my diary", "a/b", "x" * 65, "caf\u00e9", None):
+            with self.assertRaises(ValueError):
+                self.change(topic=wrong)
+
+    def test_topic_is_there_before_its_switched_on(self):
+        self.settings.path.unlink()
+        self.settings.make_topic()
+        found = self.settings.read()["reminder"]
+        self.assertEqual((found["on"], len(found["topic"])), (False, 24))
+        self.settings.make_topic()
+        self.assertEqual(self.settings.read()["reminder"], found)
+        self.settings.path.write_text("{broken")
+        self.settings.make_topic()
+        self.assertEqual(self.settings.path.read_text(), "{broken")
 
     def test_addresses(self):
         for typed, meant in (("ntfy.example.com", "https://ntfy.example.com"), (" http://10.0.0.2:8080/ ", "http://10.0.0.2:8080"), ("", ""),
