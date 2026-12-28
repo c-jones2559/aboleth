@@ -13,7 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from achievements import achievements  # noqa: E402
+from achievements import SECTION_OF, TRACKS, achievements  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats, period  # noqa: E402
 from status import Status  # noqa: E402
@@ -718,6 +718,9 @@ class TrendsTest(unittest.TestCase):
 
 
 class AchievementsTest(FolderTest):
+    def test_everything_has_a_heading(self):
+        self.assertEqual(sorted(SECTION_OF), sorted(TRACKS))
+
     def tracks(self, today):
         return {t["id"]: t for t in achievements(self.stats, date.fromisoformat(today))}
 
@@ -727,6 +730,7 @@ class AchievementsTest(FolderTest):
         streak = self.tracks("2026-12-12")["streak"]
         self.assertEqual((streak["value"], streak["now"], streak["next"]), (8, 2, 14))
         self.assertEqual(streak["reached"], [[3, "2026-12-03"], [7, "2026-12-07"]])
+        self.assertEqual((streak["section"], streak["ahead"][:2]), ("Streaks", [14, 30]))
         found = self.tracks("2026-12-13")
         self.assertEqual(found["streak"]["now"], 0)
         self.assertEqual(found["written"]["reached"], [[1, "2026-12-01"], [10, "2026-12-11"]])
