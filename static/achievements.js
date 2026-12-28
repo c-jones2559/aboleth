@@ -3,7 +3,8 @@
 // (achievements.py), and this shows them and says when there's a new one. Loaded before app.js,
 // whose helpers these functions use.
 
-let achieved = null; // the server's answer: [{id, icon, name, unit, value, now, streak, reached: [[1000, day]], next}]
+let achieved = null; // the server's answer: [{id, icon, name, unit, value, now, streak, section,
+// reached: [[1000, day]], next, ahead: [1500, 2000]}]
 let noticed = null; // milestones already seen on this device, as ["streak 1000"], or null before the first time
 let checkedFor = ""; // what the page said when they were last counted
 let checkedAt = 0;
@@ -62,38 +63,102 @@ async function checkAchievements() {
 
 // ---------- drawing ----------
 
-function medal({ track, n, day, id }, fresh) {
-  const button = make("button", `medal${fresh.has(id) ? " fresh" : ""}`);
+const RANKS = ["bronze", "silver", "gold", "amethyst"];
+const NEAREST = 3;
+
+// How grand a milestone is, by how far up its own list it comes.
+const rankOf = (i, total) => RANKS[Math.min(RANKS.length - 1, Math.floor((RANKS.length * i) / total))];
+const doneShare = ({ now: current, next }) => Math.min(1, current / next);
+
+function medal({ track, n, day, id, rank }, fresh) {
+  const button = make("button", `medal ${rank}${fresh.has(id) ? " fresh" : ""}`);
   const date = format(day, { day: "numeric", month: "short", year: "numeric" });
-  button.append(make("span", "disc", onMedal(n)), make("span", "", date));
-  button.setAttribute("aria-label", `${track.name}, ${withUnit(n, track.unit)}, reached ${date}. Open that day.`);
+  button.append(make("span", "badge", onMedal(n)), make("span", "", date));
+  if (fresh.has(id)) button.append(make("span", "new", "New"));
+  button.setAttribute("aria-label", `${track.name}, ${withUnit(n, track.unit)}, reached ${date}${fresh.has(id) ? ", new" : ""}. Open that day.`);
   button.onclick = () => {
-    $("achievements").close();
+    $("achievements").close?.();
     open(day);
     showTab("day");
   };
   return button;
 }
 
+// One that's still to come, greyed out.
+function lockedMedal(track, n) {
+  const box = make("div", `medal locked${n === track.next ? " next" : ""}`);
+  box.append(make("span", "badge", onMedal(n)), make("span", "", n === track.next ? "Next" : "Locked"));
+  box.setAttribute("role", "img");
+  box.setAttribute("aria-label", `${withUnit(n, track.unit)}, not reached yet`);
+  return box;
+}
+
+function progressBar(share) {
+  const bar = make("div", "track");
+  const fill = make("span");
+  fill.style.width = `${100 * share}%`;
+  bar.append(fill);
+  return bar;
+}
+
 function trackCard(track, fresh) {
-  const { icon, name, unit, value, now: current, streak, reached, next } = track;
-  const card = make("section", "track-card");
-  card.append(make("h3", "", `${icon} ${name}`));
+  const { icon, name, unit, value, now: current, streak, reached, next, ahead = [] } = track;
+  const card = make("section", "group track-card");
+  const head = make("div", "track-head");
+  const words = make("div");
   const longest = streak && value > current ? `, longest ${inFigures(value)}` : "";
-  card.append(make("p", "hint", `${withUnit(current, unit)}${longest}`));
-  if (next) {
-    const bar = make("div", "track");
-    const fill = make("span");
-    fill.style.width = `${(100 * current) / next}%`;
-    bar.append(fill);
-    card.append(bar, make("p", "hint", `${inFigures(next - current)} to go until ${inFigures(next)}`));
-  }
-  if (reached.length) {
-    const medals = make("div", "medals");
-    medals.append(...reached.map(([n, day]) => medal({ track, n, day, id: `${track.id} ${n}` }, fresh)).reverse());
-    card.append(medals);
+  words.append(make("h3", "", name), make("p", "hint", `${withUnit(current, unit)}${longest}`));
+  head.append(make("span", "track-icon", icon), words,
+    make("span", "tally", `${reached.length} of ${reached.length + ahead.length}`));
+  card.append(head);
+  if (next) card.append(progressBar(doneShare(track)), make("p", "hint", `${inFigures(next - current)} to go until ${inFigures(next)}`));
+  const row = make("div", "medals");
+  const total = reached.length + ahead.length;
+  row.append(...reached.map(([n, day], i) => medal({ track, n, day, id: `${track.id} ${n}`, rank: rankOf(i, total) }, fresh)),
+    ...ahead.map((n) => lockedMedal(track, n)));
+  card.append(row);
+  return card;
+}
+
+// How many there are, and the ones that are closest.
+function trophyCase() {
+  const earned = milestones(achieved).length;
+  const all = earned + achieved.reduce((sum, { ahead = [] }) => sum + ahead.length, 0);
+  const card = make("section", "group trophy-case");
+  const figure = make("p", "figure");
+  figure.append(make("strong", "", inFigures(earned)), make("span", "", `of ${inFigures(all)} earned`));
+  card.append(figure, progressBar(all ? earned / all : 0));
+  const close = achieved.filter((track) => track.next && track.now).sort((a, b) => doneShare(b) - doneShare(a)).slice(0, NEAREST);
+  if (close.length) {
+    const list = make("ul", "nearest");
+    for (const track of close) {
+      const row = make("li");
+      const words = make("span", "words", track.name);
+      words.append(make("span", "small", `${inFigures(track.next - track.now)} to go until ${inFigures(track.next)}`));
+      row.append(make("span", "track-icon", track.icon), words, make("span", "tally", `${Math.floor(100 * doneShare(track))}%`));
+      list.append(row);
+    }
+    card.append(make("h3", "", "Closest"), list);
   }
   return card;
+}
+
+// Rows start at the last one earned, with what comes next beside it. They can only be scrolled while on show.
+function lineUp() {
+  for (const row of $("achieved").querySelectorAll(".medals")) {
+    const next = row.querySelector(".next") || row.lastElementChild;
+    row.scrollLeft = next.offsetLeft - row.offsetLeft - (row.clientWidth - next.offsetWidth) * 0.6;
+  }
+}
+let linedUp = false;
+let observer = null; // notices the page being shown
+function watchForShowing() {
+  observer = new ResizeObserver(() => {
+    const showing = $("achieved").offsetWidth > 0;
+    if (showing && !linedUp) lineUp();
+    linedUp = showing;
+  });
+  observer.observe($("achieved"));
 }
 
 function renderAchievements(fresh, trouble = "") {
@@ -101,13 +166,16 @@ function renderAchievements(fresh, trouble = "") {
   const cards = [];
   if (trouble) cards.push(make("p", "hint", trouble));
   if (achieved) {
-    const all = milestones(achieved);
-    cards.push(make("p", "hint", all.length
-      ? `${inFigures(all.length)} earned. Tap one to open the day you reached it.`
-      : "Nothing earned yet. The first is three days in a row."));
-    cards.push(...achieved.map((track) => trackCard(track, fresh)));
+    cards.push(trophyCase());
+    // Ones kept on the phone from an older version have no sections.
+    for (const section of new Set(achieved.map((track) => track.section))) {
+      if (section) cards.push(make("h2", "part", section));
+      cards.push(...achieved.filter((track) => track.section === section).map((track) => trackCard(track, fresh)));
+    }
   }
   box.replaceChildren(...cards);
+  if (!observer) watchForShowing();
+  if (box.offsetWidth) lineUp();
 }
 
 async function openAchievements() {

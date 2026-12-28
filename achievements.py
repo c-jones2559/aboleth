@@ -16,6 +16,7 @@ MANY = (100, 500, 1000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 10000
 HOURS = (1, 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 
 # id: (icon, name, what one or more of it is called, the milestones), in the order they're shown.
+# SECTIONS below says which heading each goes under.
 TRACKS = {
     "streak": ("🔥", "Diary streak", "days in a row", STREAK),
     "written": ("📅", "Days written", "days", DAYS),
@@ -35,6 +36,16 @@ TRACKS = {
     "places": ("📍", "Different places", "places", SOME),
     "github": ("💻", "GitHub", "commits", SOME),
 }
+
+SECTIONS = {
+    "Streaks": ("streak",),
+    "Writing": ("written", "words", "perfect"),
+    "People and places": ("people", "places", "distance"),
+    "Music, games and films": ("songs", "music", "artists", "played", "games", "watching"),
+    "Moving": ("steps", "best", "workouts"),
+    "Making": ("github",),
+}
+SECTION_OF = {key: section for section, keys in SECTIONS.items() for key in keys}
 
 
 class Track:
@@ -145,10 +156,10 @@ def achievements(stats, today):
     def describe(key, icon, name, unit, track):
         streak = isinstance(track, Streak)
         ahead = track.steps[len(track.reached):]
-        return {"id": key, "icon": icon, "name": name, "unit": unit, "value": int(track.best),
+        return {"id": key, "section": SECTION_OF.get(key, "Streaks"), "icon": icon, "name": name, "unit": unit, "value": int(track.best),
                 "now": track.current(today) if streak else int(track.best), "streak": streak,
                 "reached": [list(pair) for pair in zip(track.steps, track.reached)],
-                "next": ahead[0] if ahead else None}
+                "next": ahead[0] if ahead else None, "ahead": list(ahead)}
 
     listed = [describe(key, *TRACKS[key][:3], track) for key, track in tracks.items()]
     # A hidden goal is one that was given up, so it's only here for what it earned.
