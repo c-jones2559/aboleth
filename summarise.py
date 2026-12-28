@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from settings import Settings, for_claude
 from stats import Stats, period
 from standins import RULE, StandIns
 from status import Status
@@ -37,6 +38,7 @@ CHAT_LETTERS = 6000  # of a day's Discord chats that are sent, about 1,500 token
 MESSAGE_LETTERS = 200  # of any one message
 MOST_CHATS = 5  # the ones they wrote most in
 TRIES = 3  # how many nights something that goes wrong is tried
+NIGHTS = 30  # how many runs the Settings page can look back on
 PATIENCE = 300  # seconds to wait for one summary
 
 SPANS = ("day", "week", "month", "year")
@@ -50,6 +52,10 @@ class Declined(Exception):
 
 class Limit(Exception):
     """The plan's limit has been reached, so stop until later."""
+
+
+class Changed(Exception):
+    """What Claude may see has changed since this run began, so it's for the next run to go on."""
 
 
 class Trouble(Exception):
@@ -109,6 +115,38 @@ def read_answer(stdout, stderr=""):
     if not reply.get("is_error") and reply.get("subtype") == "success":
         raise Declined  # it answered in its own words instead of writing a summary
     raise Trouble(" ".join(said.split())[:200] or str(reply.get("subtype")))
+
+
+def plan_used():
+    """{"five_hour": per cent used, "seven_day": per cent used} of the plan's limits, or {} if Claude Code won't say.
+
+    It's what its /usage shows, and asking costs nothing. Claude Code calls this experimental, so nothing depends on it."""
+    command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--tools", "", "--strict-mcp-config", "--safe-mode", "--setting-sources", "", "--no-session-persistence"]
+    question = {"type": "control_request", "request_id": "1", "request": {"subtype": "get_usage", "skip_behaviors": True}}
+    env = {name: value for name, value in os.environ.items() if name not in SIGN_INS}
+    env.update(DISABLE_TELEMETRY="1", DISABLE_ERROR_REPORTING="1")
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run(command, input=json.dumps(question) + "\n", capture_output=True, text=True,
+                                  encoding="utf-8", timeout=60, cwd=empty, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return read_usage(done.stdout)
+
+
+def read_usage(stdout):
+    for line in stdout.splitlines():
+        try:
+            reply = json.loads(line)
+            if reply["type"] == "control_response":
+                limits = reply["response"]["response"]["rate_limits"]
+                used = {name: limits[name].get("utilization_precise") or limits[name]["utilization"]
+                        for name in ("five_hour", "seven_day") if limits.get(name)}
+                return {name: float(value) for name, value in used.items() if value is not None}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return {}
 
 
 # ---------- what it's asked for ----------
@@ -644,6 +682,21 @@ class Summariser:
                 self._note("old days")
         self.periods(today)
 
+    def record(self, old, before, after, limited):
+        """Leave word of a night's run for the Settings page. `before` and `after` are from plan_used()."""
+        path = self.diary.root / ".aboleth" / "summary_runs.json"
+        try:
+            runs = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            runs = []
+        now = f"{datetime.now():%Y-%m-%d %H:%M}"
+        if self.count or limited:
+            # A limit that starts again during the run ends up lower than it was.
+            used = {name: round(value - before[name] if value >= before[name] else value, 1)
+                    for name, value in after.items() if name in before}
+            runs.append({"at": now, "written": self.count, "tokens": self.used["tokens"], "used": used, "limited": limited})
+        self.diary._write(path, json.dumps({"last": now, "old": old, "runs": runs[-NIGHTS:]}, indent=0) + "\n")
+
     def sample(self, count, today):
         """Days that differ: the best and worst rated, then short and long ones from different years."""
         days = [day for day in self.entries if day < today]
@@ -675,7 +728,8 @@ def main():
     parser.add_argument("--diary", type=Path, default=Path(__file__).parent / "diary")
     parser.add_argument("--model", default="sonnet", help="for days and weeks")
     parser.add_argument("--long-model", default="opus", help="for months and years")
-    parser.add_argument("--old", type=int, default=0, help="how many older days to catch up on each night")
+    parser.add_argument("--old", type=int, default=0,
+                        help="how many older days to catch up on each night, unless the Settings page says")
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--check", action="store_true", help="try it on a made-up day, sending nothing from the diary")
     only.add_argument("--show", type=date.fromisoformat, metavar="DAY", help="print what would be sent for a day, and stop")
@@ -694,10 +748,18 @@ def main():
     if not (wanted.diary / "activities.md").is_file():
         sys.exit(f"There's no diary in {wanted.diary}.")
     diary = Diary(wanted.diary)
+    settings = Settings(diary)
+    started = settings.read()
+    kept_back = [name for name, seen in started["claude"].items() if not seen]
+    chosen = started["summaries"]
+    if not chosen["on"] and not wanted.show:
+        print("Summaries are switched off on the Settings page.")
+        return
+    diary, _ = for_claude(diary, None, kept_back)
     today = date.fromisoformat(diary.now(datetime.now().astimezone())["day"])
     from chats import Chats
     from collect import Collector  # only here, because the Ask helper uses this file and doesn't need it
-    discord = {} if wanted.no_chats else {"chats": Chats(), "calendar": Collector(
+    discord = {} if wanted.no_chats or "discord" in kept_back else {"chats": Chats(), "calendar": Collector(
         diary, {"ABOLETH_TZ": os.environ.get("ABOLETH_TZ", "")})}
     if wanted.show:
         summariser = Summariser(diary, **discord)
@@ -719,13 +781,31 @@ def main():
         def say(text):
             print(f"{datetime.now():%Y-%m-%d %H:%M} {text}", flush=True)
 
-        summariser = Summariser(diary, model=wanted.model, long_model=wanted.long_model, say=say, **discord)
+        def ask(*asked):  # a night can take an hour, and a switch counts from when it's flipped
+            latest = settings.read()
+            if latest["claude"] != started["claude"] or not latest["summaries"]["on"]:
+                raise Changed
+            return ask_claude(*asked)
+
+        limited = False
+        summariser = Summariser(diary, ask, model=wanted.model, long_model=wanted.long_model, say=say, **discord)
         try:
             if wanted.days or wanted.sample:
                 days = wanted.days or summariser.sample(wanted.sample, today)
                 summariser._all([("day", day) for day in days if day in summariser.entries and day < today], today)
             else:
-                summariser.night(today, wanted.old)
+                before = plan_used()
+                old = wanted.old if chosen["old"] is None else chosen["old"]
+                try:
+                    summariser.night(today, old)
+                except Limit:
+                    limited = True
+                    raise
+                finally:
+                    after = plan_used() if summariser.count and before else {}
+                    summariser.record(wanted.old, before, after, limited)
+        except Changed:
+            say("stopping, because the settings changed. The next run goes on with the new ones")
         except Limit as error:
             say(f"stopping, and carrying on another night: {error}")
         except Trouble as error:

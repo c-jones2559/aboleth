@@ -51,6 +51,7 @@ UNNAMED = "Unnamed place"
 NOT_SPENDING = ["savings"]  # Monzo categories that are left out. Changing this corrects the days already saved
 RECENT_EVENTS = 31 * 86400  # how far back a changed calendar is looked at straight away
 SAME_TASK = 600  # seconds between two apps noting that the same thing was finished
+QUIET = 2 * 86400  # how long the phone can send nothing before the Settings page mentions it
 LOCKED_OUT = 6 * 3600  # how long to leave Nextcloud alone after it refuses the password
 
 WEATHER = {
@@ -1018,6 +1019,7 @@ class Collector:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.said = {}
+        self.worked = None  # {source: when it last worked}, read when it's first needed
         self.monzo = Monzo(self.env.get("MONZO_CLIENT_ID", ""), self.env.get("MONZO_CLIENT_SECRET", ""),
                            self.env.get("ABOLETH_KEYS") or Path(__file__).parent / "keys",
                            self._save_spending, self.wake.set)
@@ -2163,6 +2165,68 @@ class Collector:
             **({"reminders": state("Vikunja", True)} if self._vikunja() else {}),
         }
 
+    def _worked(self):
+        if self.worked is None:
+            with self.lock, closing(self._open()) as db:
+                self.worked = self._note(db, "worked", {})
+        return self.worked
+
+    def _note_working(self, report):
+        worked = {**self._worked(), **{source: time.time() for source, state in report.items() if state.startswith("working")}}
+        with self.lock, closing(self._open()) as db, db:
+            self._set_note(db, "worked", worked)
+        self.worked = worked
+
+    def _without_secrets(self, text):
+        for name, value in self.env.items():
+            if value and any(word in name for word in ("KEY", "TOKEN", "SECRET", "PASSWORD")):
+                text = text.replace(value, "…")
+        return text
+
+    def connections(self):
+        """[{name, state, at, problem}] for the Settings page: whether each source is on, off, starting or a problem, and
+        when it last worked. Asks nothing of the sources, and says nothing of the keys."""
+        try:
+            worked = self._worked()
+            with self.lock, closing(self._open()) as db:
+                heard = self._note(db, "phone")
+        except sqlite3.Error:
+            worked, heard = {}, None
+        rows = []
+
+        def add(name, source, ready):
+            said, row = self.said.get(source, ""), {"name": name, "state": "off", "at": None, "problem": ""}
+            if ready:
+                row["at"] = worked.get(source)
+                row["state"] = "on" if said.startswith("working") else "problem" if said else "starting"
+                if row["state"] == "problem":
+                    row["problem"] = self._without_secrets(said.removeprefix("not working: "))
+            rows.append(row)
+            return row
+
+        rows.append({"name": "iPhone", "state": "off" if not self.phone_key else "on" if heard else "starting",
+                     "at": heard if self.phone_key else None, "problem": ""})
+        if heard and self.phone_key and time.time() - heard > QUIET:
+            rows[-1].update(state="problem", problem="nothing has arrived for a while, so check the Shortcut still runs")
+        bank = self.monzo.status()
+        monzo = add("Monzo", "Monzo", bank["keys"])
+        if bank["keys"] and not (bank["connected"] and bank["approved"]):
+            monzo.update(state="problem", problem="approve it in the Monzo app" if bank["connected"] else "not connected yet")
+        monzo["link"] = "/monzo"
+        add("Navidrome", "Navidrome", (self.sources / "navidrome").is_dir())
+        add("Jellyfin", "Jellyfin", (self.sources / "jellyfin").is_dir())
+        add("Steam", "Steam", bool(self.env.get("STEAM_KEY") and self.env.get("STEAM_ID")))
+        add("Discord", "Discord", bool(self.discord))
+        if self.discord:
+            rows[-1]["at"] = self.chats.done or None  # it only reads once a night
+        add("Dawarich", "Dawarich", bool(self.env.get("DAWARICH_KEY")))
+        add("Nextcloud calendars", "Nextcloud", bool(self._nextcloud()))
+        add("Nextcloud files", "Nextcloud files", bool(self._wants_files()))
+        add("Vikunja", "Vikunja", bool(self._vikunja()))
+        add("GitHub", "GitHub", bool(self.env.get("GITHUB_TOKEN")))
+        add("Weather", "Weather", bool(self.diary.location))
+        return rows
+
     def check(self):
         """One line on each source, without changing anything."""
         report = {}
@@ -2285,6 +2349,10 @@ class Collector:
                 if self.said.get(source) != state:
                     print(f"{source}: {state}", flush=True)
             self.said = {s: v.split(",")[0] if v.startswith("working") else v for s, v in report.items()}
+            try:
+                self._note_working(report)
+            except sqlite3.Error:
+                pass  # only the Settings page misses it
             self.wake.wait(EVERY)
 
     def start(self):

@@ -6,8 +6,11 @@ import hmac
 import json
 import os
 import re
+import shutil
+import tempfile
 import threading
 import time
+import zipfile
 from datetime import date, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +21,7 @@ from zoneinfo import ZoneInfo
 from achievements import achievements
 from ask import Asker, Helper
 from collect import Collector, NotReady
+from settings import Settings
 from stats import Stats
 from status import Status
 from store import Conflict, Diary, is_list
@@ -40,6 +44,7 @@ FILES = {
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
+    "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/swipe.js": ("swipe.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
@@ -57,7 +62,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/swipe.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/map.js", "/swipe.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -141,7 +146,37 @@ def offline_copy(diary, moment, collector, status):
             "facts": {day.isoformat(): day_facts(diary, day, collector, statuses[day]) for day in days},
             "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
             "memories": {day.isoformat(): diary.memories(day) for day in ahead},
-            "sources": collector.connected() if collector else {}}
+            "sources": collector.connected() if collector else {}, "settings": Settings(diary).read()}
+
+
+def settings_page(diary, collector, ask_ready):
+    """What the Settings page shows. Keys and passwords stay in .env, and nothing here says what they are."""
+    folder = diary.root / ".aboleth"
+    try:
+        runs = json.loads((folder / "summary_runs.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        runs = None
+    try:  # the backup script touches this file when it's done
+        backup = (folder / "last-backup").stat().st_mtime
+    except FileNotFoundError:
+        backup = None
+    return {"settings": Settings(diary).read(), "connections": collector.connections() if collector else [],
+            "ask": ask_ready, "summaries": runs, "backup": backup}
+
+
+def zip_diary(diary, file):
+    """Everything that's written in the diary, but not aboleth's own notes in .aboleth."""
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as pack:
+        for folder, folders, names in os.walk(diary.root):
+            folders[:] = sorted(name for name in folders if not name.startswith("."))
+            for name in sorted(names):
+                path = Path(folder) / name
+                if name.startswith(".") or path.is_symlink():
+                    continue
+                try:
+                    pack.write(path, Path("diary") / path.relative_to(diary.root))
+                except (FileNotFoundError, ValueError):
+                    continue  # taken away just now, or dated before 1980, which a zip can't say
 
 
 def clean_entry(data):
@@ -202,6 +237,19 @@ def make_handler(diary, password="", collector=None, claude=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def send_diary(self):
+            with tempfile.TemporaryFile() as file:
+                zip_diary(diary, file)
+                size = file.tell()
+                file.seek(0)
+                self.send_response(200)
+                for name, value in (("Content-Type", "application/zip"), ("Content-Length", str(size)),
+                                    ("Content-Disposition", f'attachment; filename="diary-{date.today()}.zip"'),
+                                    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+                    self.send_header(name, value)
+                self.end_headers()
+                shutil.copyfileobj(file, self.wfile)
+
         def signed_in(self):
             if not password:
                 return True
@@ -257,6 +305,10 @@ def make_handler(diary, password="", collector=None, claude=None):
                     return self.reply(200, {"problem": str(error)})
             if url.path == "/api/ask":  # also outside the lock, because Asker holds it while it searches
                 return self.reply(200, asker.result(query["id"]) if "id" in query else {"ready": asker.ready()})
+            if url.path == "/api/settings":
+                return self.reply(200, settings_page(diary, collector, asker.ready()))
+            if url.path == "/api/download":
+                return self.send_diary()
             if url.path == "/monzo/callback":
                 ours = collector and collector.monzo.finish(query)
                 return self.reply(303, b"", "text/plain", [("Location", "/monzo" if ours else "/monzo?expired")])
@@ -356,6 +408,8 @@ def make_handler(diary, password="", collector=None, claude=None):
                 if path == "/api/annotations":
                     return self.reply(200, diary.annotate(parse_day(data["day"]), data["source"], data["item"],
                                                           data["was"], data["text"]))
+                if path == "/api/settings":
+                    return self.reply(200, Settings(diary).change(data["change"]))
                 if path == "/api/slept":
                     # "at" is when it was tapped, which can be days ago if the phone was offline.
                     at = datetime.strptime(data["at"], "%Y-%m-%d %H:%M") if data.get("at") else moment

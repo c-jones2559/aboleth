@@ -70,9 +70,9 @@ def main():
     parser.add_argument("--check", action="store_true", help="try it on a made-up day, sending nothing from the diary")
     wanted = parser.parse_args()
     if wanted.check:
-        from ask import ASK, shape_for
+        from ask import instructions_for, shape_for
         try:
-            answer, *_ = ask_claude(ASK, f"2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?\n\nAnswer now.",
+            answer, *_ = ask_claude(instructions_for(), f"2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?\n\nAnswer now.",
                                    shape_for(last=True), wanted.model, PATIENCE)
         except (Declined, Limit, Trouble) as error:
             sys.exit(f"It isn't working: {type(error).__name__}: {error}")

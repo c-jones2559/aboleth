@@ -23,14 +23,14 @@ function recallAchievements() {
   renderTrophies();
 }
 
-// The line under the streak that opens them.
+// The line under the streak when there is a new one, which opens them.
 function renderTrophies() {
   const fresh = newOnes();
-  let text = "Achievements";
+  let text = "";
   if (fresh.length === 1) text = `🏆 ${fresh[0].track.name}: ${withUnit(fresh[0].n, fresh[0].track.unit)}`;
   else if (fresh.length) text = `🏆 ${fresh.length} new achievements`;
   $("trophies").textContent = text;
-  $("trophies").classList.toggle("fresh", fresh.length > 0);
+  $("trophies").hidden = !text;
 }
 
 async function fetchAchievements() {
@@ -77,7 +77,6 @@ function medal({ track, n, day, id, rank }, fresh) {
   if (fresh.has(id)) button.append(make("span", "new", "New"));
   button.setAttribute("aria-label", `${track.name}, ${withUnit(n, track.unit)}, reached ${date}${fresh.has(id) ? ", new" : ""}. Open that day.`);
   button.onclick = () => {
-    $("achievements").close?.();
     open(day);
     showTab("day");
   };
@@ -178,16 +177,18 @@ function renderAchievements(fresh, trouble = "") {
   if (box.offsetWidth) lineUp();
 }
 
-async function openAchievements() {
+const achieving = () => !$("achievements").hidden;
+
+async function enterAchievements() {
+  renderHead();
   const fresh = new Set(newOnes().map(({ id }) => id));
   const show = (trouble) => {
+    if (!achieving()) return; // gone to another page meanwhile
     renderAchievements(fresh, trouble);
     if (achieved) markNoticed();
     renderTrophies();
   };
   show(achieved ? "" : "Counting…");
-  $("achievements").showModal();
-  $("achievements").scrollTop = 0;
   try {
     await sync(); // so that what was just typed counts
     const before = JSON.stringify(achieved);
