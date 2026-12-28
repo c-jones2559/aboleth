@@ -1,7 +1,7 @@
 // Run with: node --test tests/*.js
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isCovered, isList, nameFit, periodOf, runUpTo, settle, shift } = require("../static/rules.js");
+const { isCovered, isList, nameFit, periodOf, recentFirst, runUpTo, settle, shift } = require("../static/rules.js");
 
 const item = (name, aliases = []) => ({ name, aliases });
 const group = (key, items, aliases = []) => ({ key, items, aliases });
@@ -57,4 +57,15 @@ test("people and games keep their sections when renamed", () => {
   assert.ok(isList(group("people", [])));
   assert.ok(isList(group("friends", [], ["people"])));
   assert.ok(!isList(group("sleep", [])));
+});
+
+test("the five latest games come first, then the most played", () => {
+  const played = {
+    a: { days: 900, last: "2024-01-01" }, b: { days: 1, last: "2026-03-01" }, c: { days: 50, last: "2023-01-01" },
+    d: { days: 2, last: "2026-03-05" }, e: { days: 3, last: "2026-03-04" }, f: { days: 4, last: "2026-03-04" },
+    g: { days: 5, last: "2026-02-01" }, h: { days: 70, last: "2025-12-01" },
+  };
+  const order = recentFirst([..."nabcdefgh"], (name) => played[name] || null);
+  assert.equal(order.join(""), "dfebg" + "ahc" + "n");
+  assert.deepEqual(recentFirst(["y", "x"], () => null), ["y", "x"]);
 });

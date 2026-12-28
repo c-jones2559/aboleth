@@ -143,6 +143,9 @@ changed from the page too, with "Edit activities and goals".
 finds anyone by any of their names, spelled roughly right, including names in old entries that
 aren't on the list. Picking one of those for today puts them on the list.
 
+Games are in order of when you ticked them: the five most recent first, then the rest by how many
+days they're on. Time played on Steam doesn't count towards that.
+
 People who haven't been picked in about six months (183 days) are put away: off the page, but still
 in the search. Nothing is changed in `activities.md`, and picking them brings them back. Someone new
 to the list gets six months from when they joined it, which is noted in `diary/.aboleth/added.json`.

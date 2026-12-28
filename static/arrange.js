@@ -168,7 +168,11 @@ function stopPlacing() {
 }
 document.getElementById("placing").lastElementChild.onclick = stopPlacing;
 
-function moveItem({ group, item }, target, section, before) {
+async function moveItem({ group, item }, target, section, before) {
+  if (target === group && section === item.section && isKind(group, "games")) {
+    setStatus("Games are sorted by when you played them.");
+    return false;
+  }
   return editActivities({
     op: "move", group: group.name, label: item.name,
     item: { group: target.name, section, before: before || "" },

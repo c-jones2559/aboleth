@@ -606,6 +606,21 @@ function pickedIn(group) {
   };
 }
 
+// Games in the order they're most likely to be wanted. Everything else stays as it was arranged.
+function inOrder(group, items) {
+  if (!isKind(group, "games")) return items;
+  const when = pickedIn(group);
+  const latest = {}; // on this device, which the server may not have counted yet
+  for (const day of new Set([...copies.keys(), ...drafts.keys()])) {
+    for (const name of onDevice(day).activities[group.key] || []) if (!(latest[name] > day)) latest[name] = day;
+  }
+  return recentFirst(items, (item) => {
+    const { days, last } = when(item) || { days: 0, last: "" };
+    const here = latest[item.name] || "";
+    return here > last ? { days: days + 1, last: here } : { days, last };
+  });
+}
+
 // People who haven't been picked in about six months, and didn't join the list since. They're
 // worked out each time, so picking one brings them straight back.
 function peopleAway(group) {
@@ -648,8 +663,8 @@ function plainButton(text, action) {
 // this entry that aren't on the list.
 function shownItems(group, section, away) {
   const chosen = entry.activities[group.key] || [];
-  const items = group.items.filter((item) => item.section === section
-    && (editing || !(item.hidden || away.has(item)) || chosen.includes(item.name)));
+  const items = inOrder(group, group.items.filter((item) => item.section === section
+    && (editing || !(item.hidden || away.has(item)) || chosen.includes(item.name))));
   if (section || editing) return items;
   const known = new Set(group.items.map((item) => item.name));
   return [...items, ...chosen.filter((name) => !known.has(name)).map((name) => ({ icon: "", name }))];
@@ -876,16 +891,16 @@ function renderCatalogue() {
     }));
   }
   if (typed) {
-    const matches = [...group.items, ...others]
+    const matches = inOrder(group, [...group.items, ...others])
       .map((item) => ({ item, fit: nameFit(typed, [item.name, ...item.aliases]), days: when(item)?.days || 0 }))
       .filter((match) => match.fit < Infinity)
-      .sort((a, b) => a.fit - b.fit || b.days - a.days);
+      .sort((a, b) => a.fit - b.fit || (isKind(group, "games") ? 0 : b.days - a.days));
     for (const { item } of matches) box.append(catalogueRow(group, item, away, when(item)));
     return;
   }
   const part = (title, items) => {
     if (title && items.length) box.append(make("h3", "", title));
-    for (const item of items) box.append(catalogueRow(group, item, away, when(item)));
+    for (const item of inOrder(group, items)) box.append(catalogueRow(group, item, away, when(item)));
   };
   for (const section of ["", ...group.sections]) part(section, group.items.filter((item) => item.section === section));
   part("In your entries, but not on this list", others);
