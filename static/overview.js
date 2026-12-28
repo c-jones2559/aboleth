@@ -281,32 +281,60 @@ function chart(name, data) {
 function yearGrid(data) {
   const box = make("div", "year");
   const grid = make("div", "squares");
-  const readout = makeReadout("Tap a square to see that day.");
   for (let month = 1; month <= 12; month += 1) {
     const first = `${data.from.slice(0, 5)}${pad(month)}-01`;
     grid.append(make("span", "month", format(first, { month: "narrow" })));
     for (let day = first; day.slice(0, 7) === first.slice(0, 7); day = shift(day, 1)) {
       const rating = data.series.rating[Math.round((asDate(day) - asDate(data.from)) / 86400000)] ?? null;
       const square = make("span", rating === null ? "square" : `square ${moodClass(rating)}`);
-      if (rating !== null) Object.assign(square.dataset, { day, rating });
+      if (day <= now.day) Object.assign(square.dataset, { day, rating: rating ?? "not rated" });
       square.style.gridColumn = Number(day.slice(8)) + 1;
       square.style.gridRow = month;
       grid.append(square);
     }
   }
-  // The squares are smaller than a finger, so sliding along them works too.
-  const pick = (event) => {
-    if (event.pointerType !== "mouse" && event.type === "pointermove" && !event.buttons) return;
-    const square = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-day]");
-    if (!square || !grid.contains(square)) return;
-    const { day, rating } = square.dataset;
-    readout.show(square, { day, to: "day" }, `${format(day, { weekday: "long", day: "numeric", month: "long" })}: ${rating}`);
+  // The squares are smaller than a finger. So the day under it is named above it, sliding moves to
+  // another, and it opens on letting go. Scrolling the page cancels that.
+  const bubble = make("span", "day-bubble");
+  bubble.hidden = true;
+  let picked = null;
+  const drop = () => {
+    picked?.classList.remove("picked");
+    picked = null;
+    bubble.hidden = true;
   };
+  const pick = (event) => {
+    if (event.pointerType !== "mouse" && event.type === "pointermove" && !picked) return;
+    const square = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-day]");
+    if (!square || !grid.contains(square)) return drop();
+    if (square === picked) return;
+    drop();
+    picked = square;
+    square.classList.add("picked");
+    const { day, rating } = square.dataset;
+    bubble.textContent = `${format(day, { weekday: "short", day: "numeric", month: "long" })}: ${rating}`;
+    bubble.hidden = false;
+    const half = bubble.offsetWidth / 2;
+    bubble.style.left = `${Math.min(grid.clientWidth - half, Math.max(half, square.offsetLeft + square.offsetWidth / 2))}px`;
+    bubble.style.top = `${square.offsetTop}px`;
+  };
+  grid.append(bubble);
   grid.onpointerdown = pick;
   grid.onpointermove = pick;
+  grid.onpointercancel = drop;
+  grid.onpointerleave = drop;
+  // Otherwise the tap goes on to press whatever the Day tab has in the same spot.
+  grid.addEventListener("touchend", (event) => event.cancelable && event.preventDefault());
+  grid.onpointerup = (event) => {
+    if (event.button) return;
+    const day = picked?.dataset.day;
+    drop();
+    if (day) openDay(day);
+  };
   grid.setAttribute("role", "img");
   grid.setAttribute("aria-label", "Every day's rating. The bars above have each month's average, and opening a month lists its days.");
-  box.append(make("h3", "", "Every day"), grid, colourKey("1", "10"), readout);
+  box.append(make("h3", "", "Every day"), grid, colourKey("1", "10"),
+    make("p", "hint", "Tap a day to open it. Hold and slide to find the right one."));
   return box;
 }
 
@@ -321,20 +349,18 @@ function colourKey(from, to) {
 // A month laid out like a calendar, each day in the colour of its rating.
 function monthGrid(data) {
   const grid = make("div", "calendar");
-  const readout = makeReadout("Tap a day to see it.");
   for (let i = 0; i < 7; i += 1) grid.append(make("span", "weekday", format(shift("2026-12-21", i), { weekday: "narrow" })));
   for (let day = data.from, i = 0; day <= data.to; day = shift(day, 1), i += 1) {
     const rating = data.series.rating[i] ?? null;
-    const cell = make(rating === null ? "span" : "button", `date ${rating === null ? "" : moodClass(rating)}`, String(i + 1));
+    const cell = make(day <= now.day ? "button" : "span", `date ${rating === null ? "" : moodClass(rating)}`, String(i + 1));
     if (!i) cell.style.gridColumnStart = ((asDate(day).getUTCDay() + 6) % 7) + 1;
-    if (rating !== null) {
-      const text = `${longDay(day)}: ${oneDecimal(rating)}`;
-      cell.setAttribute("aria-label", text);
-      cell.onclick = () => readout.show(cell, { day, to: "day" }, text);
+    if (day <= now.day) {
+      cell.setAttribute("aria-label", `Open ${longDay(day)}, ${rating === null ? "not rated" : `rated ${oneDecimal(rating)}`}`);
+      cell.onclick = () => openDay(day);
     }
     grid.append(cell);
   }
-  return [grid, colourKey("1", "10"), readout];
+  return [grid, colourKey("1", "10"), make("p", "hint", "Tap a day to open it.")];
 }
 
 // ---------- cards ----------
