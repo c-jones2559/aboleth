@@ -97,6 +97,17 @@ class AskTest(unittest.TestCase):
         totals = self.look("totals", sources=["sleep", "spending"], by="month")
         self.assertIn("June 2025: 1 days written, 3 words; average rating 6.00 (from 1 days); average sleep 7h 10m (from 1 days); spent £4.50", totals)
 
+    def test_notes_on_what_was_collected(self):
+        self.put("2025-06-01", "spending", "---\nspent: £4.50\n---\n\n- 12:31 £4.50 Some Cafe (eating out)\n")
+        self.put("2025-06-01", "discord", "---\nmessages: 2\n---\n\n- 12:31 robin: 2 messages\n")
+        self.diary.annotate(date(2025, 6, 1), "spending", "12:31 £4.50 Some Cafe (eating out)", "", "farewell cake")
+        self.diary.annotate(date(2025, 6, 1), "discord", "12:31 robin: 2 messages", "", "farewell cousin")
+        self.assertIn('"farewell" in entries: 1 day', self.look("search", words=["farewell"]))
+        for asked in ({}, {"sources": ["spending", "discord"]}):
+            day = self.look("days", dates=["2025-06-01"], **asked)
+            self.assertEqual(day.count("farewell cake"), 1)
+            self.assertNotIn("cousin", day)
+
     def test_counting_names_and_time(self):
         for day in ("2024-02-01", "2025-02-01", "2025-02-02"):
             self.log(day, "Out.", 8, "people: [Lex]\n")

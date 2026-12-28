@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 from datetime import date, datetime, time, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 
 RESERVED = {"day", "written", "updated", "rating", "song"}
@@ -42,6 +43,9 @@ group. After a name, (aka Al, Lex) adds other names for it and (hidden) keeps it
 
 class Conflict(Exception):
     """The file changed since the page loaded it."""
+
+
+NOTE_LENGTH = 5_000  # letters in one note on something that was collected
 
 
 # ---------- front matter ----------
@@ -240,6 +244,59 @@ def group_key(name):
 
 
 # ---------- summaries ----------
+
+# ---------- notes on what was collected ----------
+
+def read_annotations(text):
+    """(front matter, anything before the first line with a note, [{source, item, text}]) from annotations.md."""
+    fields, body = split_document(text)
+    notes, loose, source = [], [], ""
+    note = None
+    for line in body.split("\n"):
+        if line.startswith("## "):
+            source, note = line[3:].strip(), None
+        elif line.startswith("- ") and source:
+            note = {"source": source, "item": line[2:].strip(), "text": []}
+            notes.append(note)
+        elif note:
+            note["text"].append(re.sub(r"^\s*(> ?)?", "", line).rstrip())
+        elif line.strip():
+            loose.append(line)
+    for note in notes:
+        note["text"] = "\n".join(note["text"]).strip()
+    return [line for raw in fields.values() for line in raw], loose, notes
+
+
+def write_annotations(head, loose, notes):
+    parts = ["---\n" + "\n".join(head) + "\n---"]
+    if loose:
+        parts.append("\n".join(loose))
+    for source in dict.fromkeys(note["source"] for note in notes):
+        items = ["\n".join([f"- {note['item']}", *(f"  > {line}".rstrip() for line in note["text"].split("\n"))])
+                 for note in notes if note["source"] == source]
+        parts.append(f"## {source}\n\n" + "\n".join(items))
+    return "\n\n".join(parts) + "\n"
+
+
+def _parts(line):
+    """When a line started, and what it's about without the length or count that can still go up."""
+    time, rest = re.fullmatch(r"(\d\d:\d\d(?= ))?(?: to \d\d:\d\d)?,? ?(.*)", line).groups()
+    return time, re.sub(r"(: \d+ messages?| \([^()]*\))$", "", rest)
+
+
+def find_line(item, lines):
+    """The line that a note was put on, as it is now, or None if it's gone.
+
+    Collected lines get written again: a payment settles for more, or a chat goes on for longer."""
+    if item in lines:
+        return item
+    time, about = _parts(item)
+    alike = {line: SequenceMatcher(None, item, line).ratio() for line in lines if time and _parts(line)[0] == time}
+    if alike and max(alike.values()) >= 0.6:
+        return max(alike, key=alike.get)
+    same = [line for line in lines if _parts(line)[1] == about]
+    return same[0] if len(same) == 1 else None
+
 
 def summary_key(span, day):
     """What a day's, week's, month's or year's summary is called, such as week/2026-W53."""
@@ -629,7 +686,7 @@ class Diary:
         """What was collected for a day: [{name, fields, lines}], one for each file."""
         found = []
         for path in sorted(self.folder(day).glob("*.md")):
-            if path.name.startswith(".") or path.stem in ("entry", "day", "summary"):
+            if path.name.startswith(".") or path.stem in ("entry", "day", "summary", "annotations"):
                 continue
             try:
                 fields, body = split_document(path.read_text(encoding="utf-8", errors="replace"))
@@ -642,6 +699,55 @@ class Diary:
                 "lines": [line for line in lines if line],
             })
         return found
+
+    # notes on what was collected, kept apart because the collector writes its own files again
+
+    def annotations(self, day, files=None):
+        """[{source, item, line, text}]. The item is the line as it was, and the line is how it is now."""
+        try:
+            notes = read_annotations((self.folder(day) / "annotations.md").read_text(encoding="utf-8", errors="replace"))[2]
+        except FileNotFoundError:
+            return []
+        lines = {file["name"]: file["lines"] for file in (self.facts(day) if files is None else files)}
+        taken = {(note["source"], note["item"]) for note in notes}
+        for note in notes:
+            here = lines.get(note["source"], [])
+            free = [line for line in here if line == note["item"] or (note["source"], line) not in taken]
+            note["line"] = find_line(note["item"], free) or note["item"]
+            taken.add((note["source"], note["line"]))
+        return [note for note in notes if note["text"]]
+
+    def annotate(self, day, source, item, was, text):
+        """Put a note on a line, or take it off with no text. `was` is the note that the page was showing."""
+        if not all(isinstance(value, str) for value in (source, item, was, text)):
+            raise ValueError("That note isn't in the right shape.")
+        text = "\n".join(line.rstrip() for line in text.splitlines()).strip()
+        source, item = source.strip(), item.strip()
+        if not source or not item or len((source + item).splitlines()) != 1:
+            raise ValueError("That note isn't on anything.")
+        if len(text) > NOTE_LENGTH:
+            raise ValueError("That note is too long.")
+        path = self.folder(day) / "annotations.md"
+        try:
+            head, loose, notes = read_annotations(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            head, loose, notes = [], [], []
+        note = next((note for note in notes if (note["source"], note["item"]) == (source, item)), None)
+        now = note["text"] if note else ""
+        if now not in (was.strip(), text, ""):  # it was also changed somewhere else, so keep both
+            text = now if not text or f"\n{text}\n" in f"\n{now}\n" else f"{now}\n{text}"
+        if text == now:
+            return self.annotations(day)
+        if note:
+            note["text"] = text
+        else:
+            notes.append({"source": source, "item": item, "text": text})
+        notes = [note for note in notes if note["text"]]
+        if notes or loose:
+            self._write(path, write_annotations(head or [f"day: {day.isoformat()}"], loose, notes))
+        else:
+            path.unlink(missing_ok=True)
+        return self.annotations(day)
 
     # summaries, which summarise.py writes
 

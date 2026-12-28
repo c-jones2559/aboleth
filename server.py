@@ -33,6 +33,7 @@ FILES = {
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
+    "/annotate.js": ("annotate.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
@@ -54,7 +55,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -105,13 +106,17 @@ def worker_script(version):
 def day_facts(diary, day, collector=None, status=()):
     """Everything in a day's folder but the entry, and where life was, which is worked out."""
     files = diary.facts(day)
+    annotations = diary.annotations(day, files)
     for file in files:
         if file["name"] == "heart" and collector:  # its file only has a line for each hour
             file["points"] = collector.heart_graph(day)
     summary = diary.summary("day", day)
     if summary:
         files.append({"name": "summary", "fields": {}, "lines": [], "summary": summary})
-    if status:  # files that start with a dot are left out, so no file can have this name
+    # Files that start with a dot are left out, so no file can have these names.
+    if annotations:
+        files.append({"name": ".annotations", "fields": {}, "lines": [], "annotations": annotations})
+    if status:
         files.append({"name": ".status", "fields": {}, "lines": [], "rows": status})
     return files
 
@@ -344,6 +349,9 @@ def make_handler(diary, password="", collector=None, claude=None):
             with lock:
                 if path == "/api/entry":
                     return self.reply(200, diary.save(parse_day(data["day"]), clean_entry(data), moment))
+                if path == "/api/annotations":
+                    return self.reply(200, diary.annotate(parse_day(data["day"]), data["source"], data["item"],
+                                                          data["was"], data["text"]))
                 if path == "/api/slept":
                     # "at" is when it was tapped, which can be days ago if the phone was offline.
                     at = datetime.strptime(data["at"], "%Y-%m-%d %H:%M") if data.get("at") else moment

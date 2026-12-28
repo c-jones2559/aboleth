@@ -17,7 +17,7 @@ from achievements import achievements  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats, period  # noqa: E402
 from status import Status  # noqa: E402
-from store import Conflict, Diary, civil_dawn  # noqa: E402
+from store import Conflict, Diary, civil_dawn, find_line  # noqa: E402
 from timeline import Timeline  # noqa: E402
 from trends import trends, trends_of  # noqa: E402
 
@@ -365,6 +365,67 @@ class FolderTest(unittest.TestCase):
 
     def log(self, day, **changes):
         self.diary.save(date.fromisoformat(day), entry(**changes), NOW)
+
+
+class AnnotationsTest(unittest.TestCase):
+    CAFE = "12:31 £4.50 Some Cafe (eating out)"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.diary = Diary(temp.name)
+        self.folder = self.diary.folder(DAY)
+        self.folder.mkdir(parents=True)
+        self.spend(self.CAFE, "18:02 £20.00 Big Shop (groceries)")
+
+    def spend(self, *lines):
+        (self.folder / "spending.md").write_text("---\nspent_gbp: 1\n---\n\n" + "".join(f"- {line}\n" for line in lines))
+
+    def note(self, text, was="", item=CAFE):
+        return self.diary.annotate(DAY, "spending", item, was, text)
+
+    def texts(self):
+        return [(note["line"], note["text"]) for note in self.diary.annotations(DAY)]
+
+    def test_round_trip(self):
+        tricky = "for Sam's cake\n\n- one\n## two\n> three\n---"
+        self.assertEqual(self.note(tricky), [{"source": "spending", "item": self.CAFE, "line": self.CAFE, "text": tricky}])
+        self.note("weekly shop", item="18:02 £20.00 Big Shop (groceries)")
+        self.assertEqual(self.texts(), [(self.CAFE, tricky), ("18:02 £20.00 Big Shop (groceries)", "weekly shop")])
+        self.assertEqual([file["name"] for file in self.diary.facts(DAY)], ["spending"])
+        self.note("", tricky)
+        self.note("", "weekly shop", "18:02 £20.00 Big Shop (groceries)")
+        self.assertFalse((self.folder / "annotations.md").exists())
+
+    def test_follows_a_line_that_changes(self):
+        self.note("cake")
+        tipped = "12:31 £5.50 Some Cafe (general)"
+        self.spend("12:31 £80.00 Garage (transport)", tipped)
+        self.assertEqual(self.texts(), [(tipped, "cake")])
+        self.spend("12:31 £80.00 Garage (transport)")
+        self.assertEqual(self.texts(), [(self.CAFE, "cake")])  # gone, but the note is kept
+        self.assertEqual(find_line("general: 2 messages", ["general: 9 messages"]), "general: 9 messages")
+        self.assertIsNone(find_line("all day: Sam's birthday", ["all day: Tom's birthday"]))
+
+    def test_changed_in_two_places(self):
+        self.note("cake")
+        self.assertEqual(self.note("cake")[0]["text"], "cake")  # the answer got lost, so it was sent again
+        self.assertEqual(self.note("for Sam")[0]["text"], "cake\nfor Sam")
+        self.assertEqual(self.note("for Sam")[0]["text"], "cake\nfor Sam")
+        self.assertEqual(self.note("", "cake")[0]["text"], "cake\nfor Sam")
+        self.assertEqual(self.note("tea", "cake\nfor Sam")[0]["text"], "tea")
+
+    def test_hand_edits_survive(self):
+        path = self.folder / "annotations.md"
+        path.write_text(f"---\nmood: odd\n---\n\nhello\n\n## spending\n- {self.CAFE}\n  cake\n")
+        self.assertEqual(self.texts(), [(self.CAFE, "cake")])
+        self.note("tea", "cake")
+        self.assertEqual(path.read_text(), f"---\nmood: odd\n---\n\nhello\n\n## spending\n\n- {self.CAFE}\n  > tea\n")
+
+    def test_refused(self):
+        for bad in ({"item": "a\nb"}, {"item": " "}, {"text": "x" * 5001}, {"text": None}):
+            with self.assertRaises(ValueError):
+                self.note(**{"text": "x", **bad})
 
 
 class StatsTest(FolderTest):
@@ -825,6 +886,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/timeline", {"op": "born", "born": "2000-01-31"}, **write)[0], 200)
         rows = json.loads(self.call("/api/facts?day=2024-01-30", **write)[2])[-1]["rows"]
         self.assertEqual(rows, [["Age", "23"], ["Living", "flat, since September"]])
+
+    def test_annotations(self):
+        write = {"X-Aboleth": "1"}
+        note = {"day": f"{DAY}", "source": "music", "item": "14:02 Song", "was": "", "text": "on the bus"}
+        self.assertEqual(self.call("/api/annotations", note, **write)[0], 401)
+        write["Cookie"] = self.call("/api/login", {"password": "secret"}, **write)[1]["Set-Cookie"].split(";")[0]
+        saved = json.loads(self.call("/api/annotations", note, **write)[2])
+        self.assertEqual(saved, [{"source": "music", "item": "14:02 Song", "line": "14:02 Song", "text": "on the bus"}])
+        files = json.loads(self.call(f"/api/facts?day={DAY}", **write)[2])
+        self.assertIn({"name": ".annotations", "fields": {}, "lines": [], "annotations": saved}, files)
+        self.assertEqual(self.call("/api/annotations", {**note, "item": ""}, **write)[0], 400)
 
     def test_offline(self):
         write = {"X-Aboleth": "1"}

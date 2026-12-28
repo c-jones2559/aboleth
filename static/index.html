@@ -131,6 +131,14 @@
       <button type="button" class="plain" data-close>Cancel</button><button class="main-button">Save</button></div>
   </form>
 </dialog>
+<dialog id="note-editor" aria-labelledby="note-title">
+  <form id="note-form" class="form">
+    <div><h2 id="note-title"></h2><p id="note-detail" class="hint"></p></div>
+    <textarea id="note-text" rows="4" maxlength="5000" aria-label="Your note" placeholder="Your note"></textarea>
+    <div class="ends"><button id="note-remove" type="button" class="plain">Remove</button>
+      <button type="button" class="plain" data-close>Cancel</button><button class="main-button">Save</button></div>
+  </form>
+</dialog>
 <dialog id="group-editor" aria-labelledby="group-title">
   <form id="group-form" class="form">
     <h2 id="group-title"></h2>
@@ -149,6 +157,7 @@
 <script src="/merge.js"></script>
 <script src="/arrange.js"></script>
 <script src="/day.js"></script>
+<script src="/annotate.js"></script>
 <script src="/timeline.js"></script>
 <script src="/overview.js"></script>
 <script src="/trends.js"></script>

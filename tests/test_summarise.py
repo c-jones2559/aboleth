@@ -73,6 +73,18 @@ class SummariseTest(unittest.TestCase):
         self.assertNotIn("summary", [file["name"] for file in self.diary.facts(day)])
         self.assertEqual(self.night(), [])
 
+    def test_notes_on_what_was_collected(self):
+        day = TODAY - timedelta(days=1)
+        self.log(day)
+        self.put(day, "spending", "---\nspent_gbp: 4.50\n---\n\n- 12:31 £4.50 Some Cafe (eating out)\n")
+        self.put(day, "discord", "---\nmessages: 2\n---\n\n- 12:31 robin: 2 messages\n")
+        self.night()
+        self.diary.annotate(day, "spending", "12:31 £4.50 Some Cafe (eating out)", "", "cake for Sam")
+        self.diary.annotate(day, "discord", "12:31 robin: 2 messages", "", "that's my cousin")
+        self.assertEqual(self.night(), ["Thursday 19 March 2026"])  # written again, since there's more to say
+        self.assertIn('their note on "12:31 £4.50 Some Cafe (eating out)": cake for Sam', self.material)
+        self.assertNotIn("cousin", self.material)
+
     def test_rewritten_only_when_it_should_be(self):
         near, far = TODAY - timedelta(days=2), TODAY - timedelta(days=60)
         for day in (near, far):

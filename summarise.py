@@ -241,10 +241,17 @@ def fingerprint(*parts):
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
 
 
+def annotated(notes):
+    """Notes someone put on what was collected, as text."""
+    return [f"- their note on \"{note['line']}\": {' '.join(note['text'].split())}" for note in notes]
+
+
 def collected(diary, stats, day, only=None, without=()):
     """What was collected for a day, as text. `only` is the names of the files to use, and `without` the ones not to."""
     parts = []
-    for file in diary.facts(day):
+    files = diary.facts(day)
+    notes = diary.annotations(day, files)
+    for file in files:
         name, fields, lines = file["name"], file["fields"], file["lines"]
         if name in ("summary", *without) or (only is not None and name not in only):
             continue
@@ -259,7 +266,9 @@ def collected(diary, stats, day, only=None, without=()):
             lines = []
         elif len(lines) > MOST_LINES:
             lines = [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"]
-        parts.append("\n".join([f"{name}: {fields}".rstrip(": "), *(f"- {line}" for line in lines)]))
+        parts.append("\n".join([f"{name}: {fields}".rstrip(": "), *(f"- {line}" for line in lines),
+                                # A note on a Discord line can say who a stand-in is.
+                                *annotated(note for note in notes if note["source"] == name != "discord")]))
     return "\n\n".join(parts)
 
 
