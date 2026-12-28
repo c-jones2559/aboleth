@@ -66,6 +66,18 @@ const isList = (group) => isKind(group, "people") || isKind(group, "games");
 
 const AWAY_AFTER = 183; // days without being picked before someone is put away
 
+const RECENT = 5; // how many games are first for being played lately: a row on a phone
+
+// The few played most recently, newest first, then the rest by how many days they were played.
+// `when` gives {days, last} for an item, or null if it was never played.
+function recentFirst(items, when) {
+  const played = new Map(items.map((item) => [item, when(item) || { days: 0, last: "" }]));
+  const byDays = (a, b) => played.get(b).days - played.get(a).days;
+  const byLast = (a, b) => played.get(b).last.localeCompare(played.get(a).last);
+  const recent = items.filter((item) => played.get(item).last).sort((a, b) => byLast(a, b) || byDays(a, b)).slice(0, RECENT);
+  return [...recent, ...items.filter((item) => !recent.includes(item)).sort((a, b) => byDays(a, b) || byLast(a, b))];
+}
+
 // ---------- finding a name without knowing how it's spelled ----------
 
 const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -113,4 +125,4 @@ function nameFit(typed, names) {
   }));
 }
 
-if (typeof module !== "undefined") module.exports = { isCovered, isList, nameFit, periodOf, runUpTo, settle, shift };
+if (typeof module !== "undefined") module.exports = { isCovered, isList, nameFit, periodOf, recentFirst, runUpTo, settle, shift };
