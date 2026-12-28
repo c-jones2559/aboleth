@@ -4,13 +4,17 @@ import stat
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from chats import Chats  # noqa: E402
+from collect import Collector  # noqa: E402
+from discord_history import id_at  # noqa: E402
+from standins import FILE, Register  # noqa: E402
 from store import Diary, read_summary  # noqa: E402
-from summarise import (ASKS, SPANS, Declined, Limit, Summariser, Trouble, ask_claude, honest_quotes,  # noqa: E402
+from summarise import (ASKS, CHAT_LETTERS, SPANS, Declined, Limit, Summariser, Trouble, ask_claude, honest_quotes,  # noqa: E402
                        read_answer, shape_for, strange_figures)
 
 TODAY = date(2026, 3, 20)  # a Friday
@@ -196,6 +200,95 @@ class SummariseTest(unittest.TestCase):
     def test_wrapped_by_hand(self):
         found = read_summary("---\ntitle: A day\n---\nYou slept\nin.\n\n- **Highlight:** the\n  canal\n- plain\n")
         self.assertEqual((found["paragraphs"], found["points"]), (["You slept in."], [["Highlight", "the canal"], ["", "plain"]]))
+
+
+class ChatsTest(SummariseTest):
+    """Everyone here, and everything they say, is made up."""
+
+    def setUp(self):
+        super().setUp()
+        self.day, self.old = TODAY - timedelta(days=1), TODAY - timedelta(days=30)
+        register = Register()
+        register.give("Friend", "2", "Robin Reed")
+        register.give("Friend", "3", "Alexis")
+        register.give("Group", "9", "Chess Night")
+        self.diary._write(self.root / ".aboleth" / FILE, json.dumps(register.known))
+        self.chats = Chats(self.root)
+        self.chats.ready("1")
+        self.instructions, self.reply = "", {}
+
+    def ask(self, instructions, material, shape, model):
+        self.instructions = instructions
+        self.seen = getattr(self, "seen", "") + material
+        answer, *rest = super().ask(instructions, material, shape, model)
+        return {**answer, **self.reply}, *rest
+
+    def write(self, day, to, by, text, minute=0):
+        moment = datetime(day.year, day.month, day.day, 12, tzinfo=timezone.utc).timestamp() + 60 * minute
+        self.chats.add([(id_at(moment), *to, by, text, "[]")])
+
+    def read_up_to(self, day):
+        self.chats.finished(datetime(day.year, day.month, day.day, 7, tzinfo=timezone.utc).timestamp())
+
+    def night(self, today=TODAY, **options):
+        self.asked.clear()
+        Summariser(self.diary, self.ask, say=self.said.append, chats=self.chats,
+                   calendar=Collector(self.diary, {})).night(today, **options)
+        return self.asked
+
+    def test_new_days_only_without_names(self):
+        for day in (self.day, self.old):
+            self.log(day)
+            self.write(day, ("Friend", "2"), "2", "Alexis and robin found a flat", 1)
+            self.write(day, ("Friend", "2"), "1", "nice one Robin", 2)
+            self.write(day, ("Group", "9"), "3", "nobody answered this", 3)
+        self.read_up_to(TODAY)
+        self.reply = {"text": 'You heard Friend-1 "found a flat".'}
+        self.night()
+        self.assertIn("From Discord chats:\n\n[Friend-1, 2 of 2 messages]\n"
+                      "Friend-1: Friend-2 and Friend-1 found a flat\nYou: nice one Friend-1", self.material)
+        self.assertNotIn("nobody answered", self.material)
+        self.assertNotIn("robin", self.material.casefold())
+        self.assertIn("Don't quote chats", self.instructions)
+        self.assertEqual(self.diary.summary("day", self.day)["paragraphs"], ["You heard Robin Reed found a flat."])
+        self.reply = {}
+        self.assertEqual(self.night(old=1)[0], f"{self.old:%A} {self.old.day} {self.old:%B %Y}")
+        self.assertEqual(self.seen.count("nice one"), 1)
+        self.assertNotIn("Don't quote chats", self.instructions)
+
+    def test_a_busy_day_is_cut_short(self):
+        self.log(self.day)
+        for n in range(300):
+            self.write(self.day, ("Friend", "2"), "1", f"no{n} " + "word " * 100, n)
+            self.write(self.day, ("Group", "9"), "1", f"short {n}", n + 0.5)
+        self.read_up_to(TODAY)
+        self.night()
+        chats = self.material.partition("From Discord chats:")[2]
+        self.assertLess(len(chats), CHAT_LETTERS + 500)
+        self.assertIn("Friend-1", chats)
+        self.assertIn("Group-1", chats)
+
+    def test_late_chats_get_it_written_once_more(self):
+        self.log(self.day)
+        self.write(self.day, ("Friend", "2"), "1", "off to the lake")
+        self.read_up_to(self.day)
+        self.night()
+        self.assertNotIn("lake", self.material)
+        self.read_up_to(TODAY)
+        self.assertEqual(len(self.night()), 1)
+        self.assertIn("lake", self.material)
+        self.assertEqual(self.night(), [])
+
+    def test_a_good_summary_outlives_a_no(self):
+        self.log(self.day)
+        self.write(self.day, ("Friend", "2"), "1", "off to the lake")
+        self.read_up_to(self.day)
+        self.night()
+        self.read_up_to(TODAY)
+        self.trouble = {"lake": Declined()}
+        self.assertEqual(len(self.night()), 1)
+        self.assertEqual(self.diary.summary("day", self.day)["paragraphs"], ["You did things."])
+        self.assertEqual(self.night(), [])
 
 
 class ClaudeTest(unittest.TestCase):

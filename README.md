@@ -202,7 +202,7 @@ are written from their days, and years from their months.
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
 you wrote, and what was collected, spending and health included. The people, groups, channels and servers
-in what comes from [Discord](#discord) go as stand-ins. On your own plan, whether it can be
+in what comes from [Discord](#discord) go as stand-ins, and for new days a little of what was said there is sent too. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
 
@@ -212,7 +212,7 @@ Claude gets no tools, so nothing written in the diary can make it do anything bu
 
 To have it done every night, run `crontab -e` and add this line, with your own path to `claude`:
 
-    10 5-8 * * * cd ~/aboleth && PATH=$HOME/.local/bin:$PATH python3 summarise.py >> ~/.local/state/aboleth-summaries.log 2>&1
+    10 5-8 * * * cd ~/aboleth && ABOLETH_TZ=Europe/London PATH=$HOME/.local/bin:$PATH python3 summarise.py >> ~/.local/state/aboleth-summaries.log 2>&1
 
 That does new days, and longer ones once they're over. Add `--old 60` to also catch up on 60 older days a
 night, newest first. Running more than once covers the server being busy or offline, and never does
@@ -225,6 +225,9 @@ night and carries on from there. Each run ends by printing how much it used.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
+- A new day's summary can have a short mention of what you talked about on Discord. That uses at most 6,000 letters of
+  the five chats you wrote most in, once that day has been read from Discord. If that comes later, the summary is
+  written again. Days over a week old don't get this. `--no-chats` turns it off.
 
 Days and weeks are written by Sonnet, and months and years by Opus. `--model` and `--long-model` change
 that. To use something other than Claude Code, replace `ask_claude`, the one
@@ -461,7 +464,8 @@ Discord. They stay the same from day to day. The list of who's who is in `diary/
 never sent, and the real names are put back into the answer. This only covers what comes from Discord:
 a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
 what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
-The messages themselves aren't used for summaries. Ask can read them, and [its section](#ask) says what's taken out first.
+Summaries of new days use a little of the messages themselves, and Ask can read all of them. [Ask's section](#ask)
+says what's taken out first, which is the same for both, and what can get through.
 
 Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.
