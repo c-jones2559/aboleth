@@ -31,6 +31,8 @@ FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/merge.js": ("merge.js", "text/javascript; charset=utf-8"),
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
+    "/facts.js": ("facts.js", "text/javascript; charset=utf-8"),
+    "/pixel.woff2": ("pixel.woff2", "font/woff2"),
     "/arrange.js": ("arrange.js", "text/javascript; charset=utf-8"),
     "/day.js": ("day.js", "text/javascript; charset=utf-8"),
     "/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
@@ -40,8 +42,6 @@ FILES = {
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
-    "/facts.js": ("facts.js", "text/javascript; charset=utf-8"),
-    "/pixel.woff2": ("pixel.woff2", "font/woff2"),
     "/monzo": ("monzo.html", "text/html; charset=utf-8"),
     "/monzo.js": ("monzo.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -50,13 +50,13 @@ FILES = {
     "/logo.svg": ("logo.svg", "image/svg+xml"),
     "/manifest.json": ("manifest.json", "application/manifest+json"),
 }
-PUBLIC = {"/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
+PUBLIC = {"/facts.js", "/pixel.woff2", "/login", "/login.js", "/style.css", "/icon.png", "/logo.svg", "/manifest.json"}
 MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
 PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
-           "/facts.js", "/pixel.woff2", "/sw.js", "/worker"}
+           "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
 
