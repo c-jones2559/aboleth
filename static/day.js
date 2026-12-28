@@ -453,12 +453,13 @@ async function fetchFacts(day) {
 }
 
 const scrolls = {};
-const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsKey() }[name] || (() => entry?.day))();
+const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsPlace() }[name] || (() => entry?.day))();
 
 function showTab(name) {
   const before = [...$("tabs").children].find((button) => button.hasAttribute("aria-current")).dataset.tab;
   if (name === before) {
     if (name === "trends" && trendThing) return closeThing();
+    if (name === "trends" && trendTopic && !window.scrollY) return openTopic("");
     return window.scrollTo({ top: 0 });
   }
   if (placing) stopPlacing();
