@@ -184,6 +184,121 @@ class SummariseTest(unittest.TestCase):
         self.assertIn("2025-09 to now: Living: a flat, Leeds", week)
         self.assertNotIn("old job", week)
 
+    def weather(self, day, words="Rain", high=12.0, low=5.0):
+        self.put(day, "weather", f"---\nday: {day}\nsource: Open-Meteo.com\nweather: {words}\nhigh_c: {high}\nlow_c: {low}\n---\n")
+
+    def places(self, day, name="Library", km=4.0, start="09:00"):
+        self.put(day, "places", f"---\nplaces: 1\ndistance_km: {km}\n---\n\n- {start} to 11:00 {name} (2h 00m)\n")
+
+    def summariser(self):
+        return Summariser(self.diary, self.ask, say=self.said.append)
+
+    def changed(self):
+        summariser = self.summariser()
+        return {day: names for day in summariser.entries if (names := summariser.changed(day, TODAY))}
+
+    def start(self):
+        self.summariser()._note("mismatches", started="x")
+
+    def test_only_real_changes_to_weather_and_places_count(self):
+        days = [TODAY - timedelta(days=n) for n in range(30, 38)]
+        for day in days:
+            self.log(day)
+            self.weather(day)
+            self.places(day)
+        self.night(old=20)
+        self.assertEqual(self.changed(), {})
+        self.weather(days[0], high=13.5)  # near enough
+        self.places(days[1], km=4.6, start="09:02")
+        self.put(days[2], "sleep", "---\nslept: 7h 10m\n---\n")  # changed, but isn't weather or places
+        self.weather(days[3], words="Sunny")
+        self.weather(days[4], low=-1.0)
+        self.places(days[5], name="Museum")
+        self.places(days[6], km=40.0)
+        (self.root / f"{days[7]:%Y/%m/%d}/places.md").unlink()
+        self.assertEqual(self.changed(), {days[3]: ["weather"], days[4]: ["weather"], days[5]: ["places"],
+                                          days[6]: ["places"], days[7]: ["places"]})
+        self.assertEqual(self.night(old=20), [])  # not until it's started
+
+    def test_summaries_from_before_it_was_noted(self):
+        same, changed, other = days = [TODAY - timedelta(days=n) for n in (30, 31, 32)]
+        for day in days:
+            self.log(day)
+            self.weather(day)
+        self.night(old=9)
+        notes = self.root / ".aboleth/summaries.json"
+        found = json.loads(notes.read_text())
+        for note in found.values():
+            note.pop("seen", None)
+        notes.write_text(json.dumps(found))
+        hour_ago, hour_on = (datetime.now().timestamp() + n for n in (-3600, 3600))
+        self.weather(changed, words="Sunny")
+        self.put(other, "sleep", "---\nslept: 7h 10m\n---\n")
+        for day, when in ((same, hour_on), (changed, hour_on), (other, hour_ago)):
+            os.utime(self.root / f"{day:%Y/%m/%d}/weather.md", (when, when))
+        self.assertEqual(self.changed(), {changed: ["weather"]})
+        self.summariser().note_seen()
+        found = json.loads(notes.read_text())
+        self.assertEqual([day for day in days if "seen" in found[f"day/{day}"]], [same])
+        self.assertEqual(self.changed(), {changed: ["weather"]})
+
+    def test_mismatches_are_rewritten_with_the_old_days(self):
+        first = date(2025, 11, 3)  # a Monday
+        days = [first + timedelta(days=n) for n in range(4)]
+        by_hand, declined = date(2025, 12, 2), date(2025, 12, 9)
+        for day in (*days, by_hand, declined):
+            self.log(day, f"On {day}.")
+            self.weather(day)
+        self.trouble = {f"On {declined}.": Declined()}
+        self.night(old=50)
+        path = self.diary.summary_path("day", by_hand)
+        path.write_text(path.read_text() + "\nMine.\n")
+        self.night(old=50)  # what's built on the edited one
+        for day in (*days, by_hand, declined):
+            self.weather(day, words="Sunny")
+        self.trouble = {}
+
+        self.asked.clear()
+        found = self.summariser().mismatches(TODAY, 3)
+        self.assertIn("changed since their summary was written: 4 (weather on 4, places on 0).", found)
+        self.assertIn("up to 1 week, 1 month, 1 year.", found)
+        self.assertIn("about 2 nights", found)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.night(old=3, tonight="a"), [])
+
+        real = self.ask
+        self.ask = lambda *asked: (answer_for(asked[2], "It was sunny."), *real(*asked)[1:])
+        self.start()
+        self.assertEqual(self.night(old=3, tonight="a"), [f"{d:%A} {d.day} {d:%B %Y}" for d in reversed(days[1:])])
+        self.assertEqual(self.night(old=3, tonight="a"), [])  # an hour later
+        self.assertEqual(self.night(old=3, tonight="b"), [
+            "Monday 3 November 2025", "The week from Monday 3 November 2025 to Sunday 9 November 2025", "November 2025", "2025"])
+        self.assertIn("every day's summary matches its weather and places again", self.said)
+        self.assertIn("Mine.", path.read_text())
+        self.assertTrue(self.diary.summary("day", declined)["declined"])
+        self.weather(days[0], words="Snow")  # it's over, so this waits for another start
+        self.assertEqual(self.night(old=3, tonight="c"), [])
+        self.assertEqual(self.changed(), {days[0]: ["weather"]})
+
+    def test_a_no_or_a_limit_while_putting_mismatches_right(self):
+        near, far = TODAY - timedelta(days=30), TODAY - timedelta(days=31)
+        for day in (near, far):
+            self.log(day, f"On {day}.")
+            self.weather(day)
+        self.night(old=9)
+        for day in (near, far):
+            self.weather(day, words="Sunny")
+        before = self.diary.summary("day", near)
+        self.start()
+        self.trouble = {f"On {near}.": Declined(), f"On {far}.": Limit("You've hit your session limit")}
+        with self.assertRaises(Limit):
+            self.night(old=9, tonight="a")
+        self.assertEqual(self.diary.summary("day", near), before)  # still good, so it stays, and isn't asked again
+        self.assertEqual(self.changed(), {far: ["weather"]})
+        self.trouble = {}
+        self.assertEqual(self.night(old=9, tonight="b")[0], f"{far:%A} {far.day} {far:%B %Y}")
+        self.assertEqual(self.changed(), {})
+
     def test_sample(self):
         for n in range(1, 400, 3):
             self.log(TODAY - timedelta(days=n), "word " * (n % 50), rating=n % 9 + 1)
