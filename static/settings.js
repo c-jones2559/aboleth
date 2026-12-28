@@ -182,7 +182,7 @@ function pageCard() {
   const page = choices();
   const card = settingsCard("Your page");
   const flip = (key) => (on) => changeSetting(() => ({ page: { [key]: on } }));
-  card.append(switchRow("Fun facts", "The yellow line under your streak", page.fun_facts, flip("fun_facts")),
+  card.append(switchRow("Fun facts", "The yellow line by your streak", page.fun_facts, flip("fun_facts")),
     switchRow("On this day", "Entries from earlier years, on Log", page.on_this_day, flip("on_this_day")));
   const more = make("details", "sections");
   more.open = sectionsOpen;
