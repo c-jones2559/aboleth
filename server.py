@@ -38,6 +38,7 @@ FILES = {
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+    "/swipe.js": ("swipe.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
     "/monzo": ("monzo.html", "text/html; charset=utf-8"),

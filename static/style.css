@@ -4,6 +4,7 @@
   --mark: #b797f5; --on-mark: #1d1429; --tabs: 54px;
 }
 * { box-sizing: border-box; }
+html { overflow-x: clip; } /* pages slide off the side when swiped */
 [hidden] { display: none !important; }
 body {
   margin: 0 auto; max-width: 68rem; background: var(--bg); color: var(--ink);

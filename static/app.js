@@ -353,6 +353,7 @@ function show(next, couldNotFetch = false) {
   render();
   showStatus();
   $("main").inert = $("day").inert = false;
+  window.arrive?.(); // slides in, if a swipe opened it
 }
 
 function showProblem(error) {
