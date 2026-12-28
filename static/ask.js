@@ -8,7 +8,7 @@ const SENT = `When you ask something, aboleth sends these to Claude, through you
 • the names on your lists, including people, and your life timeline
 • anything in the diary it then asks to see: what you wrote on any day, sleep, health, spending, places, who you messaged and the rest, and your trends and summaries
 • anything in your saved Discord chats it then asks to see, which includes what other people wrote to you. It decides, a few rounds at a time
-People, groups and servers from Discord go as stand-ins, such as Friend-1. aboleth also swaps the names it knows inside messages, but nicknames and names typed another way can get through. Links are cut down to the site, and files aren't sent. aboleth's own passwords and keys are never sent, and nor are coordinates.
+People, groups and servers from Discord go as stand-ins, such as Friend-1. aboleth also swaps the names it knows inside messages, but nicknames and names typed another way can get through. Links are cut down to the site, and files aren't sent. Coordinates that someone wrote in a chat are taken out when aboleth recognises them. aboleth's own passwords and keys are never sent.
 Claude can't open the diary itself or change anything: aboleth looks things up for it. Under each answer you can see what it looked at.`;
 const DATA_WORDS = {
   logged: "what you ticked", watching: "films and TV", health: "steps, heart rate and workouts", heart: "hourly heart rate", github: "code",
