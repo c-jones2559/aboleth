@@ -1,5 +1,6 @@
 """The numbers for a week, month or year, counted from the diary folder. It only reads."""
 
+import copy
 import os
 import re
 from collections import Counter
@@ -9,6 +10,9 @@ from store import GOALS, RESERVED, load_list, load_scalar, settler, split_docume
 
 SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
            "reminders", "weather", "spending", "discord")
+# What each file that can be left out adds to a day.
+ADDS = {"sleep": ("sleep",), "health": ("steps", "heart", "workouts"), "spending": ("shops", "kinds"),
+        "discord": ("discord", "calls", "called")}
 AVERAGED = ("rating", "sleep", "steps", "heart")
 SHAPE = 5  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
@@ -83,9 +87,21 @@ class Stats:
         self.diary = diary
         self.kept = {}  # day -> (what its files looked like, what was in them)
 
+    def of(self, diary):
+        """The same numbers for a view of the diary that leaves some files out, sharing what's been read."""
+        view = copy.copy(self)
+        view.diary = diary
+        return view
+
     # one day
 
     def day(self, day):
+        """What a day's files say, but for any the diary leaves out."""
+        found = self._day(day)
+        dropped = {fact for name in self.diary.left_out for fact in ADDS.get(name, ())}
+        return {name: value for name, value in found.items() if name not in dropped} if dropped else found
+
+    def _day(self, day):
         """What a day's files say, read again only if one of them has changed."""
         stamp = []
         try:

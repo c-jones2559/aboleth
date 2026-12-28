@@ -295,7 +295,7 @@ function rememberServer(changes) {
 async function fetchMonth() {
   const before = notesSent;
   const month = await api(`/api/offline?tz=${encodeURIComponent(TZ)}`);
-  rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks, sources: month.sources });
+  rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks, sources: month.sources, settings: month.settings });
   const listsChanged = JSON.stringify(groups) !== JSON.stringify(month.groups);
   groups = month.groups;
   for (const change of additions) addHere(change);
@@ -323,6 +323,7 @@ function showStatus() {
   if (storageFull) text = "This device is out of space, so keep this page open until it says saved.";
   else if (problem) text = `Not saved: ${problem}`;
   else if (drafts.has(entry?.day) || noteChanges.some(({ day }) => day === entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
+  else if (settling()) text = settingsProblem;
   else if (entry?.version && !overviewing() && !dayless()) text = "Saved";
   setStatus([text, others].filter(Boolean).join(" · "));
 }
@@ -423,6 +424,7 @@ async function refresh() {
   if (overviewing()) fetchOverview();
   if (trending()) fetchTrends();
   if (asking()) checkAsk();
+  if (settling()) fetchSettings();
   checkAchievements();
 }
 
@@ -470,7 +472,7 @@ let splashed = { days: null, turn: 0 };
 
 function renderSplash() {
   const facts = factsAbout(splashed.days);
-  $("splash").hidden = !facts.length;
+  $("splash").hidden = !facts.length || !choices().fun_facts;
   $("splash").textContent = facts[splashed.turn % facts.length] || "";
 }
 
@@ -481,7 +483,7 @@ $("splash").addEventListener("click", () => {
 
 // What was written on this date in earlier years, while today is on screen. Tapping one opens that day.
 function renderMemories() {
-  const found = entry.day === now.day ? memories[now.day] || [] : [];
+  const found = entry.day === now.day && choices().on_this_day ? memories[now.day] || [] : [];
   $("memories").hidden = !found.length;
   $("memories").replaceChildren(...found.map(({ day, rating, text }) => {
     const years = now.day.slice(0, 4) - day.slice(0, 4);
@@ -521,7 +523,7 @@ function setStatus(text) {
   $("status").textContent = text;
 }
 
-const dayless = () => trending() || asking(); // the tabs that aren't about one day or period
+const dayless = () => trending() || achieving() || asking() || settling(); // the tabs that aren't about one day or period
 
 // The title and arrows, which are for a day, or for a whole week, month or year on the Overview tab.
 function renderHead() {
@@ -538,7 +540,7 @@ function renderHead() {
     return;
   }
   if (dayless()) {
-    $("title").textContent = trending() ? trendThing?.name || "Trends" : "Ask";
+    $("title").textContent = trending() ? trendThing?.name || "Trends" : achieving() ? "Achievements" : asking() ? "Ask" : "Settings";
     return;
   }
   if (!entry) return;
@@ -1179,7 +1181,8 @@ $("song").onkeydown = (event) => {
   if (event.key === "Enter") $("song").blur();
 };
 for (const button of $("tabs").children) button.onclick = () => showTab(button.dataset.tab);
-$("trophies").onclick = openAchievements;
+for (const button of $("stats-pages").children) button.onclick = () => showTab(button.dataset.page);
+$("trophies").onclick = () => showTab("achievements");
 $("edit").onclick = () => {
   editing = !editing;
   adding = null;

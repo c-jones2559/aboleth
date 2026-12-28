@@ -67,7 +67,8 @@ function keepChat() {
 async function askQuestion(text) {
   const question = text.trim();
   if (!question || (chat.length && waiting(chat.at(-1)))) return;
-  const earlier = chat.filter((item) => item.state === "done").slice(-3).map(({ question, answer }) => ({ question, answer }));
+  const earlier = chat.filter((item) => item.state === "done").slice(-3)
+    .map(({ question, answer, kept_back }) => ({ question, answer, kept_back }));
   const item = { question, state: "looking", steps: [] };
   chat.push(item);
   $("question").value = "";
@@ -194,6 +195,11 @@ function answerCard(item) {
   return card;
 }
 
+function sentText() {
+  const off = FOR_CLAUDE.filter(([key]) => server?.settings?.claude[key] === false).map(([, name]) => name.toLowerCase());
+  return off.length ? `${SENT}\nSwitched off in Settings, so not looked up: ${listed(off)}.` : SENT;
+}
+
 function renderAsk() {
   const nodes = [];
   if (askReady === false) {
@@ -211,13 +217,13 @@ function renderAsk() {
       return button;
     }));
     const about = statCard("Ask your diary");
-    about.append(make("p", "hint", SENT));
+    about.append(make("p", "hint", sentText()));
     nodes.push(about, examples);
   }
   for (const item of chat) nodes.push(make("p", "asked", item.question), answerCard(item));
   if (chat.length) {
     const more = make("details", "sent");
-    more.append(make("summary", "", "What gets sent to Claude"), make("p", "hint", SENT));
+    more.append(make("summary", "", "What gets sent to Claude"), make("p", "hint", sentText()));
     const clear = plainButton("Clear this chat", () => {
       chat = [];
       remember("asked", undefined);

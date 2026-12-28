@@ -49,7 +49,7 @@ An entry looks like this:
 You can edit these files by hand. Extra fields you add at the top are kept when the page saves.
 Back up the `diary` folder; it is the only thing that matters.
 
-## The five tabs
+## The tabs
 
 **Log** is where you write and tap things. **Day** shows the whole of the same day to read: your log,
 then sleep, weather, calendar, places, spending, music, films, games and anything else collected for it. Any other
@@ -59,6 +59,8 @@ Tap anything collected on the Day tab to add a note to it, such as what a paymen
 `annotations.md` in the day's folder, under the line they were put on, and work without a signal. A line can
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
 note stays at the end of that list. Ask and the summaries can read notes, except those on Discord lines.
+
+**Stats** has three pages: Overview, Trends and [Achievements](#achievements). Tapping it goes back to the last one you had open.
 
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
 hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
@@ -90,6 +92,8 @@ when there are too few days to tell. The bubbles in Overview open the same page.
 **Ask** answers questions about your life, such as "when did I first move to uni?". It's off until you
 [set it up](#ask).
 
+**Settings** says how each source is doing and holds the choices described [below](#settings).
+
 On a touchscreen, swipe left or right to move between days on Log and Day, between weeks, months or
 years on Overview, and between topics in Trends. A swipe stops at today, and the arrows still go past
 it. In Trends, swiping right from a single activity or person goes back to the list. Swipes that start on a graph, a
@@ -118,6 +122,24 @@ Tap "Timeline" there to fill it in. It's kept in `diary/timeline.md`, which you 
 Dates can be a year, a month or a day. The word before the second colon can be anything, and
 gets a line of its own. Something with one date is a one-off, and shows only on that day, month or year.
 
+## Settings
+
+The choices are kept in `.aboleth/settings.json` in the diary folder, so they count on every device and for what
+runs outside the container too. Everything starts switched on. Keys and passwords stay in `.env`, and the page never shows them.
+
+- **Connections** shows what's working, what isn't and when each last updated.
+- **What Claude sees** has switches for spending, health, Discord and your notes on collected things. They cover Ask
+  and the summaries. A question or a night's run that's under way stops when you switch something off, and earlier answers that could have used it
+  aren't sent along any more. What you wrote and ticked always goes, and so do summaries that were written
+  before, which can still mention it. If the settings file can't be read, all four count as off and no summaries are written.
+- **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
+  in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
+  experimental, so if it stops working the page shows tokens.
+- **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
+- **Housekeeping** shows the last backup and has a button to download the diary as a zip, without
+  `.aboleth` or the saved Discord chats. The backup is your own script. To have its time show up, end it with
+  `touch ~/aboleth/diary/.aboleth/last-backup` when it has worked.
+
 ## Streak facts
 
 The yellow line under the streak is a fact about its number, and tapping it shows another. The
@@ -128,13 +150,13 @@ under the licence in `static/pixel-font-license.txt`.
 
 ## Achievements
 
-"Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
+Achievements, under Stats, lists milestones, such as 1,000 days in a row, 100,000 words or 100
 different people, with the day each was reached. Goals have their own streaks there, and collected
 data such as music, steps and places has milestones too. The longest streak is what counts, so breaking
 one doesn't take anything away.
 
 Nothing is stored about them. They're worked out from the files each time, so days you fill in later
-count, with the right dates. The line under the streak says when there's a new one. The milestones
+count, with the right dates. A line under the streak says when there's a new one. The milestones
 are the lists of numbers at the top of `achievements.py`.
 
 ## Activities and goals

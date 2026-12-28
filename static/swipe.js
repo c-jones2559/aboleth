@@ -93,7 +93,7 @@ function setUpSwipes() {
   document.addEventListener("touchstart", (event) => {
     if (swipe) return putBack(); // a second finger
     const { clientX: x, clientY: y } = event.touches[0];
-    if (event.touches.length > 1 || leaving || !entry || !now || asking() || placing || swallow) return;
+    if (event.touches.length > 1 || leaving || !entry || !now || asking() || achieving() || settling() || placing || swallow) return;
     if (x < EDGE || x > innerWidth - EDGE || visualViewport?.scale > 1.01) return;
     if (document.querySelector("dialog[open]") || !getSelection().isCollapsed) return;
     if (event.target.closest("#tabs, #menu") || taken(event.target)) return;

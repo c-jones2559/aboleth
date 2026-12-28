@@ -481,7 +481,7 @@ function summaryCard(summary) {
 function footnotes(files, facts) {
   const notes = [];
   const say = (text) => notes.push(make("p", "hint", text));
-  const sources = server?.sources || {};
+  const sources = Object.fromEntries(Object.entries(server?.sources || {}).filter(([name]) => !isPutAway(name)));
   const named = (test) => Object.keys(sources).filter((name) => test(sources[name], name)).map((name) => SOURCES[name] || name);
   if (!facts) {
     say(offline ? "Offline, and this day's collected data isn't on this device." : "Getting the rest of this day…");
@@ -519,11 +519,12 @@ function renderDay() {
   if (box.hidden || !entry) return;
   const facts = kept.get(entry.day);
   const files = Object.fromEntries((facts || []).map((file) => [file.name, file]));
-  const status = files[".status"]?.rows || [];
-  const summary = files.summary?.summary;
+  const status = (!isPutAway("status") && files[".status"]?.rows) || [];
+  const summary = isPutAway("summary") ? null : files.summary?.summary;
   delete files[".status"];
   delete files[".annotations"]; // noteOn finds these
   delete files.summary;
+  for (const name of Object.keys(files)) if (isPutAway(name)) delete files[name];
   box.replaceChildren(...[facts && statusCard(status), summaryCard(summary), writtenCard()].filter(Boolean));
   const rows = glance(files);
   if (rows.length) {
@@ -532,7 +533,7 @@ function renderDay() {
     box.append(list);
   }
   if (facts) { // a note stays, even when nothing is left of what it was on
-    for (const { source } of notesOf(entry.day)) files[source] ||= { name: source, fields: {}, lines: [] };
+    for (const { source } of notesOf(entry.day)) if (!isPutAway(source)) files[source] ||= { name: source, fields: {}, lines: [] };
   }
   const order = Object.keys(TITLES);
   const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
@@ -575,11 +576,16 @@ async function fetchFacts(day) {
   }
 }
 
+const STATS = ["overview", "trends", "achievements"]; // the pages behind the Stats button
+const VIEWS = { log: "main", day: "day", overview: "overview", trends: "trends", achievements: "achievements", ask: "ask", settings: "settings" };
+let tab = "log"; // the page on show
+let statsPage = "overview"; // the one Stats goes back to
 const scrolls = {};
 const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsPlace() }[name] || (() => entry?.day))();
 
 function showTab(name) {
-  const before = [...$("tabs").children].find((button) => button.hasAttribute("aria-current")).dataset.tab;
+  const before = tab;
+  if (name === "stats") name = STATS.includes(before) ? before : statsPage;
   if (name === before) {
     if (name === "trends" && trendThing) return closeThing();
     if (name === "trends" && trendTopic && !window.scrollY) return openTopic("");
@@ -587,18 +593,18 @@ function showTab(name) {
   }
   if (placing) stopPlacing();
   scrolls[before] = [scrollKey(before), window.scrollY];
-  $("day").hidden = name !== "day";
-  $("overview").hidden = name !== "overview";
-  $("trends").hidden = name !== "trends";
-  $("ask").hidden = name !== "ask";
-  $("main").hidden = name !== "log";
-  for (const button of $("tabs").children) {
-    if (button.dataset.tab === name) button.setAttribute("aria-current", "page");
+  tab = name;
+  const inStats = STATS.includes(name);
+  if (inStats) statsPage = name;
+  for (const [view, id] of Object.entries(VIEWS)) $(id).hidden = view !== name;
+  $("stats-pages").hidden = !inStats;
+  const here = [inStats ? "stats" : name, name];
+  for (const button of [...$("tabs").children, ...$("stats-pages").children]) {
+    if (here.includes(button.dataset.tab || button.dataset.page)) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (name === "overview") enterOverview();
-  else if (name === "trends") enterTrends();
-  else if (name === "ask") enterAsk();
+  const enter = { overview: enterOverview, trends: enterTrends, achievements: enterAchievements, ask: enterAsk, settings: enterSettings }[name];
+  if (enter) enter();
   else {
     renderHead();
     renderDay();

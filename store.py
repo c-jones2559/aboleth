@@ -1,5 +1,6 @@
 """Reading and writing the diary folder. Everything on disk is plain markdown."""
 
+import copy
 import hashlib
 import json
 import math
@@ -351,6 +352,7 @@ class Diary:
     def __init__(self, root, location=None):
         self.root = Path(root)
         self.location = location
+        self.left_out = frozenset()  # see without()
         self.kept_ticks = {}  # entry.md path -> (what the file looked like, the lists in it)
         self.root.mkdir(parents=True, exist_ok=True)
         self.activities_path = self.root / "activities.md"
@@ -362,6 +364,14 @@ class Diary:
         lat, lon = env.get("ABOLETH_LAT"), env.get("ABOLETH_LON")
         location = (float(lat), float(lon)) if lat and lon else None
         return cls(env.get("ABOLETH_DIARY") or Path(__file__).parent / "diary", location)
+
+    def without(self, names):
+        """The same diary, but facts() and annotations() leave out these files and any notes on them.
+
+        With "annotations" there are no notes at all."""
+        view = copy.copy(self)
+        view.left_out = frozenset(names)
+        return view
 
     def folder(self, day):
         return self.root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}"
@@ -686,7 +696,7 @@ class Diary:
         """What was collected for a day: [{name, fields, lines}], one for each file."""
         found = []
         for path in sorted(self.folder(day).glob("*.md")):
-            if path.name.startswith(".") or path.stem in ("entry", "day", "summary", "annotations"):
+            if path.name.startswith(".") or path.stem in ("entry", "day", "summary", "annotations", *self.left_out):
                 continue
             try:
                 fields, body = split_document(path.read_text(encoding="utf-8", errors="replace"))
@@ -704,6 +714,8 @@ class Diary:
 
     def annotations(self, day, files=None):
         """[{source, item, line, text}]. The item is the line as it was, and the line is how it is now."""
+        if "annotations" in self.left_out:
+            return []
         try:
             notes = read_annotations((self.folder(day) / "annotations.md").read_text(encoding="utf-8", errors="replace"))[2]
         except FileNotFoundError:
@@ -715,7 +727,7 @@ class Diary:
             free = [line for line in here if line == note["item"] or (note["source"], line) not in taken]
             note["line"] = find_line(note["item"], free) or note["item"]
             taken.add((note["source"], note["line"]))
-        return [note for note in notes if note["text"]]
+        return [note for note in notes if note["text"] and note["source"] not in self.left_out]
 
     def annotate(self, day, source, item, was, text):
         """Put a note on a line, or take it off with no text. `was` is the note that the page was showing."""

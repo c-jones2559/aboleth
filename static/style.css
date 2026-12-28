@@ -167,7 +167,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 #tabs svg { width: 22px; height: 22px; }
 #tabs [aria-current] { color: var(--mark); font-weight: 650; }
 
-#day, #overview, #trends, #ask { max-width: 40rem; margin: 0 auto; }
+#day, #overview, #trends, #achievements, #settings, #ask { max-width: 40rem; margin: 0 auto; }
 #day .head, #overview .head, #trends .head { min-height: 44px; }
 .score { flex: none; display: grid; place-items: center; min-width: 32px; height: 32px; margin-right: .4rem; padding: 0 .4rem; border-radius: 8px; background: var(--mood, var(--line)); font-weight: 700; }
 .score[class*=mood] { color: #17211f; }
@@ -450,10 +450,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
   .grow::after, .grow textarea { min-height: 26rem; }
 }
 
-#trophies { display: block; margin: 0 auto; }
-#trophies.fresh { padding: 0 1rem; border: 1px solid var(--mark); border-radius: 22px; font-weight: 650; text-decoration: none; }
-#achievements { height: 100dvh; padding-top: 0; }
-#achievements > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }
+#trophies { display: block; margin: 0 auto; padding: 0 1rem; border: 1px solid var(--mark); border-radius: 22px; font-weight: 650; text-decoration: none; }
 .track-card { padding: .75rem 0; border-top: 1px solid var(--line); }
 .track-card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .track-card .track { margin-bottom: .3rem; }
@@ -480,4 +477,37 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 }
 #question { flex: 1; min-width: 0; height: 46px; max-height: 160px; padding: .65rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); resize: none; }
 #ask-form button:disabled { opacity: .5; cursor: default; }
-body:has(#ask:not([hidden])) :is(#streak, #trophies) { display: none; } /* a chat needs the room */
+body:has(:is(#ask, #settings):not([hidden])) :is(#streak, #trophies) { display: none; } /* a chat needs the room */
+
+#stats-pages { display: flex; justify-content: center; gap: .5rem; max-width: 40rem; margin: 0 auto .75rem; border-bottom: 1px solid var(--line); }
+#stats-pages button { min-height: 44px; margin-bottom: -1px; padding: 0 .75rem; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--soft); }
+#stats-pages [aria-current] { border-color: var(--mark); color: var(--ink); font-weight: 650; }
+
+.setting-card { padding: .75rem; }
+.setting-card h2 { margin: 0 0 .25rem; font-size: 1.1rem; color: var(--ink); }
+.setting-card h3 { margin: .75rem 0 .25rem; font-size: .9rem; color: var(--soft); }
+.setting-card p { margin: .5rem 0; }
+.setting-card > .hint:last-child, .sections > .hint { margin: .6rem 0 0; }
+.setting-card a:not(.main-button) { color: var(--mark); }
+.setting-card a.main-button { display: grid; place-items: center; margin-top: .25rem; text-decoration: none; }
+.switch-row, .choice-row, .sections summary, .connection { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 52px; padding: .4rem 0; border: 0; background: none; text-align: left; }
+.switch-row + .switch-row, .switch-row + .choice-row, .sections, .connection + .connection { border-top: 1px solid var(--line); }
+.switch-row .words, .choice-row .words, .sections summary .words, .connection .words { flex: 1; }
+.setting-card .words > :first-child { font-weight: 500; }
+.switch { flex: none; width: 50px; height: 30px; padding: 3px; border-radius: 15px; background: #5b5667; transition: background .15s; }
+.switch::before { content: ""; display: block; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
+[aria-checked=true] .switch { background: var(--mark); }
+[aria-checked=true] .switch::before { transform: translateX(20px); }
+@media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
+.choice-row select { flex: none; max-width: 50%; height: 44px; padding: 0 .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; }
+.sections summary { cursor: pointer; list-style: none; }
+.sections summary::-webkit-details-marker { display: none; }
+.sections summary::after { content: ""; flex: none; width: 9px; height: 9px; margin: 0 1.2rem .3rem 0; border: solid var(--mark); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.sections[open] summary::after { margin-bottom: -.3rem; transform: rotate(225deg); }
+.connections, .runs { list-style: none; margin: 0; padding: 0; }
+.connection a { display: grid; place-items: center; min-height: 44px; }
+.light { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--soft); }
+.connection.on .light { background: #55b89c; }
+.connection.problem .light { background: #e78660; }
+.runs li { padding: .3rem 0; font-size: .95rem; }
+.late { color: #efb565; }
