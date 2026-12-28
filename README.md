@@ -120,9 +120,9 @@ gets a line of its own. Something with one date is a one-off, and shows only on 
 
 ## Streak facts
 
-The yellow line under the streak is a fact about its number, and tapping it shows another. The
-handpicked ones are the list in `static/facts.js`, one line for each number, so adding your own is
-adding a line. Every other number gets facts worked out from it, such as how long that many
+The yellow text by the streak is a fact about its number. The handpicked ones are the list in
+`static/facts.js`, one line for each number, so adding your own is adding a line. Every other
+number gets one worked out from it, such as being prime, or how long that many
 Minecraft days would take. The lettering is [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P),
 under the licence in `static/pixel-font-license.txt`.
 
