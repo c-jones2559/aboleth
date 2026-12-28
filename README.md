@@ -238,19 +238,27 @@ minutes, and you can close the page and come back.
 
 **What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
 your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
-asks to see**: any entries, and any of the collected data, health and spending included. What's never sent:
+asks to see**: any entries, any of the collected data, health and spending included, and any of your saved
+[Discord](#discord) chats, with what other people wrote in them. What's never sent:
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
-- what was said on [Discord](#discord), or the names there, which go as stand-ins
+- files and pictures from Discord, or whole links: only the site a link goes to
+
+People, groups, channels and servers on Discord go as stand-ins, such as Friend-1. Inside messages aboleth
+swaps the names it knows from Discord, including the first word of a longer one. It can't catch nicknames,
+misspellings or names that aren't on Discord, or tell who a chat is about from what's in it. Ordinary words
+that are also names, such as "will", are only swapped when written like the name. Anything private that
+someone typed into a chat, such as an address or a password, can be sent if Claude reads that part.
 
 Each answer lists what was looked at, the days that were read, and how many tokens it took. It counts towards
 your plan's limits, along with the summaries. One question can send about 200,000 tokens at the very
 most, over all its rounds, and a simple one takes far less. The limits are at the top of `ask.py`.
 
 Claude gets no tools and no way into the diary, so nothing written there can make it change or run anything.
-All it can do is ask for the lookups in `LOOKUPS` in `ask.py`, which only read. The chat is kept on the
-device you asked from, not on the server. If Claude declines a question, the page says so and it isn't asked again.
+The same goes for messages other people sent you. All it can do is ask for the lookups in `LOOKUPS` in
+`ask.py`, which only read. The questions and answers are kept on the device you asked from, not on the
+server. If Claude declines a question, the page says so and it isn't asked again.
 
 aboleth runs in a container and Claude Code doesn't, so a small program, `claude_helper.py`, passes
 questions between them. It opens no port. It needs aboleth to be in `~/aboleth`, and your user id to match
@@ -439,7 +447,8 @@ What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and
 Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
 never sent, and the real names are put back into the answer. This only covers what comes from Discord:
 a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
-what to look for. The messages themselves aren't sent. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+The messages themselves aren't used for summaries. Ask can read them, and [its section](#ask) says what's taken out first.
 
 Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.
