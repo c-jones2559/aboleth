@@ -759,21 +759,19 @@ travel: "driving 10.0 km, walking 4.2 km"
         def fetch(url, params, *rest):
             if "open-meteo" not in url:
                 return real(url, params, *rest)
-            if "start_date" not in params:
-                days = [date(2026, 7, 13) + timedelta(days=n) for n in range(4)]
-            else:
-                start, end = (date.fromisoformat(params[n]) for n in ("start_date", "end_date"))
-                asked.append((url.split("/")[2].split(".")[0], params["latitude"], params["longitude"],
-                              str(start), str(end)))
-                if self.broken:
-                    raise NotReady("it answered with error 429")
-                days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
+            start, end = (date.fromisoformat(params[n]) for n in ("start_date", "end_date"))
+            new = start >= self.collector.local(self.now).date() - timedelta(days=3)
+            (self.asked_new if new else asked).append((
+                url.split("/")[2].split(".")[0], params["latitude"], params["longitude"], str(start), str(end)))
+            if self.broken and not new:
+                raise NotReady("it answered with error 429")
+            days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
             return {"daily": {"time": [str(d) for d in days], "weather_code": [3] * len(days),
                               "temperature_2m_max": [None if str(d) == self.unknown else params["latitude"] for d in days],
                               "temperature_2m_min": [1] * len(days), "precipitation_sum": [0] * len(days),
                               "sunrise": [f"{d}T05:00" for d in days], "sunset": [f"{d}T21:00" for d in days]}}
 
-        self.broken, self.unknown = False, None
+        self.broken, self.unknown, self.asked_new = False, None, []
         patch = mock.patch("collect.fetch_json", fetch)
         patch.start()
         self.addCleanup(patch.stop)
@@ -786,9 +784,10 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.unknown = "2026-06-20"
         self.assertEqual(collector.run()["Old weather"], "working")
         self.assertEqual(asked, [("archive-api", 52.5, -1.9, "2026-06-01", "2026-07-06"),
-                                 ("api", 52.5, -1.9, "2026-07-07", "2026-07-15")])
+                                 ("api", 52.5, -1.9, "2026-07-07", "2026-07-12")])
         self.assertIn("weather: overcast\nhigh_c: 52.5\n", (self.root / "2026/06/01/weather.md").read_text())
-        self.assertIn("high_c: 52.48\n", self.file(13, "weather"))  # it had weather already
+        self.assertEqual(self.asked_new, [("api", 52.5, -1.9, "2026-07-13", "2026-07-16")])
+        self.assertIn("high_c: 52.5\n", self.file(16, "weather"))
         self.assertEqual((self.root / "2026/06/10/weather.md").read_text(), "my own")
         self.assertFalse((self.root / "2026/06/20/weather.md").exists())
         self.assertFalse((self.root / "2026/05/31").exists())
@@ -838,6 +837,29 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertEqual({a[1:3] for a in asked}, {(52.5, -1.9), (10.1, 20.1), (30.1, 40.1), (60.8, 50.7)})
         kept = (self.root / ".aboleth/collected.db").read_bytes()
         self.assertNotIn(b"30.123456", kept)
+
+    def test_new_weather_follows(self):
+        def stay(number, start, end, lat, lon):
+            return self.visit(number, start, end, place={"name": "Somewhere", "lat": lat, "lng": lon})
+
+        entries = [stay(1, "2026-07-14T08:00:00Z", "2026-07-15T21:00:00Z", 10.123456, 20.123456)]
+        self.dawarich(entries, [{"year": 2026, "months": ["Jul"]}])
+        collector, _ = self.old_weather("2026/07/16", DAWARICH_KEY="d")
+
+        def highs():
+            self.assertEqual(collector.run()["Weather"], "working")
+            return [re.search("high_c: (.*)", self.file(day, "weather"))[1] for day in range(13, 17)]
+
+        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "52.5"])
+        self.assertEqual({a[1:3] for a in self.asked_new}, {(52.5, -1.9), (10.1, 20.1)})
+        entries.append(stay(2, "2026-07-16T08:00:00Z", "2026-07-16T10:00:00Z", 30.123456, 40.123456))
+        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
+        # Without an answer from Dawarich, what's there stays, and a new day gets the usual place.
+        collector.env["DAWARICH_KEY"] = "wrong"
+        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
+        self.now += 86400
+        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
+        self.assertIn("high_c: 52.5\n", self.file(17, "weather"))
 
     def test_old_weather_waits_for_places(self):
         self.dawarich([], [])
