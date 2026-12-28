@@ -65,6 +65,15 @@ const isKind = (group, kind) => group.key === kind || Boolean(group.aliases?.inc
 const isList = (group) => isKind(group, "people") || isKind(group, "games");
 
 const AWAY_AFTER = 183; // days without being picked before someone is put away
+const REGULAR_DAYS = 3; // how many days someone has to be picked on, within REGULAR_WITHIN days, to be on the page
+const REGULAR_WITHIN = 365;
+
+// Whether someone is on the page to tap, from the days they were picked. Anyone else is put away.
+function isRegular(picked, today) {
+  const days = [...new Set(picked)].sort();
+  return days.length > 0 && days.at(-1) >= shift(today, -AWAY_AFTER)
+    && days.filter((day) => day >= shift(today, -REGULAR_WITHIN)).length >= REGULAR_DAYS;
+}
 
 const RECENT = 5; // how many games are first for being played lately: a row on a phone
 
@@ -125,4 +134,4 @@ function nameFit(typed, names) {
   }));
 }
 
-if (typeof module !== "undefined") module.exports = { isCovered, isList, nameFit, periodOf, recentFirst, runUpTo, settle, shift };
+if (typeof module !== "undefined") module.exports = { isCovered, isList, isRegular, nameFit, periodOf, recentFirst, runUpTo, settle, shift };

@@ -15,6 +15,7 @@ RESERVED = {"day", "written", "updated", "rating", "song"}
 FALLBACK_DAWN = time(6, 0)
 MEMORY_LENGTH = 200  # letters of an old entry shown on its anniversary, more than a line holds
 GOALS = "goals"  # the group in activities.md that is ticked daily and keeps streaks
+LATEST = 3  # how many of the last days something was picked the page needs, see REGULAR_DAYS in rules.js
 LISTS = ("people", "games")  # groups with a section of their own on the page, and a list to search
 
 DEFAULT_ACTIVITIES = """\
@@ -848,7 +849,7 @@ class Diary:
         return [("-".join(path.parts[-4:-1]), lists) for path, (_, lists) in kept.items()]
 
     def catalogues(self, keys):
-        """{group: {name: how many days it appears on, and the last of them}}
+        """{group: {name: how many days it appears on, the last of them, and the last few}}
 
         Names that aren't on the group's list are in here too, under their latest spelling."""
         groups = self.groups()
@@ -860,37 +861,13 @@ class Diary:
             for key in keys:
                 names = {(n if n in listed.get(key, ()) else n.casefold()): n for n in ticks.get(key, [])}
                 for spelling, name in names.items():
-                    days = found[key].get(spelling, {"days": 0})["days"] + 1
-                    found[key][spelling] = {"name": name, "days": days, "last": day}
+                    before = found[key].get(spelling, {"days": 0, "latest": []})
+                    found[key][spelling] = {"name": name, "days": before["days"] + 1, "last": day,
+                                            "latest": [*before["latest"], day][-LATEST:]}
         return {key: {seen.pop("name"): seen for seen in names.values()} for key, names in found.items()}
 
     def catalogue(self, key):
         return self.catalogues([key])[key]
-
-    def added(self, group, seen, today):
-        """{name: day} for what joined a group's list after we began keeping track.
-
-        activities.md doesn't say when something was added, and the page needs to know so that it
-        doesn't put someone new away as not picked for months. What was already there when we began
-        counts as added that day if it has never been picked, and long ago if it has."""
-        path = self.root / ".aboleth" / "added.json"
-        try:
-            notes = json.loads(path.read_text(encoding="utf-8"))
-            before = notes.get(group["key"])
-        except (FileNotFoundError, ValueError, AttributeError):
-            notes, before = {}, None
-        dates = {}
-        for item in group["items"]:
-            name = item["name"]
-            known = [before[n] for n in (name, *item["aliases"]) if n in before] if before is not None else []
-            new = today.isoformat() if before is not None or name not in seen else ""
-            dates[name] = min(known, default=new)
-        if dates != before:
-            try:
-                self._write(path, json.dumps({**notes, group["key"]: dates}, ensure_ascii=False, indent=1) + "\n")
-            except OSError as error:
-                print(f"couldn't note when things were added: {error}", flush=True)
-        return {name: day for name, day in dates.items() if day}
 
     # entries
 

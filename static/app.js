@@ -44,8 +44,7 @@ const drafts = recallDays("draft-"); // day -> entry with changes the server has
 const copies = recallDays("copy-"); // day -> entry as the server last had it
 let server = recall("server", null); // {calendar, slept, dawn, from, to, streaks} from the last contact
 let groups = recall("groups", []); // [{name, key, aliases: [old key], sections: [name], items: [{icon, name, aliases, hidden, section}]}]
-let seen = recall("seen", {}); // {"people" or "games" group: {name: {days, last}}}, names not on the list included
-let added = recall("added", {}); // {the same groups: {name: the day it joined the list}}
+let seen = recall("seen", {}); // {"people" or "games" group: {name: {days, last, latest: [day]}}}, names not on the list included
 let memories = recall("memories", {}); // {day: [{day, rating, text}]}, the same date in earlier years, for the days ahead
 let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
@@ -300,10 +299,9 @@ async function fetchMonth() {
   groups = month.groups;
   for (const change of additions) addHere(change);
   remember("groups", groups);
-  const seenChanged = JSON.stringify([seen, added]) !== JSON.stringify([month.seen, month.added]);
-  ({ seen, added } = month);
+  const seenChanged = JSON.stringify(seen) !== JSON.stringify(month.seen);
+  seen = month.seen;
   remember("seen", seen);
-  remember("added", added);
   memories = month.memories;
   remember("memories", memories);
   dropFacts((day) => day < month.from);
@@ -608,7 +606,7 @@ function drawing(viewBox, ...paths) {
 const placeOf = (group, section = "") => (section ? `${group.key}/${section}` : group.key);
 
 // A function that says when something in a group was picked, under any of its names:
-// {days, last}, or null if it never was.
+// {days, last, latest}, or null if it never was.
 function pickedIn(group) {
   const table = new Map(Object.entries(seen[group.key] || {}).map(([name, when]) => [name.toLowerCase(), when]));
   return (item) => {
@@ -618,6 +616,7 @@ function pickedIn(group) {
     return {
       days: found.reduce((sum, { days }) => sum + days, 0),
       last: found.map(({ last }) => last).sort().at(-1),
+      latest: found.flatMap(({ latest }) => latest || []),
     };
   };
 }
@@ -637,19 +636,17 @@ function inOrder(group, items) {
   });
 }
 
-// People who haven't been picked in about six months, and didn't join the list since. They're
-// worked out each time, so picking one brings them straight back.
+// People who aren't picked often enough lately to be on the page, see isRegular. They're worked
+// out each time, so nothing has to be put away or brought back by hand.
 function peopleAway(group) {
   if (!isKind(group, "people")) return new Set();
-  const since = shift(now.day, -AWAY_AFTER);
-  const picked = new Set(); // on this device, which the server may not have heard about
-  for (const [day, copy] of [...copies, ...drafts]) {
-    if (day >= since) for (const name of copy.activities[group.key] || []) picked.add(name);
-  }
+  const here = new Map(); // on this device, which the server may not have heard about
+  for (const day of new Set([...copies.keys(), ...drafts.keys()])) here.set(day, onDevice(day).activities[group.key] || []);
   const when = pickedIn(group);
   return new Set(group.items.filter((item) => {
-    const latest = [when(item)?.last, added[group.key]?.[item.name]].filter(Boolean).sort().at(-1);
-    return latest && latest < since && !picked.has(item.name);
+    const counted = (when(item)?.latest || []).filter((day) => !here.has(day));
+    const picked = [...here.keys()].filter((day) => here.get(day).includes(item.name));
+    return !isRegular([...counted, ...picked], now.day);
   }));
 }
 
@@ -766,6 +763,9 @@ function foldable(box, level, group, section, buttons, away) {
 
   if (adding === place) box.append(adder(`Add to ${name}`, (label) => ({ op: "add", group: group.name, section, label })));
   if (isGoals && !items.length) box.append(make("p", "hint", "Tap + to add something you want to do every day."));
+  if (!section && !items.length && away.size) {
+    box.append(make("p", "hint", `Anyone you've ticked on ${REGULAR_DAYS} days in the last year shows here. Search for everyone else.`));
+  }
   const list = make("div", isGoals ? "list" : "list items");
   for (const item of items) {
     const button = isGoals ? goalButton(group, item) : activityButton(group, item);
@@ -940,7 +940,7 @@ function catalogueRow(group, item, away, picked) {
     const on = toggle(group.key, item.name);
     button.setAttribute("aria-pressed", String(on));
     renderGroups();
-    // Someone who's around again belongs on the list, so they're there to tap next time.
+    // Someone who's around again belongs on the list, so they can be edited, and tapped once they're a regular.
     if (on && item.unlisted && entry.day === now.day) await addToList();
   };
   const addToList = () => editActivities({ op: "add", group: group.name, label: item.name }, false);
@@ -1097,10 +1097,6 @@ async function tryEdit(change, tick = true) {
   const group = groups.find((g) => g.name === change.group);
   if (change.op === "add" && group.key !== GOALS) {
     const item = group.items.find((i) => !before.has(i.name)) || resolve(group, change.label);
-    if (item && isList(group)) {
-      added[group.key] = { ...added[group.key], [item.name]: now.day }; // so it isn't put away as old
-      remember("added", added);
-    }
     // Adding something while writing means it happened today, so tick it too.
     if (item && tick && !editing && !isTicked(group, item)) toggle(group.key, item.name);
   }
