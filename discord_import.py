@@ -4,8 +4,8 @@
     python3 discord_import.py import/package.zip
 
 Run it on the server, in aboleth's folder. It reads the zip as it is and opens only the messages
-part and the list of server names. What was written is never saved: only when, and to who or where.
-Running it twice changes nothing.
+part and the list of server names. What was written goes into the chats folder, and the diary gets
+when, and to who or where. Running it twice changes nothing.
 """
 
 import argparse
@@ -18,7 +18,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from discord_history import person, sent, web
+from chats import from_package
+from discord_history import person, sent
 from store import Diary
 
 WANTED = re.compile(r"(?:.*/)?(messages/(?:index|c?(\d+)/(channel|messages))|servers/index)\.json", re.IGNORECASE)
@@ -26,7 +27,7 @@ WITH = "Direct Message with "
 
 
 def read(path):
-    """(titles, server names, {channel id: channel}, {channel id: [message ids]}) from the package."""
+    """(titles, server names, {channel id: channel}, {channel id: [(id, text, files)]}) from the package."""
     titles, servers, channels, messages = {}, {}, {}, {}
     with zipfile.ZipFile(path) as package:
         for item in package.infolist():
@@ -38,28 +39,9 @@ def read(path):
                 (titles if match[1].lower().startswith("messages") else servers).update(found)
             elif match[3].lower() == "channel":
                 channels[match[2]] = found
-            else:  # everything but the ids is let go of here
-                messages[match[2]] = [int(message["ID"]) for message in found]
-    return titles, servers, channels, messages
-
-
-def conversation(path, number, start, end):
-    """Someone's own messages in one channel between two times, or nothing if the package isn't there."""
-    try:
-        with zipfile.ZipFile(path) as package:
-            for item in package.infolist():
-                match = WANTED.fullmatch(item.filename)
-                if match and match[2] == number and match[3].lower() == "messages":
-                    found = json.loads(package.read(item).decode("utf-8-sig"))
-                    break
             else:
-                return []
-    except (OSError, ValueError, zipfile.BadZipFile):
-        return []
-    found = sorted((m for m in found if start <= sent(m["ID"]) < end), key=lambda m: int(m["ID"]))
-    return [{"at": sent(m["ID"]), "who": "", "mine": True, "text": str(m.get("Contents") or ""),
-             "files": [{"name": url.partition("?")[0].rpartition("/")[2] or "file", "url": url}
-                       for url in str(m.get("Attachments") or "").split() if web(url)]} for m in found]
+                messages[match[2]] = [(int(m["ID"]), str(m.get("Contents") or ""), str(m.get("Attachments") or "")) for m in found]
+    return titles, servers, channels, messages
 
 
 def owner(channels):
@@ -106,19 +88,23 @@ def bring_in(collector, path):
         raise ValueError("it doesn't say whose it is")
     if notes.get("me", me) != me:
         raise ValueError("it's from a different account than the one already read")
-    rows, names, chats = [], [], {}
-    for number, ids in messages.items():
-        if not ids:
+    rows, kept, names, chats = [], [], [], {}
+    for number, written in messages.items():
+        if not written:
             continue
         to, called = place(number, channels.get(number, {}), titles.get(number), me, servers)
         names += called
         if to[0] == "Friend":
             chats[to[1]] = number
-        rows += [("discord message", str(i), sent(i), sent(i), {"to": to}) for i in ids]
+        rows += [("discord message", str(i), sent(i), sent(i), {"to": to}) for i, *_ in written]
+        kept += [from_package(*message, to, me) for message in written]
     first, last = min(int(row[1]) for row in rows), max(int(row[1]) for row in rows)
+    # Messages that Discord has sent already say more, so those stay as they are.
+    collector.chats.ready(me)
+    collector.chats.add(kept, replace=False)
     collector._save_discord(rows, {**notes, "me": me, "from": max(last, notes.get("from", 0))}, names, newest=False,
-                            chats={**chats, **collector.discord_chats()})
-    return len(rows), sum(1 for ids in messages.values() if ids), sent(first), sent(last)
+                            chats={**chats, **collector.known_chats()[0]})
+    return len(rows), sum(1 for written in messages.values() if written), sent(first), sent(last)
 
 
 def main():
@@ -127,11 +113,12 @@ def main():
     parser = argparse.ArgumentParser(description="Import the messages from a Discord data package.")
     parser.add_argument("package", type=Path)
     parser.add_argument("--diary", type=Path, default=Path(__file__).parent / "diary")
+    parser.add_argument("--chats", type=Path, help="the folder to keep the messages in, if it isn't aboleth's own")
     wanted = parser.parse_args()
     if not (wanted.diary / "activities.md").is_file():
         sys.exit(f"There's no diary in {wanted.diary}.")
     try:
-        count, places, first, last = bring_in(Collector(Diary(wanted.diary), {}), wanted.package)
+        count, places, first, last = bring_in(Collector(Diary(wanted.diary), {"ABOLETH_CHATS": str(wanted.chats or "")}), wanted.package)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, sqlite3.Error) as error:
         # Only the kind of a surprise, since its words could quote a message.
         plain = type(error) is ValueError or isinstance(error, (OSError, sqlite3.Error, zipfile.BadZipFile))
@@ -141,7 +128,7 @@ def main():
         return f"{datetime.fromtimestamp(moment, timezone.utc):%-d %B %Y}"
 
     print(f"{count:,} messages in {places:,} chats and channels, from {day(first)} to {day(last)}.")
-    print("They show up in the diary within ten minutes of aboleth running. The token is only used for what's newer.")
+    print("They show up in the diary within ten minutes of aboleth running. The token adds what other people wrote, and what's newer.")
 
 
 if __name__ == "__main__":

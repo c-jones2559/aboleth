@@ -142,11 +142,9 @@ function outLink(address, text) {
 }
 
 function talkBox(day, name) {
-  const { messages = [], more, side, problem, waiting: busy } = talks.get(`${day}/${name}`) || {};
+  const { messages = [], more, note, problem, waiting: busy } = talks.get(`${day}/${name}`) || {};
   const box = make("div", "talk");
-  if (side && messages.length) {
-    box.append(make("p", "hint", `Only your side${problem ? `, from your data package: ${problem}` : " of a server is shown"}.`));
-  }
+  if (note && messages.length) box.append(make("p", "hint", note));
   let last = null;
   for (const { at, who, mine, text, files } of messages) {
     const row = make("div", mine ? "message mine" : "message");
@@ -157,9 +155,9 @@ function talkBox(day, name) {
     for (const file of files) row.append(outLink(file.url, file.name));
     box.append(row);
   }
-  if (busy) box.append(make("p", "hint", "Getting it from Discord…"));
+  if (busy) box.append(make("p", "hint", "Getting it…"));
   else if (problem && !messages.length) box.append(make("p", "hint", `Can't show this: ${problem}.`), plainButton("Try again", () => fetchTalk(day, name)));
-  else if (problem && !side) box.append(make("p", "hint", `Can't show the rest: ${problem}.`));
+  else if (problem) box.append(make("p", "hint", `There could be more, but ${problem}.`));
   else if (!messages.length) box.append(make("p", "hint", "Nothing left to show from this day."));
   if (more && !busy) box.append(plainButton("Show more", () => fetchTalk(day, name)));
   return box;

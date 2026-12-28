@@ -2,6 +2,8 @@ diary/
 .env
 keys/*
 !keys/.gitkeep
+chats/*
+!chats/.gitkeep
 link/*
 !link/.gitkeep
 __pycache__/

@@ -398,13 +398,12 @@ Discord app, and stops as soon as Discord objects.
 nowhere else. Don't paste it into a chat, and keep `.env` out of backups you don't encrypt.
 
 Discord's own data package has all the messages you've sent, so use that for the history and the token only for
-what's newer. That's far fewer requests. Ask for it in Discord under Settings > Data & Privacy (it can take
+what's missing: the other side of your chats, and anything newer. Ask for it in Discord under Settings > Data & Privacy (it can take
 up to a month), then on the server, in aboleth's folder:
 
     python3 discord_import.py import/package.zip
 
-It opens only the messages part of the zip and the list of server names, and saves no message text. The package
-has your own messages only, so calls from before it aren't included. Keep the zip somewhere private: it holds
+It opens only the messages part of the zip and the list of server names. The package has your own messages only. Keep the zip somewhere private: it holds
 much more than aboleth reads.
 
 Then turn on the token, which reads nothing until a package has been imported. If you don't have one, put
@@ -418,27 +417,31 @@ the date to start from in `DISCORD_FROM`, or `everything`.
 To cancel the token, change your Discord password. That signs you out everywhere and makes a new token. To turn
 this off, empty the line in `.env` and run `docker compose up -d`.
 
-The first run can take hours if there is a lot to read. If it's interrupted it carries on from where it was. After that
+The first run can take hours if there is a lot to read, because it gets every direct and group chat from the start. If it's interrupted it carries on from where it was. After that
 it looks for new messages once a night, from 04:00, so a day is complete the next morning.
 
-It keeps when you wrote, the name of the person, group or channel, and how many messages, plus who was in a
-direct call and how long the call lasted. What anyone wrote is never saved.
+The diary gets when you wrote, the name of the person, group or channel, and how many messages, plus who was in
+a direct call and how long the call lasted. The messages themselves are in one file apart from the diary,
+`chats/discord.db`: both sides of direct and group chats, and only your own in servers. It isn't encrypted, but only the
+user aboleth runs as can open it. If aboleth says it can't save to the chats folder, run
+`sudo chown 1000:1000 chats`, with the user and group from `compose.yaml`.
 
-Tap a chat on the Day tab to read what was said that day. aboleth asks Discord for it there and then, and passes
-it to the page. It isn't saved on the server or the device, isn't there offline, and never goes to Claude. In a server it
-shows only your own messages. If Discord won't show a chat any more, you can still see your own side from the data
-package: turn on its line in `compose.override.yaml`. Chats without a message from you that day aren't listed.
+Tap a chat on the Day tab to read what was said that day. It comes from that file, or from Discord if that part
+hasn't been read yet. It isn't kept on the device or there offline. Days without a message from you don't list the chat.
 
-In a direct chat Discord sends the
-other person's messages too, and they're dropped straight away. In servers it only asks for yours.
+- A message stays in the file if it's deleted on Discord later. Edits made after it was read aren't picked up.
+- Pictures and files are kept as links only, and Discord's links stop working after a while.
+- Chats you've closed are read once too, if Discord still shows them. If not, there's your own side from the package.
+- The file isn't in the diary folder, so a backup of the diary doesn't have it. To copy it safely while
+  aboleth is running, use `sqlite3 chats/discord.db ".backup copy.db"`.
 
 What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and Server-2 instead of the names on
 Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
 never sent, and the real names are put back into the answer. This only covers what comes from Discord:
 a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
-what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+what to look for. The messages themselves aren't sent. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
 
-Left out: chats you've closed in Discord, servers you've left, calls in servers, and the games Discord shows.
+Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.
 
 ### Sending things from an iPhone

@@ -1,6 +1,7 @@
 diary
 .env
 keys
+chats
 link
 __pycache__
 tests
