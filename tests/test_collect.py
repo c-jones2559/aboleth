@@ -861,6 +861,55 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
         self.assertIn("high_c: 52.5\n", self.file(17, "weather"))
 
+    def test_old_weather_at_old_homes(self):
+        collector, asked = self.old_weather("2026/06/01")
+        collector.run()
+        high = lambda day: float(re.search("high_c: (.*)", (self.root / f"2026/{day}/weather.md").read_text())[1])
+        self.assertEqual(high("06/01"), 52.5)
+        asked.clear()
+        collector.env["ABOLETH_OLD_HOMES"] = "20.04,3 before 2026-06-20;10.04,3 before 2026-06-10"
+        self.assertEqual(collector.run()["Old weather"], "working")  # without waiting for the next day
+        self.assertEqual([a[1:] for a in asked], [(10.0, 3.0, "2026-06-01", "2026-06-09"),
+                                                  (20.0, 3.0, "2026-06-10", "2026-06-19")])
+        self.assertEqual([high(d) for d in ("06/09", "06/10", "06/19", "06/20")], [10, 20, 20, 52.5])
+        collector.env["ABOLETH_OLD_HOMES"] = "somewhere"
+        report = collector.run()
+        self.assertEqual(report["Weather"], "working")
+        self.assertIn("should look like", report["Old weather"])
+
+    def test_old_weather_from_before_homes_were_noted(self):
+        collector, asked = self.old_weather("2026/07/01")
+        collector.run()
+        with sqlite3.connect(self.root / ".aboleth/collected.db") as db:
+            db.execute("UPDATE events SET data = json_remove(data, '$.home') WHERE kind = 'weather'")
+            db.execute("UPDATE notes SET value = json_remove(value, '$.homes') WHERE name = 'old weather'")
+        db.close()
+        asked.clear()
+        for _ in range(2):
+            collector.run()
+        self.assertEqual([a[3:] for a in asked], [("2026-07-01", "2026-07-06"), ("2026-07-07", "2026-07-12")])
+
+    def test_old_weather_when_places_turn_up_later(self):
+        def stay(number, start, end, lat, lon):
+            return self.visit(number, start, end, place={"name": "Somewhere", "lat": lat, "lng": lon})
+
+        entries = [stay(1, "2026-06-03T09:00:00Z", "2026-06-03T18:00:00Z", 30.123456, 40.123456)]
+        months = [{"year": 2026, "months": ["Jun"]}]
+        self.dawarich(entries, months)
+        collector, asked = self.old_weather("2026/06/01", DAWARICH_KEY="d")
+        collector.run()
+        high = lambda day: re.search("high_c: (.*)", (self.root / f"2026/06/{day}/weather.md").read_text())[1]
+        self.assertEqual([high(d) for d in ("03", "05")], ["30.1", "52.5"])
+        asked.clear()
+        entries.append(stay(2, "2026-06-05T09:00:00Z", "2026-06-05T18:00:00Z", 11.123456, 12.123456))
+        self.now += 86400  # when all the months are gone through again
+        unchanged = (self.root / "2026/06/03/weather.md").stat().st_mtime_ns
+        for _ in range(3):
+            self.assertEqual(collector.run()["Old weather"], "working")
+        self.assertEqual([high(d) for d in ("03", "05", "06")], ["30.1", "11.1", "52.5"])
+        self.assertEqual([a[1:4] for a in asked if a[3] < "2026-07"], [(11.1, 12.1, "2026-06-05")])
+        self.assertEqual((self.root / "2026/06/03/weather.md").stat().st_mtime_ns, unchanged)
+
     def test_old_weather_waits_for_places(self):
         self.dawarich([], [])
         collector, asked = self.old_weather(DAWARICH_KEY="d")

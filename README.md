@@ -378,10 +378,14 @@ A stop is an "Unnamed place" until Dawarich has a name for it. There are two way
 If Dawarich is connected, each day gets the weather of the area where you spent most of it. Today's
 can change as you move around, and settles over the next few days. Open-Meteo is sent that area
 rounded to one decimal place, about ten kilometres, and the dates. Days without a known place use
-`ABOLETH_LAT` and `ABOLETH_LON`, rounded the same way.
+`ABOLETH_LAT` and `ABOLETH_LON`, or for the time before you moved there, `ABOLETH_OLD_HOMES`. Those are
+rounded the same way.
 
 Days since your first entry that have no weather are filled in by themselves, a year's worth every
-ten minutes. Weather from more than a few days ago is never replaced.
+ten minutes. Weather from more than a few days ago is only replaced when it was for one of those
+homes, and either the homes change or Dawarich turns out to know where you were. That happens within
+a day or two of importing old locations. aboleth notes which days went by a home, but never the area
+for the others.
 
 ### Nextcloud calendars
 

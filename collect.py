@@ -1285,57 +1285,101 @@ class Collector:
             noon = self.midnight(date.fromisoformat(day)) + 43200
             self._add(db, "weather", day, noon, noon, data)
 
-    def _weather_at(self, places):
+    def _weather_at(self, places, known):
         """Yields (first day, {day: weather}) until every day in {day: rough place} has been asked for."""
         for place, first, last in weather_requests(places):
-            found = weather_days(place, self.zone_name, first, last)
-            yield first, {day: data for day, data in found.items() if data["temperature_2m_max"] is not None
-                          and places.get(date.fromisoformat(day)) == place}
+            weather = {}
+            for text, data in weather_days(place, self.zone_name, first, last).items():
+                day = date.fromisoformat(text)
+                if data["temperature_2m_max"] is not None and places.get(day) == place:
+                    # Which home it was for, when that's all there was to go on. Real places aren't saved.
+                    weather[text] = {**data, "home": None if day in known else place}
+            yield first, weather
+
+    def _old_homes(self):
+        """[(the day they moved away, rough place)], oldest first."""
+        homes = []
+        for part in filter(str.strip, self.env.get("ABOLETH_OLD_HOMES", "").split(";")):
+            try:
+                place, moved = part.split("before")
+                lat, lon = map(float, place.split(","))
+                homes.append((date.fromisoformat(moved.strip()), rough(lat, lon)))
+            except ValueError:
+                raise NotReady("ABOLETH_OLD_HOMES in .env should look like 51.5,-0.1 before 2020-01-31") from None
+        return sorted(homes)
 
     def _new_weather(self):
         """Today and the few days before, which can change as the day goes on and Dawarich catches up."""
-        today = self.local(time.time()).date()
+        today, home = self.local(time.time()).date(), rough(*self.diary.location)
+        days = [today - timedelta(days=n) for n in range(REDO_DAYS, -1, -1)]
         try:
-            places = self._weather_places([today - timedelta(days=n) for n in range(REDO_DAYS, -1, -1)])
+            known = self._known_places(days)
         except NotReady:
-            # Better today's weather from the usual place than none. The other days keep what they have.
+            # Better today's weather from home than none. The other days keep what they have.
             with self.lock, closing(self._open()) as db:
                 if db.execute("SELECT 1 FROM events WHERE kind = 'weather' AND key = ?", (today.isoformat(),)).fetchone():
                     return {}
-            places = {today: rough(*self.diary.location)}
+            days, known = [today], {}
         weather = {}
-        for _, found in self._weather_at(places):
+        for _, found in self._weather_at({day: known.get(day, home) for day in days}, known):
             weather.update(found)
         return weather
 
     def _save_old_weather(self):
-        """Fill in the days since the diary began that have no weather, a year at a time, newest first.
+        """Look up the days since the diary began that have no weather or might have the wrong place's,
+        a year at a time, newest first.
 
-        Once it has been through them all, it looks again once a day, for days that were missed.
+        Once it has been through them all, it looks again once a day, or sooner when an old day's
+        places or the homes in .env change.
         """
-        now = time.time()
+        now, homes = time.time(), self._old_homes()
+        current = rough(*self.diary.location)
+
+        def home(day):
+            return next((place for moved, place in homes if day < moved), current)
+
+        settings = [[str(moved), *place] for moved, place in homes] + [[*current]]
         with self.lock, closing(self._open()) as db:
-            state = self._note(db, "old weather", {"before": None, "began": 0, "failed": 0})
-            have = {row[0] for row in db.execute("SELECT key FROM events WHERE kind = 'weather' "
-                                                 "AND json_extract(data, '$.temperature_2m_max') IS NOT NULL")}
-        if now - state["failed"] < HOUR or (not state["before"] and now - state["began"] < 86400):
-            return
+            state = {"before": None, "began": 0, "failed": 0, **self._note(db, "old weather", {})}
+            if state.get("homes") != settings:
+                state.update(before=None, began=0, homes=settings)
+            if now - state["failed"] < HOUR or (not state["before"] and now - state["began"] < 86400):
+                return
+            have = {day: json.loads(data) for day, data in db.execute("SELECT key, data FROM events WHERE kind = 'weather'")}
+            stays = db.execute("SELECT start, end FROM events WHERE kind IN ('visit', 'journey')").fetchall()
         if not state["before"]:
             newest = self.local(now).date() - timedelta(days=REDO_DAYS)  # the rest are looked up anyway
             state.update(before=newest.isoformat(), began=now)
+        somewhere = set()  # days that Dawarich might know a place for
+        for start, end in stays:
+            day, last = self.local(start).date(), self.local(end).date()
+            while day <= last:
+                somewhere.add(day)
+                day += timedelta(days=1)
+
+        def right(day):
+            """Whether its weather is there, and for the right home if it went by that."""
+            data = have.get(day.isoformat(), {})
+            return data.get("temperature_2m_max") is not None and "home" in data and (
+                data["home"] is None or tuple(data["home"]) == home(day))
+
+        def settled(day):
+            return right(day) and (have[day.isoformat()]["home"] is None or day not in somewhere)
+
         day, first = date.fromisoformat(state["before"]) - timedelta(days=1), self._first_day()
-        while day >= first and day.isoformat() in have:
+        while day >= first and settled(day):
             day -= timedelta(days=1)
         oldest = max(first, day - timedelta(days=OLD_WEATHER_DAYS - 1))
-        missing = [d for n in range((day - oldest).days + 1)
-                   if (d := oldest + timedelta(days=n)).isoformat() not in have]
+        days = [d for n in range((day - oldest).days + 1) if not settled(d := oldest + timedelta(days=n))]
         state["failed"] = now  # until it has worked
         with self.lock, closing(self._open()) as db, db:
             self._set_note(db, "old weather", state)
-        if missing:
+        if days:
             if self.env.get("DAWARICH_KEY") and not dawarich_months(*self._dawarich()):
-                raise NotReady("waiting for Dawarich to have some history")  # or the wrong weather would stay
-            for since, found in self._weather_at(self._weather_places(missing)):
+                raise NotReady("waiting for Dawarich to have some history")
+            known = self._known_places(days)
+            places = {day: known.get(day) or home(day) for day in days if day in known or not right(day)}
+            for since, found in self._weather_at(places, known):
                 with self.lock, closing(self._open()) as db, db:
                     self._add_weather(db, found)
                     self._redo(db, since, ("weather",))
@@ -1343,8 +1387,8 @@ class Collector:
         with self.lock, closing(self._open()) as db, db:
             self._set_note(db, "old weather", state)
 
-    def _weather_places(self, days):
-        """{day: rough place} for looking up the weather. The places are never saved."""
+    def _known_places(self, days):
+        """{day: rough place} for looking up the weather, for the days Dawarich knows about. These are never saved."""
         places = {}
         if self.env.get("DAWARICH_KEY"):
             day = days[0]
@@ -1353,7 +1397,7 @@ class Collector:
                 places.update(rough_places(*dawarich_map(
                     *self._dawarich(), self.midnight(day), min(self.midnight(following), time.time())), self.zone))
                 day = following
-        return {day: places.get(day) or rough(*self.diary.location) for day in days}
+        return {day: places[day] for day in days if day in places}
 
     def _save_github(self, token):
         """Look through the repositories that were pushed to since last time, one at a time."""
@@ -1449,6 +1493,9 @@ class Collector:
             if changed:
                 first = self.local(min(row[1] for row in changed)).date() - timedelta(days=1)
                 self._redo(db, first, ("places",))
+                state = self._note(db, "old weather")
+                if state and first < self.local(time.time()).date() - timedelta(days=REDO_DAYS + 2):
+                    self._set_note(db, "old weather", {**state, "began": 0})  # these days may need other weather
 
     def _monzo(self):
         return bool(self.monzo.client and self.monzo.secret)
@@ -2324,7 +2371,7 @@ class Collector:
         else:
             report["Vikunja"] = "off: needs VIKUNJA_URL and VIKUNJA_KEY in .env"
         if self.diary.location:
-            attempt("Weather", lambda: weather_days(
+            attempt("Weather", lambda: self._old_homes() is not None and weather_days(
                 self.diary.location, self.zone_name, *[self.local(time.time()).date()] * 2) and "working")
         else:
             report["Weather"] = "off: no ABOLETH_LAT and ABOLETH_LON in .env"
