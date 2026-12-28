@@ -131,7 +131,8 @@ under the licence in `static/pixel-font-license.txt`.
 "Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
 different people, with the day each was reached. Goals have their own streaks there, and collected
 data such as music, steps and places has milestones too. The longest streak is what counts, so breaking
-one doesn't take anything away.
+one doesn't take anything away. The ones still to come are greyed out after the ones you have, and the medals
+go from bronze to silver, gold and amethyst as you get further up each list.
 
 Nothing is stored about them. They're worked out from the files each time, so days you fill in later
 count, with the right dates. The line under the streak says when there's a new one. The milestones

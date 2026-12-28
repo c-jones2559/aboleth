@@ -454,14 +454,37 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 #trophies.fresh { padding: 0 1rem; border: 1px solid var(--mark); border-radius: 22px; font-weight: 650; text-decoration: none; }
 #achievements { height: 100dvh; padding-top: 0; }
 #achievements > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }
-.track-card { padding: .75rem 0; border-top: 1px solid var(--line); }
-.track-card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-.track-card .track { margin-bottom: .3rem; }
-.medals { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr)); gap: .75rem .25rem; padding: .4rem 0; }
-.medal { display: grid; justify-items: center; align-content: start; gap: .3rem; padding: 0; border: 0; background: none; font-size: .75rem; line-height: 1.25; color: var(--soft); }
-.medal .disc { border: 2px solid var(--mark); font-size: .95rem; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
-.medal.fresh .disc { background: var(--mark); color: var(--on-mark); }
-.medal.fresh { font-weight: 650; color: var(--ink); }
+.track-card, .trophy-case { padding: .75rem; }
+.track-card h3, .trophy-case h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.track-card .hint { margin: 0; }
+.track { height: 8px; margin: .6rem 0 .35rem; border-radius: 4px; overflow: hidden; background: var(--bg); }
+.track span { display: block; height: 100%; border-radius: 4px; background: var(--mark); }
+.trophy-case h3 { margin-top: .9rem; color: var(--soft); font-size: .9rem; }
+.figure { display: flex; align-items: baseline; gap: .5rem; margin: 0; color: var(--soft); }
+.figure strong { font-size: 2.5rem; line-height: 1.1; color: var(--ink); }
+.track-head, .nearest li { display: flex; align-items: center; gap: .75rem; }
+.track-head > div, .nearest .words { flex: 1; min-width: 0; }
+.track-icon { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--bg); font-size: 1.35rem; line-height: 1; }
+.nearest { list-style: none; margin: 0; padding: 0; }
+.nearest li { padding: .5rem 0; }
+.nearest li + li { border-top: 1px solid var(--line); }
+.medals { display: flex; gap: .25rem; margin: .5rem -.75rem -.25rem; padding: .5rem .75rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.medal {
+  position: relative; flex: none; display: grid; justify-items: center; align-content: start; gap: .55rem; width: 5rem; padding: .3rem 0 0;
+  border: 0; background: none; font-size: .75rem; line-height: 1.25; color: var(--soft); --metal: #4a4654; --shine: #4a4654; --engraved: var(--soft);
+}
+/* Two squares, one turned, make an eight-pointed badge. */
+.badge { position: relative; isolation: isolate; display: grid; place-items: center; width: 50px; height: 50px; margin: 5px; border-radius: 50%; color: var(--engraved); font-size: .95rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.badge::before, .badge::after { content: ""; position: absolute; z-index: -1; inset: 1px; border-radius: 11px; background: linear-gradient(135deg, var(--shine), var(--metal)); }
+.badge::after { transform: rotate(45deg); background: linear-gradient(90deg, var(--shine), var(--metal)); }
+.bronze { --shine: #e9b48c; --metal: #b87446; --engraved: #2b1608; }
+.silver { --shine: #eceef4; --metal: #9da3b4; --engraved: #1c1f29; }
+.gold { --shine: #fbe39a; --metal: #d9a437; --engraved: #2e2003; }
+.amethyst { --shine: #dcc8ff; --metal: #9468e6; --engraved: #1d1429; }
+.locked { --shine: #35323d; --metal: #35323d; }
+.locked.next { --shine: #4a4555; --metal: #4a4555; --engraved: var(--ink); color: var(--ink); }
+.fresh .badge { filter: drop-shadow(0 0 7px var(--mark)); }
+.new { position: absolute; top: 0; right: .35rem; padding: 0 .35rem; border-radius: 8px; background: var(--mark); color: var(--on-mark); font-weight: 700; }
 
 #ask { padding-bottom: 5rem; }
 #ask .hint { white-space: pre-line; overflow-wrap: anywhere; }
