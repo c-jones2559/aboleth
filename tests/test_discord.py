@@ -25,7 +25,7 @@ from summarise import collected  # noqa: E402
 
 LONDON = ZoneInfo("Europe/London")
 TOKEN = "made-up.token"
-SECRET = "nobody should ever save this"
+SECRET = "only the chats folder has this"
 ME, ROBIN, ALEX = "1", "2", "3"
 
 
@@ -83,7 +83,8 @@ class DiscordTest(unittest.TestCase):
         self.collector = self.make()
 
     def make(self, begin="everything"):
-        collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London", "DISCORD_FROM": begin})
+        collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London", "DISCORD_FROM": begin,
+                                                     "ABOLETH_CHATS": str(self.root.parent)})
         collector.discord.stop = mock.Mock(wait=self.waits.append, is_set=lambda: False)
         return collector
 
@@ -98,7 +99,7 @@ class DiscordTest(unittest.TestCase):
         if path == "/guilds/50/channels":
             return [{"id": "51", "name": "general"}]
         place, after = path.split("/")[2], int(query.get("after", query.get("min_id", 0)))
-        newer = sorted((m for m in self.messages[place] if int(m["id"]) > after), key=lambda m: int(m["id"]))
+        newer = sorted((m for m in self.messages.get(place, []) if int(m["id"]) > after), key=lambda m: int(m["id"]))
         if path.endswith("/search"):
             self.assertEqual((query["author_id"], query["sort_order"]), (ME, "asc"))
             newer = [m for m in newer if m["author"]["id"] == ME and int(m["id"]) < int(query.get("max_id", 1 << 80))
@@ -135,12 +136,13 @@ class DiscordTest(unittest.TestCase):
         sent = collected(stats.diary, stats, datetime(2026, 7, 16).date())
         self.assertIn("- 12:00 Channel-1 in Server-1: 1 message\n", sent)
         self.assertIn("- 19:00 Call with Friend-1 (1h 20m)", sent)
+        self.assertNotIn(SECRET, sent)
         for path in self.root.rglob("*"):
             if path.is_file():
                 saved = path.read_bytes()
                 self.assertNotIn(SECRET.encode(), saved)
                 self.assertNotIn(TOKEN.encode(), saved)
-        self.assertIn("6 messages so far", self.collector.check()["Discord"])
+        self.assertIn("6 messages from you, 9 kept from everyone", self.collector.check()["Discord"])
 
     def test_only_new_things_are_read(self):
         self.messages["10"] = [message("2026-07-15T20:00", extra=n) for n in range(250)]
@@ -290,12 +292,12 @@ class DiscordTest(unittest.TestCase):
                                 "- 23:00 Unknown server: 1 message\n")
         self.assertIn("chat in Gone Server", self.file(15))
 
-        # The token only reads what's newer, and people get the names they have now.
+        # The token reads chats from the start and servers from the end of the package, and people get the names they have now.
         self.messages["10"] = [message("2026-07-01T10:00"), message("2026-07-14T20:00", extra=10), message("2026-07-16T10:00")]
         self.messages["50"] = [message("2026-07-01T10:00", channel="51"), message("2026-07-14T21:00", channel="51", extra=51)]
         collector.discord.visit()
         collector.run()
-        self.assertEqual(self.file(1), "")
+        self.assertIn("messages: 1\n", self.file("01"))
         self.assertIn("messages: 5\n", self.file(14))
         self.assertIn("- 20:00 Robin: 1 message", self.file(14))
         self.assertIn("- 10:00 Robin: 1 message", self.file(16))
@@ -336,10 +338,10 @@ class DiscordTest(unittest.TestCase):
         self.asked.clear()
         found = self.talk(15, "Robin")
         self.assertEqual([(m["at"], m["who"], m["mine"], m["text"]) for m in found["messages"]], [
-            ("20:00", "sam", True, "hi @Robin :wave:"), ("20:01", "Robin", False, "<b>look</b> https://example.com/a"),
-            ("03:00", "sam", True, "night")])
+            ("20:00", "", True, "hi @Robin :wave:"), ("20:01", "Robin", False, "<b>look</b> https://example.com/a"),
+            ("03:00", "", True, "night")])
         self.assertEqual(found["messages"][1]["files"], [{"name": "cat.png", "url": "https://cdn.example/cat.png"}])
-        self.assertEqual((found["more"], found["side"], self.asked), (None, False, ["/channels/10/messages"]))
+        self.assertEqual((found["more"], found["note"], self.asked), (None, "", []))
         self.collector.run()
         for saved in self.root.rglob("*"):
             if saved.is_file():
@@ -351,45 +353,88 @@ class DiscordTest(unittest.TestCase):
             self.talk(1, "Robin")
 
     def test_a_long_conversation_comes_in_parts(self):
-        self.messages["10"] = [message("2026-07-15T20:00", extra=n) for n in range(150)] + [message("2026-07-18T10:00")]
+        self.messages["10"] = [message("2026-07-15T20:00", extra=n) for n in range(350)] + [message("2026-07-18T10:00")]
         self.collector.discord.visit()
         first = self.talk(15, "Robin")
         second = self.talk(15, "Robin", int(first["more"]))
-        self.assertEqual([len(first["messages"]), len(second["messages"]), second["more"]], [100, 50, None])
+        self.assertEqual([len(first["messages"]), len(second["messages"]), second["more"]], [200, 150, None])
 
     def test_only_your_side_of_a_server(self):
         self.messages["50"] = [message("2026-07-15T20:00", channel="51"), message("2026-07-15T20:01", ALEX, "51"),
                                message("2026-07-15T20:02", channel="52")]
         self.collector.discord.visit()
         found = self.talk(15, "general in Book Club")
-        self.assertEqual((len(found["messages"]), found["side"]), (1, True))
+        self.assertEqual((len(found["messages"]), found["note"]), (1, "Only your own messages are kept from servers."))
 
-    def test_a_chat_discord_wont_show(self):
+    def test_the_package_then_the_other_side(self):
         collector = self.make("")
         path = self.package()
         discord_import.bring_in(collector, path)
-        self.instead = [(403, {}, {"code": 50001})]
-        with self.assertRaisesRegex(NotReady, "won't show"):
-            self.talk(14, "robin7", collector=collector)
-        collector.env["ABOLETH_PACKAGE"] = str(path)
-        self.instead = [(403, {}, {"code": 50001})]
-        found = self.talk(14, "robin7", collector=collector)
-        self.assertEqual([(m["at"], m["mine"], m["text"]) for m in found["messages"]], [("20:00", True, SECRET)])
-        self.assertTrue(found["side"])
-        self.assertIn("won't show", found["problem"])
+        self.assertEqual(oct((self.root.parent / "discord.db").stat().st_mode & 0o777), "0o600")
+        self.messages["10"] = [message("2026-07-01T10:00", ROBIN), message("2026-07-14T20:00", extra=10, content="new words"),
+                               message("2026-07-14T20:01", ROBIN, content="hello <@1>")]
+        real = collector.discord._once
+
+        def once(path, params, *more):  # the chats that aren't in the list
+            return (403, {}, b'{"code": 50001}') if "/channels/1" in path and "/10/" not in path or "/60/" in path else real(path, params, *more)
+
+        with mock.patch.object(collector.discord, "_once", once):
+            found = self.talk(14, "robin7", collector=collector)  # before the reading gets there
+            self.assertEqual([m["text"] for m in found["messages"]], ["new words", "hello @you"])
+            collector.discord.visit()
+            self.asked.clear()
+            collector.discord.visit()  # the closed ones aren't tried again
+        self.assertEqual([path for path in self.asked if path.startswith("/channels")], [])
+        self.assertEqual([m["text"] for m in self.talk(14, "Robin", collector=collector)["messages"]], ["new words", "hello @you"])
+        lost = self.talk(14, "Unknown Participant", collector=collector)
+        self.assertEqual(([m["text"] for m in lost["messages"]], "only your side" in lost["note"]), ([SECRET], True))
+        discord_import.bring_in(collector, path)  # what Discord sent stays
+        self.assertEqual([m["text"] for m in self.talk(14, "Robin", collector=collector)["messages"]], ["new words", "hello @you"])
+
+    def test_deleted_messages_stay(self):
+        self.messages["10"] = [message("2026-07-15T20:00"), message("2026-07-15T20:01", ROBIN, content="oops")]
+        self.collector.discord.visit()
+        self.messages["10"] = [message("2026-07-16T20:00")]
+        self.collector.discord.visit()
+        self.assertEqual(self.talk(15, "Robin")["messages"][-1]["text"], "oops")
+        self.assertEqual(self.collector.chats.count(), 3)
+
+    def test_reading_the_chats(self):
+        chats = self.collector.chats
+        self.assertEqual((list(chats.messages(0, self.now)), chats.me, chats.done), ([], None, 0))
+        self.assertFalse(chats.path.exists())
+        self.messages["10"] = [message("2026-07-15T20:00", extra=n) for n in range(5)] + [
+            message("2026-07-16T20:00", {"id": ROBIN, "username": "robin7", "global_name": "Rob"}, content="Straße 50%")]
+        self.messages["50"] = [message("2026-07-15T21:00", channel="51")]
+        self.collector.discord.visit()
+        with mock.patch("chats.CHUNK", 2):
+            whole = list(chats.messages(0, self.now))
+            self.assertEqual([m.id for m in chats.messages(0, self.now, newest=True)], [m.id for m in whole][::-1])
+        self.assertEqual((len(whole), chats.me), (7, ME))
+        self.assertEqual([(m.by, m.mine, m.to) for m in chats.messages(0, self.now, words=["STRASSE", "nope"])], [(ROBIN, False, ["Friend", ROBIN])])
+        self.assertEqual(len(list(chats.messages(0, self.now, ["Channel", "51"]))), 1)
+        self.assertEqual(list(chats.messages(0, self.now, words=["_"])), [])
+        known = json.loads((self.root / ".aboleth/discord_names.json").read_text()) if self.collector.run() else {}
+        self.assertEqual((known["names"][known["ids"]["Friend 2"]], known["also"][known["ids"]["Friend 2"]]), ("Rob", ["robin7", "Robin"]))
+
+    def test_the_chats_folder_cant_be_written(self):
+        discord = self.collector.discord
+        discord.chats.path = self.root / "missing" / "discord.db"
+        discord.stop = mock.Mock(wait=self.waits.append, is_set=mock.Mock(side_effect=[False, True]))
+        discord.forever()
+        self.assertIn("couldn't save to the chats folder", discord.status)
 
     def test_tapping_stops_when_discord_objects(self):
-        self.messages["10"] = [message("2026-07-15T20:00")]
+        self.messages["10"] = [message("2026-07-20T11:00")]  # today, so there could be more by now
         self.collector.discord.visit()
         self.instead = [(429, {}, {"retry_after": 60})]
-        with self.assertRaisesRegex(NotReady, "slow down"):
-            self.talk(15, "Robin")
+        found = self.talk(20, "Robin")
+        self.assertEqual((len(found["messages"]), "slow down" in found["problem"]), (1, True))
         self.collector.discord.quiet = 0
         self.instead = [(401, {}, {})]
         self.asked.clear()
         for _ in range(2):
-            with self.assertRaisesRegex(NotReady, "didn't accept"):
-                self.talk(15, "Robin")
+            self.assertIn("didn't accept", self.talk(20, "Robin")["problem"])
         self.assertEqual(len(self.asked), 1)
         self.assertIn("didn't accept", self.collector.discord.status)
 

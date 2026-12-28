@@ -8,6 +8,7 @@ services:
     volumes:
       - ./diary:/diary
       - ./keys:/keys # the connection to Monzo, kept apart from the diary
+      - ./chats:/chats # what was said on Discord, kept apart from the diary
       - ./link:/link:ro # the way to Claude, if you turn on the Ask tab
     environment:
       ABOLETH_PASSWORD: "${ABOLETH_PASSWORD:-}"

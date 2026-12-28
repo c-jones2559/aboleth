@@ -29,26 +29,28 @@ def swap(text, pairs, any_case=False):
 
 
 def empty():
-    return {"ids": {}, "names": {}, "servers": {}}
+    return {"ids": {}, "names": {}, "servers": {}, "also": {}}
 
 
 class Register:
     """The collector's side: gives out stand-ins, always the same one for the same thing.
 
     `known` is {"ids": {kind and Discord's id: stand-in}, "names": {stand-in: real name},
-    "servers": {channel's stand-in: its server's}}.
+    "servers": {channel's stand-in: its server's}, "also": {stand-in: [other names it goes by]}}.
     """
 
     def __init__(self, known=None):
-        self.known = known or empty()
+        self.known = {**empty(), **(known or {})}
         self.renamed = False  # whether something that already had a name got a new one
         self.counts = {kind: 0 for kind in KINDS}
         for stand_in in self.known["names"]:
             kind, _, n = stand_in.partition("-")
             self.counts[kind] = max(self.counts[kind], int(n))
 
-    def give(self, kind, number, name, server=None, newest=True):
-        """Note what something is called. Old names, with `newest` off, only count if there's no other."""
+    def give(self, kind, number, name, server=None, also=None, newest=True):
+        """Note what something is called. Old names, with `newest` off, only count if there's no other.
+
+        `also` is another name, such as a username. That and any earlier names are kept too."""
         key, names = f"{kind} {number}", self.known["names"]
         if key not in self.known["ids"]:
             self.counts[kind] += 1
@@ -56,9 +58,14 @@ class Register:
         stand_in = self.known["ids"][key]
         # Nothing at the start that would make a heading or a list of a line in a summary.
         name = re.sub(r"^[\s#>*-]+", "", " ".join(name.split())) or UNKNOWN
+        others = [name, names.get(stand_in), " ".join((also or "").split())]
         if stand_in not in names or (newest and names[stand_in] != name):
             self.renamed = self.renamed or stand_in in names
             names[stand_in] = name
+        known = self.known["also"].get(stand_in, [])
+        new = {other for other in others if other and other != UNKNOWN} - {*known, names[stand_in]}
+        if new:
+            self.known["also"][stand_in] = [*known, *sorted(new)]
         if server and f"Server {server}" in self.known["ids"]:
             self.known["servers"][stand_in] = self.known["ids"][f"Server {server}"]
 
