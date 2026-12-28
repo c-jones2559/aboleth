@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import socket
 import stat
 import sys
@@ -14,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from ask import LONG_ENTRY, MOST_DAYS, Asker, Helper, clip, pattern, spread, tidy_plan  # noqa: E402
+from ask import ALLOWANCE, AT_ONCE, ROUNDS, Asker, Helper, Stopped, Wrong, pattern, snippet, tidy_lookup  # noqa: E402
 from claude_helper import Door  # noqa: E402
 from server import make_handler  # noqa: E402
 from stats import Stats  # noqa: E402
@@ -34,16 +33,16 @@ class AskTest(unittest.TestCase):
         self.link = Path(temp.name) / "link" / "claude.sock"
         self.diary = Diary(self.root)
         (self.root / "activities.md").write_text("## People\n- alex (aka Lex)\n- sam\n\n## Activities\n- swim\n\n## Goals\n- read\n")
-        self.plan = {}
-        self.reply = {"found": True, "answer": "You did.", "days": []}
-        self.sent = []
+        self.rounds = []
+        self.reply = {"step": "answer", "answer": "You did."}
+        self.sent, self.shapes = [], []
 
     def ask(self, instructions, material, shape):
         self.sent.append(material)
-        if "searches" in shape["properties"]:
-            return {"searches": [], "names": [], "from": "", "to": "", "order": "any", "data": [], "entries": True,
-                    **self.plan}, "made-up"
-        return self.reply, "made-up"
+        self.shapes.append(shape)
+        if self.rounds and "lookups" in shape["properties"]:
+            return {"step": "look", "lookups": self.rounds.pop(0)}, "made-up", {"tokens": 10}
+        return self.reply, "made-up", {"tokens": 10}
 
     def put(self, day, name, text):
         folder = self.root / day.replace("-", "/")
@@ -53,90 +52,140 @@ class AskTest(unittest.TestCase):
     def log(self, day, text, rating=6, extra=""):
         self.put(day, "entry", f"---\nday: {day}\nrating: {rating}\n{extra}---\n\n{text}\n")
 
-    def answer(self, question="When?", earlier=(), **plan):
-        self.plan, self.sent = plan, []
-        return Asker(self.diary, Stats(self.diary), self.ask, threading.Lock()).answer(question, list(earlier), TODAY)
+    def answer(self, *rounds, question="When?", earlier=(), **more):
+        self.rounds, self.sent, self.shapes = list(rounds), [], []
+        return Asker(self.diary, Stats(self.diary), self.ask, threading.Lock()).answer(question, list(earlier), TODAY, **more)
 
-    def test_only_matching_days_are_sent(self):
+    def look(self, what, **asked):
+        """What Claude is shown for one lookup."""
+        self.answer([{"what": what, **asked}])
+        return self.sent[1].split("You asked for: ")[1].split("\n", 1)[1].rsplit("\n\nThe question:", 1)[0]
+
+    def test_looking_twice_and_answering(self):
         self.log("2021-05-01", "Sent the form off to the university.")
-        self.log("2021-09-18", "Moved in to halls today. Met Lex on the stairs.", extra="people: [Lex]\n")
+        self.log("2021-09-18", "Moved in to halls today. " + "Unpacked. " * 60 + "Met Lex on the stairs.", extra="people: [Lex]\n")
         self.log("2022-01-05", "Rained all day.")
-        self.reply = {"found": True, "days": ["2021-09-18", "2022-01-05", "rubbish"],
+        self.reply = {"step": "answer", "days": ["2021-09-18", "2022-01-05", "rubbish"],
                       "answer": 'On 18 September 2021 you "moved in to halls" and "loved it".'}
-        found = self.answer(searches=["moved in", "halls", "university"], order="earliest")
+        steps = []
+        found = self.answer([{"what": "search", "words": ["moved in", "halls", "university"], "order": "earliest"}],
+                            [{"what": "days", "dates": ["2021-09-18"]}], note=lambda **state: steps.append(state))
         self.assertEqual(found["days"], ["2021-09-18"])  # not one that Claude never saw
-        self.assertEqual((found["read"], found["matched"]), (["2021-05-01", "2021-09-18"], 2))
+        self.assertEqual((found["read"], found["seen"], found["tokens"], found["asks"]), (["2021-09-18"], 2, 30, False))
         self.assertIn('"moved in to halls" and loved it.', found["answer"])
-        self.assertNotIn("Met Lex", self.sent[0])  # the first step gets no entries
-        self.assertNotIn("Rained", self.sent[1])
+        self.assertNotIn("halls", self.sent[0])  # nothing goes before it's asked for
         self.assertIn('"halls" in entries: 1 day, first Saturday 18 September 2021', self.sent[1])
-        self.assertLess(self.sent[1].index("2021-05-01 ("), self.sent[1].index("2021-09-18 ("))
+        self.assertIn("- 2021-05-01 Sat, rated 6: Sent the form", self.sent[1])
+        self.assertNotIn("on the stairs", self.sent[1])  # a search shows a few words
+        self.assertIn("on the stairs", self.sent[2])
+        self.assertNotIn("Rained", self.sent[2])
+        self.assertEqual(found["steps"], ["Searched your entries for “moved in”, “halls”, “university”", "Read 18 September 2021"])
+        self.assertEqual(steps[0], {"state": "looking", "steps": found["steps"][:1]})
 
-    def test_collected_data_only_goes_when_needed(self):
+    def test_any_source(self):
         self.log("2025-06-01", "Swam with Sam.")
         self.put("2025-06-01", "spending", "---\nspent: £4.50\n---\n\n- 12:31 £4.50 Some Cafe (eating out)\n")
         self.put("2025-06-01", "sleep", "---\nslept: 7h 10m\n---\n")
-        self.answer(searches=["swam"])
-        self.assertNotIn("Cafe", self.sent[1])
-        self.assertNotIn("7h", self.sent[1])
-        self.answer(searches=["some cafe"], data=["spending"])
-        self.assertIn('"some cafe" in spending: 1 day, £4.50 in total', self.sent[1])
-        self.assertNotIn("7h", self.sent[1])
-        self.assertIn("Swam", self.sent[1])
-        self.assertIn("average sleep 7h 10m", (self.answer(data=["sleep"], entries=False), self.sent[1])[1])
-        self.assertNotIn("Swam", self.sent[1])
+        self.put("2025-06-01", "heart", "---\naverage: 70\n---\n\n- 09:00 64\n")
+        self.assertIn('"some cafe" in spending: 1 day, £4.50 in total', self.look("search", words=["some cafe"], sources=["spending"]))
+        day = self.look("days", dates=["2025-06-01"])
+        self.assertIn("Swam", day)
+        self.assertNotIn("7h", day)
+        self.assertIn("slept 7h 10m", self.look("days", **{"from": "2025-06-01", "to": "2025-06-01", "sources": ["all"]}))
+        self.assertIn("09:00 64", self.look("list", sources=["heart"]))
+        self.assertNotIn("Swam", self.look("list", sources=["sleep", "spending"]))
+        totals = self.look("totals", sources=["sleep", "spending"], by="month")
+        self.assertIn("June 2025: 1 days written, 3 words; average rating 6.00 (from 1 days); average sleep 7h 10m (from 1 days); spent £4.50", totals)
 
-    def test_counting_names(self):
+    def test_counting_names_and_time(self):
         for day in ("2024-02-01", "2025-02-01", "2025-02-02"):
             self.log(day, "Out.", 8, "people: [Lex]\n")
         self.log("2025-03-01", "Rang alex.")
-        self.answer(names=["alex"])
+        found = self.look("search", names=["alex"])
         self.assertIn('"alex" logged: 3 days, first Thursday 1 February 2024, last Sunday 2 February 2025; '
-                      'by year 2024: 1, 2025: 2; average rating on those days 8', self.sent[1])
-        self.assertIn("Rang alex.", self.sent[1])
-        self.answer(names=["alex"], **{"from": "2025-01-01", "to": "2025-02-28"})
-        self.assertIn('"alex" logged: 2 days', self.sent[1])
-        self.assertNotIn("Rang", self.sent[1])
+                      'by year 2024: 1, 2025: 2; average rating on those days 8', found)
+        self.assertIn("Rang alex.", found)
+        found = self.look("search", names=["alex"], **{"from": "2025-01-01", "to": "2025-02-28"})
+        self.assertIn('"alex" logged: 2 days', found)
+        self.assertNotIn("Rang", found)
 
-    def test_too_many_days(self):
-        for n in range(200):
+    def test_pages_and_best_days(self):
+        for n in range(100):
             self.log(f"{date(2024, 1, 1) + timedelta(days=n)}", "Walked the dog.", n % 10)
-        found = self.answer(searches=["dog"], order="earliest")
-        self.assertEqual((len(found["read"]), found["matched"], found["read"][0]), (MOST_DAYS, 200, "2024-01-01"))
-        self.assertIn("200 days matched, and these are 40 of them", self.sent[1])
-        self.assertIn("2024-07-18", self.answer(searches=["dog"], order="latest")["read"])
-        best = self.answer(order="best_rated")["read"]
-        self.assertTrue(all(Stats(self.diary).day(date.fromisoformat(day))["rating"] >= 8 for day in best))
+        first = self.look("search", words=["dog"], order="earliest")
+        self.assertIn("Days 1 to 40 of 100, earliest first:\n- 2024-01-01", first)
+        self.assertIn("Days 81 to 100 of 100", self.look("search", words=["dog"], order="earliest", page=3))
+        self.assertIn("No more days", self.look("search", words=["dog"], page=4))
+        self.assertIn("\n- 2024-01-10 Wed, rated 9", self.look("search", order="best_rated"))
+        self.assertIn("didn't fit", self.look("days", **{"from": "2024-01-01", "to": "2024-03-01"}))
 
-    def test_nothing_there(self):
+    def test_worked_out_things(self):
+        for n in range(120):
+            swam = n % 3 == 0
+            self.log(f"{TODAY - timedelta(days=n)}", "A day.", 8 if swam else 5 + n % 2, "activities: [swim]\n" if swam else "people: [sam]\n")
+        self.assertIn("Activities: swim: rated 8 on 40 days, 5.5 without", self.look("trends"))
+        one = self.look("trends", name="Swim")
+        self.assertIn("Activities: swim: on 40 of 120 days", one)
+        self.assertIn("clearly different", one)
+        self.assertIn("isn't called that", self.look("trends", name="golf"))
+        self.assertIn("Diary streak: longest run 120 days in a row, now 120; reached 14 on", self.look("achievements"))
+        self.assertIn("2026-03-20 (Friday 20 March 2026)", self.look("around", dates=["2026-03-20"]))
+        self.diary._write(self.diary.summary_path("month", date(2026, 2, 1)), "---\ntitle: A swimming month\n---\n\nYou swam.\n")
+        self.assertIn("month/2026-02: A swimming month\nYou swam.", self.look("summaries", by="month"))
+
+    def test_lookups_it_cant_do(self):
         self.log("2025-06-01", "Swam.")
-        self.reply = {"found": False, "answer": "The diary doesn't say.", "days": []}
-        found = self.answer(searches=["skydive"])
-        self.assertEqual((found["found"], found["read"]), (False, []))
-        self.assertIn('"skydive" in entries: never', self.sent[1])
-        self.assertNotIn("Swam", self.sent[1])
-        self.assertIn("Swam", (self.answer(**{"from": "2025-06-01", "to": "2025-06-01"}), self.sent[1])[1])
+        (self.root / ".aboleth").mkdir(exist_ok=True)
+        (self.root / ".aboleth" / "keys.md").write_text("hunter2")
+        for asked in ({"what": "run", "words": ["ls"]}, "ls", {}, {"what": "days", "dates": ["../../.env"]}, {"what": "days"},
+                      {"what": "list", "sources": [".aboleth/keys", "../.env"]}, {"what": "around"},
+                      {"what": "totals", "by": "day", "from": 7}, {"what": "search", "page": "x", "most": True, "words": 5}):
+            self.answer([asked])
+            self.assertNotIn("hunter2", self.sent[1])
+            self.assertEqual(len(self.sent), 2)
 
-    def test_follow_on_and_timeline(self):
+    def test_it_has_to_stop_somewhere(self):
+        self.log("2025-06-01", "Swam.")
+        forever = [[{"what": "search", "words": ["swam"]}]] * 50
+        self.answer(*forever)
+        self.assertEqual(len(self.sent), ROUNDS)
+        self.assertIn("Answer now", self.sent[-1])
+        self.assertNotIn("lookups", self.shapes[-1]["properties"])
+        for n in range(60):
+            self.log(f"{date(2024, 1, 1) + timedelta(days=n)}", "Words. " * 1500)
+        self.answer(*[[{"what": "days", "from": f"{date(2024, 1, 1) + timedelta(days=5 * n)}", "to": "2024-04-01"}] * 2 for n in range(8)])
+        self.assertLessEqual(sum(map(len, self.sent)), ALLOWANCE * 1.02)
+        self.assertLess(len(self.sent), ROUNDS)
+        self.answer([{"what": "achievements"}] * 50)
+        self.assertEqual(self.sent[1].count("You asked for"), AT_ONCE)
+        with self.assertRaises(Stopped):
+            self.answer(*forever, stopped=lambda: len(self.sent) > 2)
+        self.assertEqual(len(self.sent), 3)
+
+    def test_asking_back_and_following_on(self):
         self.log("2025-06-01", "Swam.")
         (self.root / "timeline.md").write_text("- 2023-09 to now: Doing: university\n")
-        self.answer("And after that?", [("Where did I live?", "In a flat.")])
-        for sent in self.sent:
-            self.assertIn("They asked before: Where did I live?\nThe answer was: In a flat.", sent)
-            self.assertIn("2023-09 to now: Doing: university", sent)
+        self.reply = {"step": "ask_back", "answer": "Do you mean halls or the flat?"}
+        found = self.answer(question="And after that?", earlier=[("Where did I live?", "In a flat.")])
+        self.assertTrue(found["asks"])
+        self.assertIn("They asked before: Where did I live?\nThe answer was: In a flat.", self.sent[0])
+        self.assertIn("2023-09 to now: Doing: university", self.sent[0])
+        self.reply = {"step": "answer", "answer": " "}
+        with self.assertRaises(Trouble):
+            self.answer()
 
     def test_small_things(self):
         self.assertTrue(pattern("move").search("We moved, at last"))
         self.assertFalse(pattern("uni").search("Unicorns united"))
         self.assertTrue(pattern("moved in").search("MOVED\nin!"))
         self.assertIsNone(pattern("?"))
-        plan = tidy_plan({"searches": ["a  b", "", 3], "from": "2025-02-30", "to": "2025-01-01", "order": "x", "data": ["sleep", "keys"]})
-        self.assertEqual((plan["searches"], plan["from"], plan["order"], plan["data"]), (["a b", "3"], None, "any", ["sleep"]))
-        long = "Nothing much. " * 400 + "Found the key. " + "Nothing more. " * 400
-        short = clip(long, [pattern("key")])
+        asked = tidy_lookup({"what": "search", "words": ["a  b", "", 3], "from": "2025-03-02", "to": "2025-01-01", "order": "x", "sources": ["sleep", "keys"]})
+        self.assertEqual((asked["words"], asked["from"], asked["order"], asked["kinds"]), (["a b", "3"], date(2025, 1, 1), "any", ["sleep"]))
+        with self.assertRaises(Wrong):
+            tidy_lookup({"what": "search", "from": "2025-02-30"})
+        short = snippet("Nothing much. " * 400 + "Found the key. " + "Nothing more. " * 400, [pattern("key")])
         self.assertIn("Found the key.", short)
-        self.assertLess(len(short), LONG_ENTRY * 1.2)
-        self.assertEqual(spread([1, 2, 3, 4, 5], 2), [1, 5])
+        self.assertLess(len(short), 320)
 
     # the way to Claude and back
 
@@ -156,12 +205,12 @@ class AskTest(unittest.TestCase):
         def ask(instructions, material, shape, model, patience):
             if material in errors:
                 raise errors[material]
-            return {"heard": [instructions, material, shape]}, model, {}
+            return {"heard": [instructions, material, shape]}, model, {"tokens": 5}
 
         self.door(ask)
         self.assertEqual(stat.S_IMODE(os.stat(self.link).st_mode), 0o600)
         self.assertTrue(helper.ready())
-        self.assertEqual(helper("do", "é" * 100_000, {"a": 1}), ({"heard": ["do", "é" * 100_000, {"a": 1}]}, "sonnet"))
+        self.assertEqual(helper("do", "é" * 100_000, {"a": 1}), ({"heard": ["do", "é" * 100_000, {"a": 1}]}, "sonnet", {"tokens": 5}))
         for material, error in errors.items():
             with self.assertRaises(type(error)):
                 helper("do", material, {})
@@ -174,14 +223,15 @@ class AskTest(unittest.TestCase):
 
     def test_from_the_page(self):
         self.log("2021-09-18", "Moved in to halls.")
-        self.plan = {"searches": ["halls"]}
+        look = [[{"what": "search", "words": ["halls"]}], [{"what": "days", "dates": ["2021-09-18"]}]]
+        self.rounds = list(look)
         hold, error = threading.Event(), []
 
         def ask(instructions, material, shape, model, patience):
             hold.wait(5)
             if error:
                 raise error[0]
-            return *self.ask(instructions, material, shape), {}
+            return self.ask(instructions, material, shape)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.diary, "", None, Helper(self.link)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -201,7 +251,7 @@ class AskTest(unittest.TestCase):
         def finished(job):
             for _ in range(200):
                 state = call(f"/api/ask?id={job}")
-                if state["state"] in ("done", "declined", "failed"):
+                if state["state"] in ("done", "declined", "failed", "stopped"):
                     return state
                 time.sleep(0.02)
 
@@ -211,18 +261,20 @@ class AskTest(unittest.TestCase):
         self.door(ask)
         self.assertTrue(call("/api/ask")["ready"])
         job = call("/api/ask", question)["id"]
-        self.assertEqual(call(f"/api/ask?id={job}"), {"state": "planning"})
+        self.assertEqual(call(f"/api/ask?id={job}"), {"state": "looking", "steps": []})
         self.assertIn("still working", call("/api/ask", question)["error"])
         self.assertEqual(call("/api/entry?day=2021-09-18")["text"], "Moved in to halls.")  # the rest isn't held up
         hold.set()
         self.assertEqual((finished(job)["answer"], finished(job)["read"]), ("You did.", ["2021-09-18"]))
+        hold.clear()
+        self.rounds = look * 3
+        job = call("/api/ask", question)["id"]
+        call("/api/ask", {"stop": job})
+        hold.set()
+        self.assertEqual(finished(job)["state"], "stopped")
         error.append(Declined())
         self.assertEqual(finished(call("/api/ask", question)["id"])["state"], "declined")
         self.assertEqual(call("/api/ask?id=gone"), {"state": "lost"})
-
-    def test_the_page_says_what_is_sent(self):
-        page = (Path(__file__).parent.parent / "static" / "ask.js").read_text()
-        self.assertEqual(int(re.search(r"up to (\d+) days", page)[1]), MOST_DAYS)
 
 
 if __name__ == "__main__":

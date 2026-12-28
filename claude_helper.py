@@ -30,9 +30,9 @@ class Request(socketserver.StreamRequestHandler):
             if len(sent) > MOST:
                 raise Trouble("that's too long")
             asked = json.loads(sent)
-            answer, model, _ = self.server.ask(asked["instructions"], asked["material"], asked["shape"],
+            answer, model, used = self.server.ask(asked["instructions"], asked["material"], asked["shape"],
                                                self.server.model, PATIENCE)
-            reply = {"answer": answer, "model": model}
+            reply = {"answer": answer, "model": model, "used": used}
         except Declined:
             reply = {"problem": "declined"}
         except Limit as error:
@@ -70,13 +70,13 @@ def main():
     parser.add_argument("--check", action="store_true", help="try it on a made-up day, sending nothing from the diary")
     wanted = parser.parse_args()
     if wanted.check:
-        from ask import ANSWER, ANSWER_SHAPE
+        from ask import ASK, shape_for
         try:
-            answer, *_ = ask_claude(ANSWER, f"The days:\n\n2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?",
-                                   ANSWER_SHAPE, wanted.model, PATIENCE)
+            answer, *_ = ask_claude(ASK, f"2026-01-03\n{MADE_UP}\nThe question: when did I lose my umbrella?\n\nAnswer now.",
+                                   shape_for(last=True), wanted.model, PATIENCE)
         except (Declined, Limit, Trouble) as error:
             sys.exit(f"It isn't working: {type(error).__name__}: {error}")
-        print(answer["answer"])
+        print(answer.get("answer") or "It isn't working: Claude gave no answer.")
         return
     with Door(wanted.socket, model=wanted.model) as door:
         print(f"waiting for questions at {wanted.socket}", flush=True)
