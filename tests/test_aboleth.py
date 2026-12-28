@@ -934,6 +934,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn(f'"/app.js?v={version}"', self.call("/worker")[2].decode())
         self.assertEqual(self.call("/app.js?v=old")[0], 404)
 
+    def test_page_files_are_public(self):
+        """The offline script gives up on a new version if any file sends it to the sign-in page."""
+        kept = json.loads(re.search(r"const PAGE = (.+);", self.call("/worker")[2].decode())[1])
+        scripts = re.findall(r'<script src="([^"]+)"', self.call("/")[2].decode())
+        self.assertLessEqual(set(scripts), set(kept))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for address in kept:
+            with self.subTest(address), opener.open(self.base + address) as response:
+                self.assertEqual(response.url, self.base + address)  # not redirected
+
     def test_password_and_paths(self):
         write = {"X-Aboleth": "1"}
         self.assertEqual(self.call("/api/entry?day=2026-12-25")[0], 401)
