@@ -326,6 +326,9 @@ def make_handler(diary, password="", collector=None, claude=None):
                 collector.monzo.disconnect()
                 return self.reply(200, collector.monzo.status())
             moment = local_time(data.get("tz"))
+            if path == "/api/ask" and "stop" in data:
+                asker.stop(str(data["stop"]))
+                return self.reply(200, {})
             if path == "/api/ask":
                 with lock:
                     today = date.fromisoformat(diary.now(moment)["day"])

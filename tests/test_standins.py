@@ -122,39 +122,61 @@ class StandInsTest(unittest.TestCase):
         Summariser(self.diary, ask, say=lambda text: None).night(TODAY)
         self.assertEqual(len(asked), 1)
 
-    def answer(self, question, reply, earlier=(), **plan):
+    def answer(self, question, reply, *rounds, earlier=()):
         self.sent.clear()
+        rounds = list(rounds)
 
         def ask(instructions, material, shape):
             self.sent.append(material)
-            if "searches" in shape["properties"]:
-                return {"searches": [], "names": [], "from": "", "to": "", "order": "any", "data": ["discord"], "entries": True, **plan}, "m"
-            return {"found": True, "answer": reply, "days": []}, "m"
+            if rounds:
+                return {"step": "look", "lookups": [rounds.pop(0)]}, "m", {}
+            return {"step": "answer", "answer": reply}, "m", {}
 
         return Asker(self.diary, Stats(self.diary), ask, threading.Lock()).answer(question, list(earlier), TODAY)["answer"]
 
     def test_asking(self):
         self.put("entry", "---\nrating: 7\n---\n\nRang robin about chess.\n")
         self.put("discord", PAGE)
+        search = {"what": "search", "words": ["robin", "chess"], "sources": ["discord"]}
+        totals = {"what": "totals", "sources": ["discord"], "by": "all"}
         found = self.answer("How often do I message robin?", 'Friend-1 got 31, more than Group-1. You "Rang Friend-1 about chess".',
-                            searches=["robin", "chess"])
-        self.nothing_real_in(self.sent[1])
+                            search, totals, {"what": "days", "dates": [f"{DAY}"], "sources": ["all"]}, {"what": "list", "sources": ["discord"]})
+        self.nothing_real_in(*self.sent[1:])
         self.assertIn('"Friend-1" in Discord messages: 1 day, 31 messages', self.sent[1])
         self.assertIn('"Friend-1" in Discord calls: 1 day, 1h 20m in total', self.sent[1])
         self.assertIn("How often do I message Friend-1?", self.sent[1])
-        self.assertIn("45 Discord messages, most to Friend-1 31, Channel-1 in Server-1 10", self.sent[1])
+        self.assertIn("45 Discord messages, most to Friend-1 31, Channel-1 in Server-1 10", self.sent[2])
+        self.assertIn("Rang Friend-1 about chess.", self.sent[3])
         self.assertEqual(found, 'robin got 31, more than Chess Night. You "Rang robin about chess".')
 
-        # A name the first step didn't pick up on, and one from an earlier answer.
-        self.answer("Was it more than Alexis?", "No.", [("Who most?", "Robin, in Book Club.")], searches=["Friend-1"])
+        # Searched for before anything from Discord was in it, and then again by the stand-in.
+        self.answer("Who do I ring most, robin?", "Friend-1.", {"what": "search", "words": ["robin"]}, totals,
+                    {"what": "search", "words": ["Friend-1"]})
+        self.assertIn("Rang robin", self.sent[1])
+        self.nothing_real_in(*self.sent[2:])
+        self.assertIn('"Friend-1" in entries: 1 day', self.sent[3].split("You asked for")[-1])
+
+        # A name that wasn't searched for, and one from an earlier answer.
+        self.answer("Was it more than Alexis?", "No.", totals, earlier=[("Who most?", "Robin, in Book Club.")])
         self.nothing_real_in(self.sent[1])
         self.assertNotIn("Robin", self.sent[0])
-        self.assertIn('"Friend-1" in Discord messages: 1 day', self.sent[1])
+
+    def test_trends_and_summaries(self):
+        for n in range(60):
+            day = TODAY - timedelta(days=n)
+            self.put("entry", f"---\nrating: {8 if n % 3 == 0 else 5 + n % 2}\nactivities: [walk]\n---\n\nOut.\n", day)
+            self.put("discord", PAGE if n % 3 == 0 else "---\nmessages: 1\n---\n\n- 11:00 Alexis: 1 message\n", day)
+        self.diary._write(self.diary.summary_path("day", DAY), "---\ntitle: Robin rang\n---\n\nRobin called about Book Club.\n")
+        self.answer("How was Robin?", "Fine.", {"what": "trends"}, {"what": "trends", "name": "robin"}, {"what": "summaries", "by": "day"})
+        self.nothing_real_in(*self.sent[1:])
+        self.assertIn("Discord: Friend-1: rated 8 on 20 days", self.sent[1])
+        self.assertIn("Discord: Friend-1: on 20 of 60 days", self.sent[2])
+        self.assertIn("Friend-1 rang\nFriend-1 called about Server-1.", self.sent[3])
 
     def test_questions_without_discord_are_as_before(self):
         self.put("entry", "---\nrating: 7\n---\n\nSaw Robin.\n")
         self.put("discord", PAGE)
-        self.assertEqual(self.answer("When did I see Robin?", "You saw Robin on the 11th.", searches=["Robin"], data=[]),
+        self.assertEqual(self.answer("When did I see Robin?", "You saw Robin on the 11th.", {"what": "search", "words": ["Robin"]}),
                          "You saw Robin on the 11th.")
         self.assertIn("Saw Robin.", self.sent[1])
         self.assertNotIn("messages", self.sent[1])

@@ -227,25 +227,30 @@ function that knows about it.
 
 ## Ask
 
-Type a question on the Ask tab and Claude answers it from your diary, with links to the days it used. It
-can take up to a minute, and you can close the page and come back. Like the summaries, it uses the
-Claude Code that's signed in on the server, and counts towards that plan's limits.
+Type a question on the Ask tab and Claude answers it from your diary, with links to the days it used. Like
+the summaries, it uses the Claude Code that's signed in on the server.
 
-Claude is asked twice. First it gets the question and says what to look for. Then aboleth searches every
-day itself, does the counting, and sends what it found. **These go to Anthropic:**
+Claude asks for what it wants to see, aboleth looks it up and sends it, and that goes on for up to eight
+rounds. It can search, open any days, list or add up any kind of data, and look at your trends, summaries,
+timeline and achievements. aboleth does the counting. If your question could mean two things, Claude may
+ask you which. The page shows each lookup as it happens, and you can stop it. A big question can take a few
+minutes, and you can close the page and come back.
 
-- your question, and the last three in that chat with their answers
-- the names on your lists in `activities.md`, including people, and your life timeline
-- up to 40 days that match: what you wrote, the rating, the song and what you ticked. Only the parts of a
-  long entry that matter are sent
-- your average rating each month
-- sleep, health, spending, places and the other collected data, but only the kinds the question needs, with
-  stand-ins for the names on [Discord](#discord)
+**What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
+your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
+asks to see**: any entries, and any of the collected data, health and spending included. What's never sent:
 
-Each answer lists the days that were sent. Claude gets no tools and no way into the diary, so nothing
-written there can make it change or run anything. The chat is kept on the device you asked from, not on the
-server. If Claude declines a question, the page says so and it isn't asked again. The search looks for
-words, so if an answer seems to miss something, ask again with words you'd have used at the time.
+- aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
+- coordinates, which aboleth doesn't keep. The names of places can be sent
+- what was said on [Discord](#discord), or the names there, which go as stand-ins
+
+Each answer lists what was looked at, the days that were read, and how many tokens it took. It counts towards
+your plan's limits, along with the summaries. One question can send about 200,000 tokens at the very
+most, over all its rounds, and a simple one takes far less. The limits are at the top of `ask.py`.
+
+Claude gets no tools and no way into the diary, so nothing written there can make it change or run anything.
+All it can do is ask for the lookups in `LOOKUPS` in `ask.py`, which only read. The chat is kept on the
+device you asked from, not on the server. If Claude declines a question, the page says so and it isn't asked again.
 
 aboleth runs in a container and Claude Code doesn't, so a small program, `claude_helper.py`, passes
 questions between them. It opens no port. It needs aboleth to be in `~/aboleth`, and your user id to match

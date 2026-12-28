@@ -1,24 +1,25 @@
 "use strict";
-// The Ask tab: a question about the diary, answered by Claude from the days that ask.py finds.
+// The Ask tab: a question about the diary, answered by Claude from what it asks ask.py to look up.
 // Loaded before app.js, whose helpers these functions use.
 
-const EXAMPLES = ["When did I first move to uni?", "What did I do last Christmas?", "Which month was my best this year?"];
+const EXAMPLES = ["When did I first move to uni?", "What do my best days have in common?", "How has this year been compared to last year?"];
 const SENT = `When you ask something, aboleth sends these to Claude, through your own plan:
 • your question, and the last three in this chat
 • the names on your lists, including people, and your life timeline
-• up to 40 days that match, with what you wrote, the rating, the song and what you ticked
-• your average rating each month
-• sleep, health, spending, places and other collected data, but only the kinds the question needs. People, groups and servers from Discord go as stand-ins, such as Friend-1
-Claude can't open the diary itself or change anything. Under each answer you can see which days were sent.`;
-const DATA_WORDS = { logged: "how often you ticked things", watching: "films and TV", health: "steps, heart rate and workouts", github: "code", discord: "Discord" };
-const WORKING = { planning: "Working out what to look for…", searching: "Searching your diary…" };
+• anything in the diary it then asks to see: what you wrote on any day, sleep, health, spending, places, who you messaged and the rest, and your trends and summaries. It decides, a few rounds at a time
+People, groups and servers from Discord go as stand-ins, such as Friend-1, and never what was said. aboleth's own passwords and keys are never sent, and nor are coordinates.
+Claude can't open the diary itself or change anything: aboleth looks things up for it. Under each answer you can see what it looked at.`;
+const DATA_WORDS = {
+  logged: "what you ticked", watching: "films and TV", health: "steps, heart rate and workouts", heart: "hourly heart rate", github: "code",
+  discord: "Discord", around: "where life was", files: "changed files", reminders: "finished tasks",
+};
 const CHAT = 20; // questions kept on this device
 
 let chat = []; // [{question, id, state, ...what the server says}], oldest first
 let askReady = null; // whether the server can reach Claude, or null if we don't know
 let askTimer = null;
 const asking = () => !$("ask").hidden;
-const waiting = (item) => !["done", "declined", "failed"].includes(item?.state);
+const waiting = (item) => !["done", "declined", "failed", "stopped"].includes(item?.state);
 
 function setUpAsk() {
   chat = recall("asked", []);
@@ -66,7 +67,7 @@ async function askQuestion(text) {
   const question = text.trim();
   if (!question || (chat.length && waiting(chat.at(-1)))) return;
   const earlier = chat.filter((item) => item.state === "done").slice(-3).map(({ question, answer }) => ({ question, answer }));
-  const item = { question, state: "planning" };
+  const item = { question, state: "looking", steps: [] };
   chat.push(item);
   $("question").value = "";
   fitQuestion();
@@ -111,6 +112,17 @@ async function followUp() {
   if (document.visibilityState === "visible") askTimer = setTimeout(followUp, 1500); // refresh() carries on after that
 }
 
+async function stopAsking(item) {
+  item.stopping = true;
+  renderAsk();
+  try {
+    await api("/api/ask", { stop: item.id });
+  } catch {
+    item.stopping = false;
+    renderAsk();
+  }
+}
+
 function showLatest() {
   $("answers").lastElementChild?.scrollIntoView({ block: "end" });
 }
@@ -124,11 +136,23 @@ function dayButton(day, className) {
   return button;
 }
 
-function sentDetails({ read, matched, data }) {
+// The lookups so far. Answers from before Claude could look for itself have none.
+function stepList(steps) {
+  const list = make("ul", "lookups");
+  list.append(...steps.map((step) => make("li", "", step)));
+  return list;
+}
+
+function sentDetails({ read, seen, data, steps = [], tokens }) {
   const box = make("details", "sent");
   const words = data.map((kind) => DATA_WORDS[kind] || kind);
-  box.append(make("summary", "", read.length ? `${count(read.length, "day")} sent${matched > read.length ? `, of ${count(matched, "match", "matches")}` : ""}` : "No days sent, only counts"));
-  if (words.length) box.append(make("p", "hint", `Also used: ${listed(words)}.`));
+  const parts = [read.length ? `Read ${count(read.length, "day")}` : "Read no whole days"];
+  if (seen > read.length) parts.push(`saw parts of ${(seen - read.length).toLocaleString("en-GB")} more`);
+  box.append(make("summary", "", parts.join(", ")));
+  if (steps.length) box.append(stepList(steps));
+  if (words.length) box.append(make("p", "hint", `Besides your entries, it used: ${listed(words)}.`));
+  if (tokens) box.append(make("p", "hint", `This took about ${Number(tokens.toPrecision(2)).toLocaleString("en-GB")} tokens of your plan.`));
+  if (read.length) box.append(make("p", "hint", "Days it read whole:"));
   const days = make("div", "sent-days");
   days.append(...read.map((day) => dayButton(day, "plain")));
   box.append(days);
@@ -147,12 +171,18 @@ function answerCard(item) {
     }
     card.append(sentDetails(item));
   } else if (waiting(item)) {
-    let text = WORKING[item.state] || (item.read ? `Reading ${count(item.read, "day")}…` : "Looking at the numbers…");
+    const steps = item.steps || [];
+    let text = steps.length ? "Thinking about what it found…" : "Working out what to look for…";
     if (item.unreachable) text = "No connection. The answer will show up here once there is one.";
-    card.append(make("p", "hint", text));
+    if (steps.length) card.append(stepList(steps));
+    const line = make("p", "hint", text);
+    line.setAttribute("role", "status");
+    card.append(line);
+    if (item.id && !item.stopping) card.append(plainButton("Stop", () => stopAsking(item)));
+    else if (item.stopping) line.textContent = "Stopping…";
   } else {
     card.append(make("p", "", item.problem));
-    if (item.state === "failed") {
+    if (item.state === "failed" || item.state === "stopped") {
       card.append(plainButton("Ask again", () => {
         if (chat.length && waiting(chat.at(-1))) return;
         chat = chat.filter((other) => other !== item);

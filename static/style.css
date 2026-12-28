@@ -448,6 +448,8 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .sent summary { min-height: 44px; display: flex; align-items: center; color: var(--soft); font-size: .85rem; cursor: pointer; }
 .sent summary::before { content: "▸"; margin-right: .4rem; }
 .sent[open] summary::before { content: "▾"; }
+.lookups { margin: .4rem 0; padding-left: 1.1rem; font-size: .85rem; color: var(--soft); overflow-wrap: anywhere; }
+.lookups li + li { margin-top: .25rem; }
 .sent-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); justify-items: start; }
 #ask-form {
   position: fixed; z-index: 1; left: 50%; bottom: calc(var(--tabs) + env(safe-area-inset-bottom)); transform: translateX(-50%);
