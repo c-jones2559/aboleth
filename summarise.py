@@ -233,7 +233,8 @@ def collected(diary, stats, day, only=None):
     parts = []
     for file in diary.facts(day):
         name, fields, lines = file["name"], file["fields"], file["lines"]
-        if name == "summary" or (only is not None and name not in only):
+        # Who someone talks to in private isn't sent to Claude.
+        if name in ("summary", "discord") or (only is not None and name not in only):
             continue
         fields = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in fields.items() if v and k not in ("day", "source"))
         if name == "music":  # who was played most says more than hundreds of songs

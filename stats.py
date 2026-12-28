@@ -8,9 +8,9 @@ from datetime import date, timedelta
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
 SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
-           "reminders", "weather", "spending")
+           "reminders", "weather", "spending", "discord")
 AVERAGED = ("rating", "sleep", "steps", "heart")
-SHAPE = 3  # goes up when the answer changes, so phones drop the old ones they kept
+SHAPE = 4  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
 _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
@@ -25,6 +25,9 @@ _PLACE = re.compile(r"[-*] \d\d:\d\d to \d\d:\d\d (?!Unnamed place \()(.+) \((?:
 # "- 18:00 to 19:10 " and "- all day: ", which come before the name in places.md and calendar.md.
 _STOP = re.compile(r"[-*] (\d\d:\d\d) to \d\d:\d\d (.+) \((?:\d+h )?\d+m\)\s*")
 _EVENT = re.compile(r"[-*] (?:all day: |\d\d:\d\d(?: to \d\d:\d\d)? )(.+?)\s*")
+
+# "- 12:31 to 14:02 general in Book Club: 12 messages" in discord.md.
+_CHAT = re.compile(r"[-*] \d\d:\d\d (?:to \d\d:\d\d )?(.+): (\d+) messages?\s*")
 
 # "- 12:31 £4.50 Some Cafe (eating out)" in spending.md. A refund is -£4.50.
 _SPENT = re.compile(r"[-*] \d\d:\d\d (-?)£(\d+)\.(\d\d) (.+) \(([^()]+)\)\s*")
@@ -146,6 +149,10 @@ class Stats:
                 found["shops"], found["kinds"] = shops, kinds
             elif name == "github":
                 found["github"] = Counter(title.split(": ", 1)[0] for title, _ in lines)
+            elif name == "discord":
+                found["discord"] = Counter()
+                for match in filter(None, map(_CHAT.fullmatch, body.split("\n"))):
+                    found["discord"][match[1]] += int(match[2])
             elif name == "music":
                 # A length in brackets here is part of the song's name.
                 found["music"] = Counter(re.sub(r"^[-*] (\d\d:\d\d )?", "", line).strip()
@@ -265,7 +272,7 @@ class Stats:
             "goals": [[name, reached[name]] for name in listed],
             "songs": ranked({spelled[key]: n for key, n in songs.items()}),
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
-            **{name: total(name) for name in ("games", "watching", "github", "workouts", "places")},
+            **{name: total(name) for name in ("games", "watching", "github", "workouts", "places", "discord")},
             "spending": {"total": sum(shops.values()), "shops": ranked(+shops), "kinds": ranked(+kinds)},
             "distance": sum(f.get("distance") or 0 for f in found),
             **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders", "files")},

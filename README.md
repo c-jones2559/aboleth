@@ -266,6 +266,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
+| `discord.md` (who you wrote to, how much, direct calls) | Discord, once a night | `.env` |
 | `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
@@ -279,7 +280,7 @@ All of it is optional. For the folders, copy `compose.override.example.yaml` to
     docker compose up -d --build
     docker compose exec aboleth python collect.py    # says what's working and what isn't
 
-The first run goes back through all the Navidrome, Jellyfin, GitHub and calendar history there is. After that the
+The first run goes back through all the Navidrome, Jellyfin, GitHub, Discord and calendar history there is. After that the
 last three days are kept up to date. If you edit one of these files by hand, aboleth stops
 updating that file. Its own notes are in `diary/.aboleth`; back that up with the rest.
 
@@ -374,6 +375,35 @@ they arrive. Left out: declined payments, money coming in, moving money to pots 
 accounts, anything in Monzo's Savings category, the other person's spending on a joint account, accounts that aren't in pounds, and anything
 Monzo leaves out of its own spending totals. The last two weeks are looked at every ten minutes and the
 last three months once a day, so changing a category in Monzo changes it here.
+
+### Discord
+
+aboleth can read your Discord history with your own account's token. **Discord's rules don't allow programs
+to use a person's account**, so there's some risk of losing it. aboleth keeps that risk down but can't
+remove it: it only reads, waits two seconds between requests, waits when Discord asks, doesn't pretend to be the
+Discord app, and stops as soon as Discord objects.
+
+**Whoever has the token can use your account**: read everything and write as you. Keep it in `.env` and
+nowhere else. Don't paste it into a chat, and keep `.env` out of backups you don't encrypt.
+
+1. In `.env`, put the token on this line, with no quotes: `DISCORD_TOKEN=`
+2. Run `docker compose up -d --build`
+3. `docker compose exec aboleth python collect.py` says how it's going. If it stops, `docker compose logs aboleth`
+   says why.
+
+To cancel the token, change your Discord password. That signs you out everywhere and makes a new token. To turn
+this off, empty the line in `.env` and run `docker compose up -d`.
+
+The first run reads everything, which can take hours. If it's interrupted it carries on from where it was. After that
+it looks for new messages once a night, from 04:00, so a day is complete the next morning.
+
+It keeps when you wrote, the name of the person, group or channel, and how many messages, plus who was in a
+direct call and how long the call lasted. What anyone wrote is never saved. In a direct chat Discord sends the
+other person's messages too, and they're dropped straight away. In servers it only asks for yours. None of this
+is sent to Claude, for summaries or for Ask.
+
+Left out: chats you've closed in Discord, servers you've left, calls in servers, and the games Discord shows.
+A call's length is the whole call, even if you joined late.
 
 ### Sending things from an iPhone
 
