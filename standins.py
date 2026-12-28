@@ -11,8 +11,22 @@ FILE = "discord_names.json"
 KINDS = ("Friend", "Group", "Channel", "Server")
 STAND_IN = re.compile(rf"\b(?:{'|'.join(KINDS)})-\d+\b")
 UNKNOWN = "someone"
+NAMELESS = (UNKNOWN, "group chat", "unknown server")  # what the collector calls things without a name
 _CHAT = re.compile(r"(\d\d:\d\d (?:to \d\d:\d\d )?)(.+)(: \d+ messages?)")
 _CALL = re.compile(r"(\d\d:\d\d Call with )(.+)( \((?:\d+h )?\d+m\))")
+_WORD, _LETTER = re.compile(r"\w+|[^\w\s]"), re.compile(r"\w")
+_CODE = re.compile(r"<(?:(@!?|#|@&)(\d+)|a?:(\w+):\d+|t:\d+(?::\w)?|/[^:>]+:\d+)>")
+_LINK = re.compile(r"\b(?:https?://|www\.)([^\s/<>?#]+)[^\s<>]*", re.IGNORECASE)
+_SPOT = re.compile(r"-?\d{1,3}\.\d{3,}°?\s*[NSns]?\s*[,;/ ]\s*-?\d{1,3}\.\d{3,}°?")
+# Words that are given names too. They only count as a name when written just like it.
+GIVEN = frozenset("art bill dawn drew faith frank grace grant hope jack joy king mark max may mike miss pat ray rich rob rose star sue "
+                  "summer will".split())
+# Words that people call themselves and that say nothing about who it is. They never count.
+ORDINARY = GIVEN | frozenset("""\
+a am an and are as at be big bot boy but can cat cool dark day did do dog dr for from game gamer games general get girl go good
+guy had has have he her here hi him his how i if in is it just lad lady little lol lord love me mr mrs my new nice no not now of
+ok old on one or our out queen real red she sky so sir some someone that the their them then there they this to true up us we
+well what when who why with yes you your""".split())
 RULE = ("Names like Friend-1, Group-2, Channel-3 and Server-4 stand for real ones, which are put back afterwards. "
         "Copy them exactly, and never comment on them.")
 
@@ -84,8 +98,31 @@ class StandIns:
             known = json.loads((root / ".aboleth" / FILE).read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             known = empty()
-        self.names = known["names"]
-        self.labels = {label(known, s): " in ".join(filter(None, [s, known["servers"].get(s)])) for s in self.names}
+        self.names, self.ids, self.servers = known["names"], known["ids"], known["servers"]
+        self.also = known.get("also", {})  # stand-in: the other names it goes by
+        self.labels = {label(known, s): self._whole(s) for s in reversed(self.names)}  # the first of a name wins
+        self.me = None  # their own id, which has no stand-in
+        self._said = None  # what to take out of messages, worked out when it's first needed
+
+    def _whole(self, stand_in):
+        """With the server that it's in, if there is one."""
+        return " in ".join(filter(None, [stand_in, self.servers.get(stand_in)]))
+
+    def place(self, kind, number):
+        """The stand-in for something by its id in Discord."""
+        return self._whole(self.ids.get(f"{kind} {number}", UNKNOWN))
+
+    def called(self, stand_in):
+        """Every name something goes by."""
+        return [self.names[stand_in], *self.also.get(stand_in, ())]
+
+    def find(self, name, pattern=None):
+        """The stand-ins for a name: itself, any of the names it goes by or, for a person, the start of one."""
+        if match := STAND_IN.match(name):
+            return [match[0]] if match[0] in self.names else []
+        same = [s for s in self.names if any(n.casefold() == name.casefold() for n in self.called(s))]
+        return same or [s for s in self.names if s.startswith("Friend") and pattern
+                        and any(pattern.match(n.replace("’", "'")) for n in self.called(s))]
 
     def label(self, name):
         return self.labels.get(name, UNKNOWN)
@@ -112,4 +149,66 @@ class StandIns:
 
     def hide(self, text, names=None):
         """Take real names out of something they were put back into. Every name there is, unless told which."""
-        return swap(text, {name: stand_in for stand_in, name in (self.names if names is None else names).items()})
+        return swap(text, {name: stand_in for stand_in, name in (self.names if names is None else names).items()
+                           if not self._just_a_word(name)})
+
+    @staticmethod
+    def _just_a_word(name):
+        """Someone who was once mentioned may well go by "the"."""
+        return name.casefold() in ORDINARY - GIVEN
+
+    def _names_said(self):
+        """{first word: [(name, stand-in, whether any case will do)]}, the longest first, for taking names out of messages.
+
+        People also go by the first word of their name. A name that two people share is sent as "someone"."""
+        whole, first = {}, {}
+        for stand_in in self.names:
+            if stand_in.startswith("Channel"):
+                continue  # these are ordinary words, and the ones that are linked to have a code
+            for name in self.called(stand_in):
+                if name.casefold() in NAMELESS or len(name) < 2 or self._just_a_word(name):
+                    continue
+                whole.setdefault(name, set()).add(stand_in)
+                part = re.match(r"[^\W\d_]{3,}", name)
+                if stand_in.startswith("Friend") and part and part[0] != name and part[0].casefold() not in ORDINARY:
+                    first.setdefault(part[0], set()).add(stand_in)
+        found_in = {}
+        for names in (first, whole):  # so that a whole name wins
+            for name, found in names.items():
+                # A server called Minecraft doesn't make every mention of the game one of it.
+                loose = len(name) > 2 and name.casefold() not in ORDINARY and (" " in name or any(s.startswith("Friend") for s in found))
+                new = next(iter(found)) if len(found) == 1 else UNKNOWN
+                found_in.setdefault(_WORD.match(name)[0].casefold(), {})[name] = new, loose
+        return {word: sorted(((name, *how) for name, how in names.items()), key=lambda n: -len(n[0]))
+                for word, names in found_in.items()}
+
+    def said(self, text):
+        """What someone wrote on Discord, on one line, with stand-ins for the names that aboleth knows.
+
+        Links are cut down to the site, since the rest can hold names, places and keys."""
+        def code(match):
+            if match[2] and match[2] == self.me and match[1] in ("@", "@!"):
+                return "you"
+            if match[1]:
+                kind = {"#": "Channel", "@&": "Role"}.get(match[1], "Friend")
+                return self.ids.get(f"{kind} {match[2]}", UNKNOWN if kind == "Friend" else "somewhere" if kind == "Channel" else "a role")
+            return f":{match[3]}:" if match[3] else "[a time or command]"
+
+        if self._said is None:
+            self._said = self._names_said()
+        text = _CODE.sub(code, _LINK.sub(lambda match: f"[link to {match[1].rpartition('@')[2]}]", text))
+        text = _SPOT.sub("[coordinates]", " ".join(text.split()))
+        parts, done = [], 0
+        for match in _WORD.finditer(text):  # word by word, because there can be thousands of names
+            start = match.start()
+            if start < done or (start and _LETTER.match(text[start - 1]) and _LETTER.match(text[start])):
+                continue
+            for name, new, loose in self._said.get(match[0].casefold(), ()):
+                end = start + len(name)
+                here = text[start:end]
+                if (here == name or (loose and here.casefold() == name.casefold())) and not (
+                        _LETTER.match(text[end:end + 1]) and _LETTER.match(name[-1])):
+                    parts += [text[done:start], new]
+                    done = end
+                    break
+        return "".join([*parts, text[done:]])
