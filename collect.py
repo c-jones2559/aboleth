@@ -405,19 +405,16 @@ def archived():
     return datetime.fromtimestamp(time.time(), timezone.utc).date() - timedelta(days=ARCHIVE_AFTER)
 
 
-def weather_days(location, zone_name, first=None, last=None):
-    """{day: weather}, for the last few days or for the days from `first` to `last`."""
+def weather_days(location, zone_name, first, last):
+    """{day: weather} for the days from `first` to `last`."""
     names = ("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum",
              "sunrise", "sunset")
-    url, span = "https://api.open-meteo.com/v1/forecast", {"past_days": REDO_DAYS, "forecast_days": 1}
-    if first:
-        span = {"start_date": first.isoformat(), "end_date": last.isoformat()}
-        if last <= archived():
-            url = "https://archive-api.open-meteo.com/v1/archive"
-    # Two decimals is about a kilometre: enough for weather, without giving out an address.
+    url = "https://archive-api.open-meteo.com/v1/archive" if last <= archived() else \
+        "https://api.open-meteo.com/v1/forecast"
+    latitude, longitude = rough(*location)  # enough for weather, without giving out where they were
     reply = fetch_json(url, {
-        "latitude": round(location[0], 2), "longitude": round(location[1], 2),
-        "daily": ",".join(names), "timezone": zone_name, **span})
+        "latitude": latitude, "longitude": longitude, "daily": ",".join(names), "timezone": zone_name,
+        "start_date": first.isoformat(), "end_date": last.isoformat()})
     daily = reply.get("daily", {})
     return {day: {name: daily[name][i] for name in names} for i, day in enumerate(daily.get("time", []))}
 
@@ -1190,10 +1187,12 @@ class Collector:
                 report["Steam"] = f"not working: {error}"
         if self.diary.location:
             try:
-                weather = weather_days(self.diary.location, self.zone_name)
+                weather = self._new_weather()
                 report["Weather"] = "working"
             except NotReady as error:
                 report["Weather"] = f"not working: {error}"
+            except Exception as error:
+                report["Weather"] = f"not working: {type(error).__name__}: {error}"
             try:
                 self._save_old_weather()
                 report["Old weather"] = "working"
@@ -1284,6 +1283,29 @@ class Collector:
             noon = self.midnight(date.fromisoformat(day)) + 43200
             self._add(db, "weather", day, noon, noon, data)
 
+    def _weather_at(self, places):
+        """Yields (first day, {day: weather}) until every day in {day: rough place} has been asked for."""
+        for place, first, last in weather_requests(places):
+            found = weather_days(place, self.zone_name, first, last)
+            yield first, {day: data for day, data in found.items() if data["temperature_2m_max"] is not None
+                          and places.get(date.fromisoformat(day)) == place}
+
+    def _new_weather(self):
+        """Today and the few days before, which can change as the day goes on and Dawarich catches up."""
+        today = self.local(time.time()).date()
+        try:
+            places = self._weather_places([today - timedelta(days=n) for n in range(REDO_DAYS, -1, -1)])
+        except NotReady:
+            # Better today's weather from the usual place than none. The other days keep what they have.
+            with self.lock, closing(self._open()) as db:
+                if db.execute("SELECT 1 FROM events WHERE kind = 'weather' AND key = ?", (today.isoformat(),)).fetchone():
+                    return {}
+            places = {today: rough(*self.diary.location)}
+        weather = {}
+        for _, found in self._weather_at(places):
+            weather.update(found)
+        return weather
+
     def _save_old_weather(self):
         """Fill in the days since the diary began that have no weather, a year at a time, newest first.
 
@@ -1297,7 +1319,8 @@ class Collector:
         if now - state["failed"] < HOUR or (not state["before"] and now - state["began"] < 86400):
             return
         if not state["before"]:
-            state.update(before=self.local(now).date().isoformat(), began=now)
+            newest = self.local(now).date() - timedelta(days=REDO_DAYS)  # the rest are looked up anyway
+            state.update(before=newest.isoformat(), began=now)
         day, first = date.fromisoformat(state["before"]) - timedelta(days=1), self._first_day()
         while day >= first and day.isoformat() in have:
             day -= timedelta(days=1)
@@ -1308,11 +1331,9 @@ class Collector:
         with self.lock, closing(self._open()) as db, db:
             self._set_note(db, "old weather", state)
         if missing:
-            places = self._weather_places(missing)
-            for place, since, until in weather_requests(places):
-                found = weather_days(place, self.zone_name, since, until)
-                found = {d: data for d, data in found.items() if data["temperature_2m_max"] is not None
-                         and places.get(date.fromisoformat(d)) == place}
+            if self.env.get("DAWARICH_KEY") and not dawarich_months(*self._dawarich()):
+                raise NotReady("waiting for Dawarich to have some history")  # or the wrong weather would stay
+            for since, found in self._weather_at(self._weather_places(missing)):
                 with self.lock, closing(self._open()) as db, db:
                     self._add_weather(db, found)
                     self._redo(db, since, ("weather",))
@@ -1321,11 +1342,9 @@ class Collector:
             self._set_note(db, "old weather", state)
 
     def _weather_places(self, days):
-        """{day: rough place} for looking up old weather. The places are never saved."""
+        """{day: rough place} for looking up the weather. The places are never saved."""
         places = {}
         if self.env.get("DAWARICH_KEY"):
-            if not dawarich_months(*self._dawarich()):  # the wrong weather would stay for good
-                raise NotReady("waiting for Dawarich to have some history")
             day = days[0]
             while day <= days[-1]:
                 following = day + timedelta(days=28)
@@ -2241,7 +2260,8 @@ class Collector:
         else:
             report["Vikunja"] = "off: needs VIKUNJA_URL and VIKUNJA_KEY in .env"
         if self.diary.location:
-            attempt("Weather", lambda: weather_days(self.diary.location, self.zone_name) and "working")
+            attempt("Weather", lambda: weather_days(
+                self.diary.location, self.zone_name, *[self.local(time.time()).date()] * 2) and "working")
         else:
             report["Weather"] = "off: no ABOLETH_LAT and ABOLETH_LON in .env"
         if self.phone_key:
