@@ -525,9 +525,8 @@ body:has(:is(#ask, #settings):not([hidden])) :is(#streak, #trophies) { display: 
 @media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
 .choice-row select { flex: none; max-width: 50%; height: 44px; padding: 0 .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; }
 .field-row { display: grid; gap: .3rem; padding: .6rem 0; border-top: 1px solid var(--line); font-weight: 500; }
-.field-row input, .field-row code { width: 100%; min-height: 44px; padding: .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
-.field-row code { font-family: ui-monospace, monospace; font-size: .85rem; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
-.button-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.field-row input { width: 100%; min-height: 44px; padding: .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
+.button-pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6rem; }
 .sections summary { cursor: pointer; list-style: none; }
 .sections summary::-webkit-details-marker { display: none; }
 .sections summary::after { content: ""; flex: none; width: 9px; height: 9px; margin: 0 1.2rem .3rem 0; border: solid var(--mark); border-width: 0 2px 2px 0; transform: rotate(45deg); }

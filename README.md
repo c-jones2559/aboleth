@@ -145,8 +145,9 @@ runs outside the container too. Everything but the reminder starts switched on. 
 ## Reminder
 
 Turn it on in Settings and type the address of your ntfy server, or `https://ntfy.sh`. It has to be one that takes
-messages without a password. aboleth makes up a topic with a long random name: subscribe to it in the ntfy app, then
-press "Send a test". Anyone who knows the name can read the topic, so the reminder never says anything about what's in your diary.
+messages without a password. aboleth makes up a topic with a long random name, which you can change to one of your
+own: subscribe to it in the ntfy app, then press "Send a test". Anyone who knows or guesses the name can read the topic
+and send to it, so the reminder never says anything about what's in your diary.
 
 - "Nothing yet" follows the same rule as the diary streak, so a rating or one ticked activity is enough to stop it. What
   you wrote offline only counts once the page has sent it.
