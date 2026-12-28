@@ -40,6 +40,8 @@ FILES = {
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
     "/achievements.js": ("achievements.js", "text/javascript; charset=utf-8"),
+    "/facts.js": ("facts.js", "text/javascript; charset=utf-8"),
+    "/pixel.woff2": ("pixel.woff2", "font/woff2"),
     "/monzo": ("monzo.html", "text/html; charset=utf-8"),
     "/monzo.js": ("monzo.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -54,7 +56,7 @@ OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no sign
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
 PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
-           "/sw.js", "/worker"}
+           "/facts.js", "/pixel.woff2", "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
 
@@ -90,6 +92,8 @@ def page_file(path, version):
     body = (STATIC / name).read_bytes()
     if name.endswith(".html"):
         body = re.sub(rb'((?:href|src)="/[\w-]+\.\w+)"', rb'\1?v=' + version.encode() + rb'"', body)
+    if name.endswith(".css"):
+        body = re.sub(rb'url\("(/[\w-]+\.\w+)"\)', rb'url("\1?v=' + version.encode() + rb'")', body)
     return body, kind
 
 

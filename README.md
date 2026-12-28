@@ -108,6 +108,14 @@ Tap "Timeline" there to fill it in. It's kept in `diary/timeline.md`, which you 
 Dates can be a year, a month or a day. The word before the second colon can be anything, and
 gets a line of its own. Something with one date is a one-off, and shows only on that day, month or year.
 
+## Streak facts
+
+The yellow line under the streak is a fact about its number, and tapping it shows another. The
+handpicked ones are the list in `static/facts.js`, one line for each number, so adding your own is
+adding a line. Every other number gets facts worked out from it, such as how long that many
+Minecraft days would take. The lettering is [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P),
+under the licence in `static/pixel-font-license.txt`.
+
 ## Achievements
 
 "Achievements" under the streak lists milestones, such as 1,000 days in a row, 100,000 words or 100
