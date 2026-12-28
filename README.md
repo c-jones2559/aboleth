@@ -55,6 +55,11 @@ Back up the `diary` folder; it is the only thing that matters.
 then sleep, weather, calendar, places, spending, music, films, games and anything else collected for it. Any other
 `.md` file you put in a day's folder shows up there too.
 
+Tap anything collected on the Day tab to add a note to it, such as what a payment was for. Notes are kept in
+`annotations.md` in the day's folder, under the line they were put on, and work without a signal. A line can
+change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
+note stays at the end of that list. Ask and the summaries can read notes, except those on Discord lines.
+
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
 hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
 bubbles, bigger for more days, and greener or redder when those days were rated above or below the
@@ -196,7 +201,7 @@ are written from their days, and years from their months.
 
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
-you wrote, and what was collected, spending and health included. The people, groups, channels and servers
+you wrote, and what was collected, spending and health included, with your notes on it. The people, groups, channels and servers
 in what comes from [Discord](#discord) go as stand-ins. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
@@ -238,11 +243,12 @@ minutes, and you can close the page and come back.
 
 **What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
 your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
-asks to see**: any entries, any of the collected data, health and spending included, and any of your saved
+asks to see**: any entries, any of the collected data with your notes on it, health and spending included, and any of your saved
 [Discord](#discord) chats, with what other people wrote in them. What's never sent:
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
+- your notes on Discord lines, since they can say who someone is
 - files and pictures from Discord, or whole links: only the site a link goes to
 
 People, groups, channels and servers on Discord go as stand-ins, such as Friend-1. Inside messages aboleth

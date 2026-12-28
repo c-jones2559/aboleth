@@ -31,6 +31,7 @@ function readLine(line) {
     time: allDay ? "All day" : time || "",
     text: text || rest,
     detail: [until && `until ${until}`, detail].filter(Boolean).join(", "),
+    line,
   };
 }
 
@@ -40,13 +41,19 @@ const money = (pounds) => Number(pounds).toLocaleString("en-GB", { style: "curre
 function readSpent(line) {
   const [, time, minus, pounds, text, category] = line.match(/^(\d\d:\d\d) (-?)£(\d+\.\d\d) (.+) \(([^()]+)\)$/) || [];
   if (!time) return readLine(line);
-  return { time, text, detail: `${minus ? "Refund, " : ""}${upperFirst(category)}`, amount: money(minus + pounds) };
+  return { time, text, line, detail: `${minus ? "Refund, " : ""}${upperFirst(category)}`, amount: money(minus + pounds) };
 }
 
-function factRow(name, value, detail) {
+// `source` is the file it came from, for something that can have a note.
+function factRow(name, value, detail, source) {
   const row = make("div", "fact");
-  const words = make("dd", "", value);
+  const words = make("dd", "", source ? undefined : value);
+  if (source) words.append(noteButton(value, { source, item: name.toLowerCase(), detail: name }));
   if (detail) words.append(make("span", "small", detail));
+  if (source) {
+    addNote(row, words, source, name.toLowerCase());
+    Object.assign(row.dataset, { source, item: name.toLowerCase() });
+  }
   row.append(make("dt", "", name), words);
   return row;
 }
@@ -56,7 +63,7 @@ function glance(files) {
   const { sleep, weather, health } = files;
   if (sleep) {
     const stretches = sleep.lines.map((line) => line.replace(/, (?:\d+h )?\d+m(?= \(|$)/, ""));
-    rows.push(factRow("Slept", sleep.fields.slept || "", stretches.join("\n")));
+    rows.push(factRow("Slept", sleep.fields.slept || "", stretches.join("\n"), "sleep"));
   }
   if (weather) {
     const { weather: sky, high_c: high, low_c: low, rain_mm: rain, sunrise, sunset } = weather.fields;
@@ -65,10 +72,10 @@ function glance(files) {
     rows.push(factRow("Weather", upperFirst([sky, range].filter(Boolean).join(", ")), [
       Number(rain) > 0 && `${rain} mm of rain or snow`,
       sunrise && sunset && `sunrise ${sunrise}, sunset ${sunset}`,
-    ].filter(Boolean).join("\n")));
+    ].filter(Boolean).join("\n"), "weather"));
   }
-  if (health?.fields.steps) rows.push(factRow("Steps", Number(health.fields.steps).toLocaleString("en-GB")));
-  if (health?.fields.resting_heart_rate) rows.push(factRow("Resting heart rate", `${health.fields.resting_heart_rate} bpm`));
+  if (health?.fields.steps) rows.push(factRow("Steps", Number(health.fields.steps).toLocaleString("en-GB"), "", "health"));
+  if (health?.fields.resting_heart_rate) rows.push(factRow("Resting heart rate", `${health.fields.resting_heart_rate} bpm`, "", "health"));
   return rows;
 }
 
@@ -84,22 +91,31 @@ function total(name, fields) {
   return { watching: fields.watched, games: fields.played }[name] || "";
 }
 
-function lineRow({ time, text, detail, amount }, timed) {
+function lineRow({ time, text, detail, amount, line }, timed, source) {
   const row = make("li", [timed && "timed", amount && "priced"].filter(Boolean).join(" "));
   if (timed) row.append(make("span", "when", time));
-  const words = make("span", "", text);
+  const words = make("span", "", source ? undefined : text);
+  if (source) words.append(noteButton(text, { source, item: line, detail: [time, amount, detail].filter(Boolean).join(", ") }));
   if (detail) words.append(make("span", "small", detail));
   row.append(words);
+  if (source) addNote(row, words, source, line);
   if (amount) row.append(make("span", "amount", amount));
   return row;
 }
 
 // A long list of songs starts as the most played ones, since the first few say little.
+// A note goes on the first play, or shows from whichever play has one.
 function mostPlayed(lines) {
   const plays = new Map();
-  for (const { text } of lines) plays.set(text, (plays.get(text) || 0) + 1);
-  return [...plays].sort((a, b) => b[1] - a[1]).slice(0, SHORT_LIST - 1)
-    .map(([text, n]) => ({ text, detail: n > 1 ? `${n} times` : "" }));
+  for (const { text, line } of lines) {
+    const song = plays.get(text) || { n: 0, line };
+    if (!noteOn("music", song.line) && noteOn("music", line)) song.line = line;
+    song.n += 1;
+    plays.set(text, song);
+  }
+  return [...plays].sort((a, b) => b[1].n - a[1].n)
+    .filter(([, { line }], i) => i < SHORT_LIST - 1 || noteOn("music", line))
+    .map(([text, { n, line }]) => ({ text, line, detail: n > 1 ? `${n} times` : "" }));
 }
 
 // A chat on Discord, which opens to show what was said that day. That's asked for each time the page is
@@ -165,7 +181,7 @@ function talkBox(day, name) {
 
 function chatRow(day, read) {
   const [, name] = read.text.match(/^(.+): \d+ messages?$/) || [];
-  if (!name) return lineRow(read, true);
+  if (!name) return lineRow(read, true, "discord");
   const place = `${day}/${name}`;
   const row = lineRow(read, true);
   row.classList.add("chat");
@@ -182,8 +198,14 @@ function chatRow(day, read) {
       words.querySelector("button").focus({ preventScroll: true });
     };
     words.replaceChildren(button, ...(read.detail ? [make("span", "small", read.detail)] : []));
+    const note = noteOn("discord", read.line);
+    if (note) words.append(make("span", "note", note.text));
     row.querySelector(".talk")?.remove();
-    if (open) row.append(talkBox(day, name));
+    if (!open) return;
+    const talk = talkBox(day, name);
+    const target = { source: "discord", item: read.line, title: name, detail: read.time };
+    talk.prepend(plainButton(note ? "Change your note" : "Add a note", () => openNote(target)));
+    row.append(talk);
   };
   drawTalk.set(place, draw);
   draw();
@@ -208,14 +230,17 @@ function factCard(day, { name, fields, lines }) {
       card.append(facts);
     }
   }
-  const read = lines.map(name === "spending" ? readSpent : readLine);
+  const reader = name === "spending" ? readSpent : readLine;
+  const read = lines.map(reader);
   const place = `${day}/${name}`;
   const long = read.length > SHORT_LIST;
   const full = !long || opened.has(place);
-  const rows = full ? read : name === "music" ? mostPlayed(read) : read.slice(0, SHORT_LIST - 1);
+  const rows = full ? read : name === "music" ? mostPlayed(read)
+    : read.filter(({ line }, i) => i < SHORT_LIST - 1 || noteOn(name, line));
+  rows.push(...strayNotes(name, lines).map(({ item }) => ({ ...reader(item), detail: "Not in the list any more" })));
   const timed = rows.some((row) => row.time);
   const list = make("ul", "lines");
-  for (const row of rows) list.append(name === "discord" ? chatRow(day, row) : lineRow(row, timed));
+  for (const row of rows) list.append(name === "discord" ? chatRow(day, row) : lineRow(row, timed, name));
   if (rows.length) card.append(list);
   if (name === "places" && fields.travel) card.append(make("p", "hint", upperFirst(fields.travel)));
   if (long) {
@@ -389,9 +414,10 @@ function heartCard(day, file, health) {
   card.append(head, figures, heartGraph(points, health));
   const place = `${day}/heart`;
   const full = opened.has(place);
-  if (full) {
+  const shown = [...lines.filter((line) => full || noteOn("heart", line)), ...strayNotes("heart", lines).map(({ item }) => item)];
+  if (shown.length) {
     const list = make("ul", "lines");
-    for (const line of lines) list.append(lineRow(readLine(line), true));
+    for (const line of shown) list.append(lineRow(readLine(line), true, "heart"));
     card.append(list);
   }
   const more = plainButton(full ? "Hide the hours" : "Show each hour", () => {
@@ -477,6 +503,7 @@ function footnotes(files, facts) {
     setup.append(link);
     notes.push(setup);
   }
+  if (Object.keys(files).length) say("Tap anything that was collected to add a note to it.");
   if (files.weather?.fields.source) {
     const credit = make("p", "hint", "Weather from ");
     const link = make("a", "", "Open-Meteo");
@@ -495,6 +522,7 @@ function renderDay() {
   const status = files[".status"]?.rows || [];
   const summary = files.summary?.summary;
   delete files[".status"];
+  delete files[".annotations"]; // noteOn finds these
   delete files.summary;
   box.replaceChildren(...[facts && statusCard(status), summaryCard(summary), writtenCard()].filter(Boolean));
   const rows = glance(files);
@@ -503,9 +531,13 @@ function renderDay() {
     list.append(...rows);
     box.append(list);
   }
+  if (facts) { // a note stays, even when nothing is left of what it was on
+    for (const { source } of notesOf(entry.day)) files[source] ||= { name: source, fields: {}, lines: [] };
+  }
   const order = Object.keys(TITLES);
   const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
-  const cards = Object.values(files).filter(({ name, lines }) => !AT_A_GLANCE.includes(name) && (lines.length || name === "places" || !SOURCES[name]));
+  const cards = Object.values(files).filter(({ name, lines }) => strayNotes(name, lines).length
+    || (!AT_A_GLANCE.includes(name) && (lines.length || name === "places" || !SOURCES[name])));
   for (const file of cards.sort((a, b) => rank(a.name) - rank(b.name))) {
     box.append(file.name === "heart" ? heartCard(entry.day, file, files.health) : factCard(entry.day, file));
   }
@@ -533,8 +565,11 @@ function dropFacts(test = () => true) {
 }
 
 async function fetchFacts(day) {
+  const before = notesSent;
   try {
-    storeFacts(day, await api(`/api/facts?day=${day}&tz=${encodeURIComponent(TZ)}`));
+    const files = await api(`/api/facts?day=${day}&tz=${encodeURIComponent(TZ)}`);
+    if (before !== notesSent) return fetchFacts(day); // from before a note was saved
+    storeFacts(day, files);
   } catch {
     if (day === entry?.day) renderDay();
   }

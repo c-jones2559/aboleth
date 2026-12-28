@@ -49,6 +49,7 @@ let added = recall("added", {}); // {the same groups: {name: the day it joined t
 let memories = recall("memories", {}); // {day: [{day, rating, text}]}, the same date in earlier years, for the days ahead
 let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
+let noteChanges = recall("annotations", []); // [{day, source, item, was, text}] not sent yet
 let joined = recall("joined", []); // days where two versions were joined, until it's been seen
 const folded = new Set(recall("folded", [])); // places folded away
 
@@ -204,6 +205,15 @@ async function sendAll() {
       additions = additions.slice(1);
       remember("additions", additions);
     }
+    while (noteChanges.length) {
+      const [change] = noteChanges;
+      const notes = await attempt(() => api("/api/annotations", change));
+      noteChanges = noteChanges.slice(1);
+      remember("annotations", noteChanges);
+      notesSent += 1;
+      if (notes) storeNotes(change.day, notes);
+      else renderDay(); // refused, so it isn't there any more
+    }
     const days = [...drafts.keys()].sort((a, b) => (b === entry?.day) - (a === entry?.day) || (a < b ? -1 : 1));
     for (const day of days) if (drafts.has(day)) await attempt(() => sendDraft(drafts.get(day)));
     retryDelay = 0;
@@ -283,6 +293,7 @@ function rememberServer(changes) {
 
 // Fetches the lists and the last month, so they're here when there's no signal.
 async function fetchMonth() {
+  const before = notesSent;
   const month = await api(`/api/offline?tz=${encodeURIComponent(TZ)}`);
   rememberServer({ ...month.now, from: month.from, to: month.to, streaks: month.streaks, sources: month.sources });
   const listsChanged = JSON.stringify(groups) !== JSON.stringify(month.groups);
@@ -296,7 +307,7 @@ async function fetchMonth() {
   memories = month.memories;
   remember("memories", memories);
   dropFacts((day) => day < month.from);
-  for (const [day, files] of Object.entries(month.facts)) storeFacts(day, files);
+  if (before === notesSent) for (const [day, files] of Object.entries(month.facts)) storeFacts(day, files);
   const found = new Map(month.entries.map((e) => [e.day, e]));
   // A day with a draft keeps the copy the draft was based on, which joining needs.
   for (const day of [...copies.keys()]) if (!found.has(day) && !drafts.has(day) && day <= month.to) dropCopy(day);
@@ -311,7 +322,7 @@ function showStatus() {
   let text = "";
   if (storageFull) text = "This device is out of space, so keep this page open until it says saved.";
   else if (problem) text = `Not saved: ${problem}`;
-  else if (drafts.has(entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
+  else if (drafts.has(entry?.day) || noteChanges.some(({ day }) => day === entry?.day)) text = offline ? "Offline. Kept on this device until you're back online." : "Saving…";
   else if (entry?.version && !overviewing() && !dayless()) text = "Saved";
   setStatus([text, others].filter(Boolean).join(" · "));
 }
@@ -1191,6 +1202,7 @@ if (navigator.serviceWorker) {
 navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low
 
 setUpTimeline();
+setUpNotes();
 recallFacts();
 recallOverviews();
 recallTrends();

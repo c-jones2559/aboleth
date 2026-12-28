@@ -183,6 +183,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .talk .message a { display: inline-block; max-width: 100%; }
 .lines .priced { grid-template-columns: 3.5rem 1fr auto; column-gap: .5rem; }
 .priced .amount { color: var(--ink); }
+/* The button's edges reach over the whole row, so anywhere on it can be tapped. */
+.notable { position: relative; }
+.note-on { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.note-on::after { content: ""; position: absolute; inset: 0; }
+.note { display: block; margin-top: .3rem; padding-left: .6rem; border-left: 2px solid var(--mark); white-space: pre-wrap; overflow-wrap: anywhere; }
+#note-text { width: 100%; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; resize: vertical; }
+#note-detail { margin: .2rem 0 0; white-space: pre-line; }
 .when { color: var(--soft); font-variant-numeric: tabular-nums; }
 #day > .hint { margin: .75rem .75rem 0; }
 #day a { color: inherit; }
@@ -409,7 +416,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .wrong:empty { display: none; }
 .ends { display: flex; align-items: center; gap: 1rem; }
 .ends { justify-content: flex-end; }
-.ends #item-remove, .ends #period-remove { margin-right: auto; }
+.ends :is(#item-remove, #period-remove, #note-remove) { margin-right: auto; }
 
 #timeline { height: 100dvh; padding-top: 0; }
 #timeline > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }

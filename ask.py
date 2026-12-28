@@ -20,7 +20,7 @@ from stats import Stats, days_between, period
 from standins import ORDINARY, RULE, STAND_IN, StandIns, swap
 from status import Status
 from store import GOALS, resolver, settler, split_document, summary_key
-from summarise import MOST_LINES, Declined, Limit, Trouble, collected, honest_quotes, in_hours, long_day, said
+from summarise import MOST_LINES, Declined, Limit, Trouble, annotated, collected, honest_quotes, in_hours, long_day, said
 from timeline import Timeline
 from trends import RANGES, trends, trends_of
 
@@ -323,6 +323,12 @@ class Lookups:
             return facts.get(kind, {})
         return {}
 
+    def _annotations(self, day):
+        """The notes on what was collected, but not those on Discord, which can say who a stand-in is."""
+        if not self._text(day, "annotations"):
+            return []
+        return [note for note in self.diary.annotations(day) if note["source"] != "discord"]
+
     def _terms(self, asked):
         """[(term, pattern)], with the names' other names too, so that people in the text count."""
         terms = list(asked["words"])
@@ -419,7 +425,8 @@ class Lookups:
         for day in days:
             song = self.stats.day(day).get("song", "")
             named = [n for names in ticks[day].values() for n in names]
-            written[day] = "\n".join(filter(None, [self._text(day, "entry"), song, *named])).replace("’", "'")
+            written[day] = "\n".join(filter(None, [self._text(day, "entry"), song, *named,
+                                                      *(note["text"] for note in self._annotations(day))])).replace("’", "'")
         for term, p in terms:
             on = []
             for day in days:
@@ -501,6 +508,9 @@ class Lookups:
             page += [f"{names[key]}{' done' if key == GOALS else ''}: {', '.join(ticked)}"
                      for key, ticked in self._ticks(day).items() if ticked]
             extra = self._collected(day, asked["kinds"])
+            others = [note for note in self._annotations(day) if note["source"] not in asked["kinds"]]
+            if others:
+                page.append("\n".join(["Notes they added to what was collected:", *annotated(others)]))
             if extra:
                 page.append(f"Collected automatically:\n{extra}")
             page = "\n".join(page if len(page) > 1 else [*page, "Nothing for this day."])
