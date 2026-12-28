@@ -264,6 +264,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .pair-faces .disc { width: 46px; height: 46px; }
 .pair-faces .disc + .disc { margin-left: -12px; box-shadow: 0 0 0 3px var(--sheet); }
 .lifts li, .pairs li { position: relative; }
+.topics { position: relative; display: flex; gap: .4rem; margin: 0 -1rem .75rem; padding: 0 1rem .2rem; overflow-x: auto; scrollbar-width: none; }
+.topic { flex: none; min-height: 40px; padding: 0 .9rem; border: 1px solid var(--line); border-radius: 20px; background: var(--sheet); white-space: nowrap; }
+.topic[aria-pressed=true] { background: var(--mark); border-color: var(--mark); color: var(--on-mark); font-weight: 650; }
+.quiet .thing, .quiet .disc { opacity: .65; }
+.pairs li > .disc { flex: none; width: 46px; height: 46px; }
+.thing-top h2 { margin: 0; font-size: 1.1rem; color: var(--ink); }
+.answer { margin: .3rem 0; }
 .thing { min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 .pair-names .thing, .lift-name .thing { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
 .pair-names .thing:not(.whole) { padding: .5rem 0; margin: -.5rem 0; }

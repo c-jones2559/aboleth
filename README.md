@@ -63,9 +63,13 @@ the files each time, so days you fill in later count. "Out of" counts start from
 leave out today until you've written something.
 
 **Trends** looks for what goes with better and worse days, what turns up together, and what changes with
-the weather, sleep, steps and the calendar. Each day is compared with others in the same month, so a
+the weather. It has a page for each kind of data: what you do, weather, sleep, health, Discord, music,
+films and TV, Steam, places, spending, plans, code and files, and the time of week or year. Each one asks a
+question, such as "Are days better when you talk to people?", and says when there's no clear answer or not
+enough days yet. A day without a file only counts as a day with none of it if that source has a file
+within two weeks before and after. The topics are listed in `topics.py`. Each day is compared with others in the same month, so a
 good or bad year doesn't make everything in it look good or bad. Something needs at least 15 days, and
-only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
+only links that stand out from luck are shown, allowing for how many were tried in every topic together. They are patterns, not
 causes. The sums are in `trends.py`.
 
 Groups are three to eight things that turn up on the same days, shown as big as they hold together. Two people who only meet through a

@@ -12,13 +12,16 @@ from itertools import combinations
 
 from stats import days_between
 from store import GOALS, settler
+from topics import AMOUNTS, FACTS, KINDS, TOPICS, amounts, bands, things
 
 RANGES = {"all": None, "year": 365, "season": 91}  # how many days to look back
 FEWEST = 15  # days something needs to have happened on before it's worth comparing
 SMALLEST_BAR = 10  # days behind each bar of a chart
 LUCK = 0.02  # the share of what's shown that may still be luck
 SMALLEST_GAP = 0.2  # a difference in rating too small to care about
+SHAPE = 2  # goes up when the answer changes, so phones drop the old one they kept
 MOST_ROWS = 12
+MOST_OF_A_KIND = 100  # how many artists, chats and so on to compare
 MOST_PAIRS = 12
 PAIRS_EACH = 3  # so that one group of friends doesn't fill the whole list
 MOST_GROUPS = 8
@@ -61,6 +64,11 @@ def compare(ratings, having, blocks):
         both[0] += 1
         both[1] += rating
         both[2] += rating * rating
+    return weigh(sums)
+
+
+def weigh(sums):
+    """compare(), from {block: (without, with)}, each [days, sum of ratings, sum of their squares]."""
     # Blocks where it always or never happened have nothing to compare.
     usable = [pair for pair in sums.values() if pair[0][0] and pair[1][0]]
     days = sum(with_[0] for _, with_ in usable)
@@ -82,6 +90,27 @@ def compare(ratings, having, blocks):
             "chance": chance(gap * math.sqrt(weight * freedom / spread))}
 
 
+class Usual:
+    """Compares many things with the same days, by only going through the days each one was on."""
+
+    def __init__(self, ratings, blocks):
+        self.ratings, self.blocks = ratings, blocks
+        self.totals = self.add_up(range(len(ratings)))
+
+    def add_up(self, rows):
+        totals = {}
+        for i in rows:
+            total = totals.setdefault(self.blocks[i], [0, 0.0, 0.0])
+            total[0] += 1
+            total[1] += self.ratings[i]
+            total[2] += self.ratings[i] ** 2
+        return totals
+
+    def compare(self, rows):
+        return weigh({block: ([a - b for a, b in zip(self.totals[block], with_)], with_)
+                      for block, with_ in self.add_up(rows).items()})
+
+
 def bars(ratings, names, blocks, order):
     """How far each kind of day is from the average of the days around it."""
     known = [(r, n, b) for r, n, b in zip(ratings, names, blocks) if n is not None]
@@ -101,13 +130,13 @@ def bars(ratings, names, blocks, order):
         gaps[name] += gap
         squares += gap * gap
     spread = squares / max(1, len(known) - len(totals))
-    clear = False
+    z = -9
     if spread:
         # Chi-squared, by the Wilson-Hilferty approximation.
         size = sum(gaps[name] ** 2 / counts[name] for name in kinds) / spread
         free = len(kinds) - 1
-        clear = ((size / free) ** (1 / 3) - 1 + 2 / (9 * free)) / math.sqrt(2 / (9 * free)) > 2.33
-    return {"clear": clear, "bars": [[name, counts[name], gaps[name] / counts[name]] for name in kinds]}
+        z = ((size / free) ** (1 / 3) - 1 + 2 / (9 * free)) / math.sqrt(2 / (9 * free))
+    return {"chance": math.erfc(z / math.sqrt(2)) / 2, "bars": [[name, counts[name], gaps[name] / counts[name]] for name in kinds]}
 
 
 class Togetherness:
@@ -343,13 +372,19 @@ class Log:
         position = {day: i for i, day in enumerate(self.days)}
         self.before = [position.get(day - timedelta(days=1)) for day in self.days]
         self.counts = Counter(tick for ticked in self.ticks for tick in ticked)
-        self.places = Counter(name for facts in self.found for name in facts.get("places", ()))
+        self.kinds = {}
+
+    def on(self, key):
+        """For each day, what was on it of a kind in topics.py."""
+        if key not in self.kinds:
+            self.kinds[key] = things(self.days, self.found, key)
+        return self.kinds[key]
 
     def has(self, tick):
         """For each day, whether it had this. None if nobody knows, as on days with no places at all."""
         key, name = tick
-        if key == "places":
-            return [name in facts["places"] if facts.get("places") else None for facts in self.found]
+        if key in KINDS:
+            return [None if names is None else name in names for names in self.on(key)]
         return [tick in ticked for ticked in self.ticks]
 
     def same_day(self, has):
@@ -397,12 +432,12 @@ class Log:
                 if tick[0] != GOALS:
                     masks[tick] |= 1 << n
             for name in self.found[i]["places"]:
-                masks["places", name] |= 1 << n
+                masks["@places", name] |= 1 << n
         masks = {tick: mask for tick, mask in masks.items() if mask.bit_count() >= FEWEST}
-        if any(tick[0] == "places" for tick in masks):
+        if any(tick[0] == "@places" for tick in masks):
             outings = Groups([self.months[i] for i in known], masks)
             groups += [{**row, "rows": known} for row in outings.find(outings.pairs())
-                       if any(tick[0] == "places" for tick in row["group"])]
+                       if any(tick[0] == "@places" for tick in row["group"])]
         groups.sort(key=lambda row: (-row["strength"], row["group"]))
         return ([row for row in pairs if row["times"] >= LINKED], [row for row in pairs if row["times"] <= 0.6], groups)
 
@@ -439,28 +474,72 @@ class Log:
         }
         return {name: found for name, found in made.items() if found}
 
+    def amount_chart(self, name):
+        values = amounts(self.days, self.found, name)
+        names, order = bands([values[i] for i in self.rated], AMOUNTS[name][2])
+        return bars(self.ratings, names, [self.months[i] for i in self.rated], order)
+
+    def compare_kind(self, key):
+        """[(name, how days with it are rated)] for the commonest of a kind."""
+        on = self.on(key)
+        known = [j for j, i in enumerate(self.rated) if on[i] is not None]
+        days = {}
+        for row, j in enumerate(known):
+            for name in on[self.rated[j]]:
+                days.setdefault(name, []).append(row)
+        common = sorted((name for name in days if len(days[name]) >= FEWEST), key=lambda name: (-len(days[name]), name))
+        usual = Usual([self.ratings[j] for j in known], [self.months[self.rated[j]] for j in known])
+        return [(name, usual.compare(days[name])) for name in common[:MOST_OF_A_KIND]]
+
+    def coverage(self, topic):
+        """Since when there's anything on a topic, and on how many rated days."""
+        there = [any(facts.get(fact) is not None for fact in FACTS[topic]) for facts in self.found]
+        first = next((day for day, had in zip(self.days, there) if had), None)
+        return {"from": first.isoformat() if first else None, "rated": sum(there[i] for i in self.rated)}
+
 
 def trends(stats, span, today):
     """Everything the Trends tab shows."""
     log = Log(stats, span, today)
     if not log.began:
-        return {"range": span, "rated": 0}
+        return {"shape": SHAPE, "range": span, "rated": 0}
     ratings = log.ratings
 
-    # What goes with better and worse days.
+    # Everything that's compared with ratings goes in one list, whatever its topic, because the more
+    # that's tried, the more turns up by luck.
     results = []
-    common = [tick for tick, n in log.counts.items() if n >= FEWEST]
-    common += [("places", name) for name, n in sorted(log.places.items()) if n >= FEWEST]
-    for tick in common:
+
+    def note(topic, key, name, when, result):
+        if result:
+            results.append({"topic": topic, "key": key, "name": name, "when": when, **result})
+
+    for tick in [tick for tick, n in log.counts.items() if n >= FEWEST]:
         has = log.has(tick)
-        for when, result in (("same", log.same_day(has)), ("after", tick[0] != "places" and log.day_after(has))):
-            if result:
-                results.append({"key": tick[0], "name": tick[1], "when": when, **result})
-    results = [row for row in stand_out(results) if abs(row["rated"] - row["usual"]) >= SMALLEST_GAP]
+        note("doing", *tick, "same", log.same_day(has))
+        note("doing", *tick, "after", log.day_after(has))
+    own_charts = log.charts(log.rated, ratings, span)
+    topics = {}
+    for topic, (own, measured, kinds) in TOPICS.items():
+        charts = {name: own_charts[name] for name in own if name in own_charts}
+        charts.update((name, made) for name in measured if (made := log.amount_chart(name)))
+        topics[topic] = {"charts": charts, **(log.coverage(topic) if topic in FACTS else {"from": log.began.isoformat(), "rated": len(ratings)})}
+        for key in kinds:
+            for name, result in log.compare_kind(key):
+                note(topic, key, name, "same", result)
+    charts = [chart for found in topics.values() for chart in found["charts"].values()]
+    kept = {id(row) for row in stand_out([*results, *charts])}
+    for chart in charts:
+        chart["clear"] = id(chart) in kept
+    results = [row for row in results if id(row) in kept and abs(row["rated"] - row["usual"]) >= SMALLEST_GAP]
     results.sort(key=lambda row: -abs(row["rated"] / row["usual"] - 1))
 
-    def lifts(when, better):
-        return [row for row in results if row["when"] == when and (row["rated"] > row["usual"]) == better][:MOST_ROWS]
+    def lifts(topic, better):
+        return [row for row in results if row["topic"] == topic and row["when"] == "same"
+                and (row["rated"] > row["usual"]) == better][:MOST_ROWS]
+
+    topics = {"doing": {"charts": {}, "from": log.began.isoformat(), "rated": len(ratings)}, **topics}
+    for topic, found in topics.items():
+        found.update(better=lifts(topic, True), worse=lifts(topic, False))
 
     masks = log.masks()
     together, apart, groups = log.links()
@@ -483,23 +562,24 @@ def trends(stats, span, today):
                 habits.append({"sky": kind, "key": tick[0], "name": tick[1], **result})
     habits = [row for row in stand_out(habits) if not 0.8 < row["times"] < 1.25]
 
-    things = [[*tick, n] for tick, n in log.counts.items()]
-    things += [["places", name, n] for name, n in log.places.items() if n >= FEWEST]
+    listed = [[*tick, n] for tick, n in log.counts.items()]
+    for key in KINDS:
+        counts = Counter(name for names in log.on(key) for name in names or ())
+        listed += [[key, name, n] for name, n in counts.most_common(MOST_OF_A_KIND) if n >= FEWEST]
     return {
-        "range": span, "from": log.began.isoformat(), "rated": len(ratings),
+        "shape": SHAPE, "range": span, "from": log.began.isoformat(), "rated": len(ratings),
         "average": sum(ratings) / len(ratings) if ratings else None,
         "timeline": timeline([log.days[i] for i in log.rated], ratings, span == "season"),
-        "better": lifts("same", True), "worse": lifts("same", False),
+        "topics": topics,
         "after": [row for row in results if row["when"] == "after"][:MOST_ROWS],
         "groups": log.show_groups(groups), "together": spaced_out(together), "apart": spaced_out(apart)[:6],
         "weather": habits[:MOST_ROWS],
-        "charts": log.charts(log.rated, ratings, span),
-        "things": sorted(things, key=lambda row: (-row[2], row[1])),
+        "things": sorted(listed, key=lambda row: (-row[2], row[1])),
     }
 
 
 def trends_of(stats, span, today, key, name):
-    """The same for one activity, person, game, goal or place."""
+    """The same for one activity, person, game, goal, or anything of a kind in topics.py."""
     log = Log(stats, span, today)
     tick = key, name
     has = log.has(tick)
@@ -533,5 +613,6 @@ def trends_of(stats, span, today, key, name):
     usual = len(on) / len(known)
     charts = log.charts(known, [int(has[i]) for i in known], span)
     for chart in charts.values():
+        chart["clear"] = chart["chance"] <= 0.01  # there are only a few of these
         chart["bars"] = [[label, n, min(1, max(0, usual + gap))] for label, n, gap in chart["bars"]]
     return {**answer, "groups": groups, "together": together[:MOST_ROWS], "apart": apart[:MOST_ROWS], "usual": usual, "charts": charts}
