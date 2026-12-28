@@ -369,8 +369,10 @@ class DiscordTest(unittest.TestCase):
     def test_the_package_then_the_other_side(self):
         collector = self.make("")
         path = self.package()
+        self.root.parent.chmod(0o755)  # as it is after a git pull
         discord_import.bring_in(collector, path)
-        self.assertEqual(oct((self.root.parent / "discord.db").stat().st_mode & 0o777), "0o600")
+        self.assertEqual([oct(path.stat().st_mode & 0o777) for path in (collector.chats.path, collector.chats.path.parent)],
+                         ["0o600", "0o700"])
         self.messages["10"] = [message("2026-07-01T10:00", ROBIN), message("2026-07-14T20:00", extra=10, content="new words"),
                                message("2026-07-14T20:01", ROBIN, content="hello <@1>")]
         real = collector.discord._once
