@@ -510,7 +510,7 @@ class TrendsTest(unittest.TestCase):
 
     def test_luck_is_left_out(self):
         rows = [self.trends(self.noise, seed=seed) for seed in range(3)]
-        for kind in ("better", "worse", "after", "together", "apart", "weather"):
+        for kind in ("better", "worse", "after", "groups", "together", "apart", "weather"):
             self.assertLessEqual(sum(len(found[kind]) for found in rows), 1, kind)
 
     def test_a_better_year_doesnt_flatter_what_was_in_it(self):
@@ -533,6 +533,36 @@ class TrendsTest(unittest.TestCase):
         found = self.trends(day)
         self.assertEqual([row["name"] for row in found["after"]], ["party"])
         self.assertLess(found["after"][0]["rated"], found["after"][0]["usual"])
+
+    def test_groups(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            ticks |= {name for name in ("walk", "tea", "cake", "swim") if chance.random() < 0.05}
+            if chance.random() < 0.15:  # four that go out together, though not all of them every time
+                gang = {name for name in ("walk", "tea", "cake", "swim") if chance.random() < 0.85}
+                ticks |= gang
+                rating += 2 if len(gang) == 4 else 0
+            return rating, ticks, weather
+        found = self.trends(day)["groups"]
+        self.assertEqual([{name for _, name in row["group"]} for row in found], [{"walk", "tea", "cake", "swim"}])
+        self.assertGreater(found[0]["days"], 40)
+        self.assertLess(found[0]["luck"], 5)
+        self.assertTrue(found[0]["rating"]["clear"])
+        self.assertGreater(found[0]["rating"]["rated"], found[0]["rating"]["usual"])
+        self.assertEqual(len(self.trends(day, thing="tea")["groups"]), 1)
+        self.assertEqual(self.trends(day, thing="thing 1")["groups"], [])
+
+    def test_things_linked_through_another_are_not_a_group(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            party = chance.random() < 0.3
+            ticks |= {"party"} if party else set()
+            ticks |= {name for name in ("tea", "cake") if chance.random() < (0.5 if party else 0.1)}
+            return rating, ticks, weather
+        for seed in range(3):
+            found = self.trends(day, seed=seed)
+            self.assertTrue(found["together"])
+            self.assertEqual(found["groups"], [])
 
     def test_just_one_thing(self):
         def day(chance, n):

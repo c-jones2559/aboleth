@@ -204,6 +204,37 @@ function pairCard(title, rows, hint, end) {
   return card;
 }
 
+// Three or more things that turn up on the same days, strongest first.
+function groupsCard(title, groups) {
+  if (!groups?.length) return null;
+  const card = statCard(title);
+  card.append(make("p", "hint", "All of these turn up on the same day far more than luck would explain."));
+  const list = make("ul", "pairs");
+  for (const { group, days, luck, rating } of groups) {
+    const item = make("li", "whole-group");
+    const faces = make("span", "pair-faces");
+    faces.append(...group.map(([key, name]) => placeFace(key, name)));
+    const names = make("span", "pair-names");
+    group.forEach(([key, name], i) => {
+      if (i) names.append(i === group.length - 1 ? " and " : ", ");
+      names.append(trendThing?.key === key && trendThing.name === name ? make("strong", "", name) : thingLink(key, name));
+    });
+    const chance = luck < 1 ? "less than one" : `about ${inWhole(luck)}`;
+    const words = make("div");
+    words.append(names, make("span", "small", `All ${group.length} on ${count(days, "day")}. Luck would give ${chance}.`));
+    if (rating) {
+      const better = rating.rated > rating.usual;
+      words.append(rating.clear
+        ? make("span", `small group-rating ${toneClass(rating.rated - rating.usual)}`, `${better ? "▲" : "▼"} Those days are rated ${percent(rating)}% ${better ? "higher" : "lower"}`)
+        : make("span", "small", "Those days are rated about the same as others."));
+    }
+    item.append(faces, words);
+    list.append(item);
+  }
+  card.append(list);
+  return card;
+}
+
 function weatherCard(rows) {
   if (!rows.length) return null;
   const card = statCard("What you do in different weather");
@@ -355,11 +386,12 @@ function thingCards(data) {
   const charts = Object.keys(CHARTS).filter((chart) => data.charts[chart]);
   cards.push(
     thingLifts(data), oftenCard(data),
+    groupsCard("Groups it's in", data.groups),
     pairCard("Often on the same day", data.together, "These turn up with it far more than luck would explain.", "than by luck"),
     pairCard("Rarely on the same day", data.apart, "These avoid it.", "than by luck"),
     ...charts.filter((chart) => data.charts[chart].clear).map((chart) => shareCard(chart, data.charts[chart], data)),
   );
-  if (!data.together.length && !data.apart.length && key !== "places" && key !== GOALS) {
+  if (!data.together.length && !data.apart.length && !data.groups?.length && key !== "places" && key !== GOALS) {
     cards.push(make("p", "hint", "Nothing turns up with it more, or less, than luck would explain."));
   }
   const unclear = charts.filter((chart) => !data.charts[chart].clear);
@@ -401,6 +433,7 @@ function renderTrends(trouble = "") {
       liftCard("😊 Better days", data.better, "Days with these are rated higher than other days in the same months."),
       liftCard("😔 Harder days", data.worse, "Days with these are rated lower than other days in the same months."),
       liftCard("The day after", data.after, "How the next day is rated."),
+      groupsCard("Groups", data.groups),
       pairCard("Often together", data.together, "These turn up on the same day far more than luck would explain.", "than by luck"),
       pairCard("Rarely together", data.apart, "These avoid each other.", "than by luck"),
       ...["sky", "heat"].filter((name) => data.charts[name]).map((name) => gapCard(name, data.charts[name])),
