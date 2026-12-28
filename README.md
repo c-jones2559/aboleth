@@ -125,7 +125,7 @@ gets a line of its own. Something with one date is a one-off, and shows only on 
 ## Settings
 
 The choices are kept in `.aboleth/settings.json` in the diary folder, so they count on every device and for what
-runs outside the container too. Everything starts switched on. Keys and passwords stay in `.env`, and the page never shows them.
+runs outside the container too. Everything but the reminder starts switched on. Keys and passwords stay in `.env`, and the page never shows them.
 
 - **Connections** shows what's working, what isn't and when each last updated.
 - **What Claude sees** has switches for spending, health, Discord and your notes on collected things. They cover Ask
@@ -135,10 +135,31 @@ runs outside the container too. Everything starts switched on. Keys and password
 - **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
   in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
   experimental, so if it stops working the page shows tokens.
+- **Reminder** sends a notification through [ntfy](https://ntfy.sh) at a time you pick, if the day has nothing in it yet.
+  See [below](#reminder).
 - **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
 - **Housekeeping** shows the last backup and has a button to download the diary as a zip, without
   `.aboleth` or the saved Discord chats. The backup is your own script. To have its time show up, end it with
   `touch ~/aboleth/diary/.aboleth/last-backup` when it has worked.
+
+## Reminder
+
+Turn it on in Settings and type the address of your ntfy server, or `https://ntfy.sh`. It has to be one that takes
+messages without a password. aboleth makes up a topic with a long random name: subscribe to it in the ntfy app, then
+press "Send a test". Anyone who knows the name can read the topic, so the reminder never says anything about what's in your diary.
+
+- "Nothing yet" follows the same rule as the diary streak, so a rating or one ticked activity is enough to stop it. What
+  you wrote offline only counts once the page has sent it.
+- A time after midnight is for the day before, and isn't used if you've slept or it's past dawn.
+- If ntfy or the server was down, it's sent up to two hours late, and not after that.
+- Times are in `ABOLETH_TZ`.
+
+**On an iPhone with your own ntfy server,** notifications can take hours unless its `server.yml` has these two lines,
+with your own address in the first. Apple only lets the app's makers wake it up, so your server asks ntfy.sh to.
+ntfy.sh gets a scrambled form of the topic's address and the message's ID, not the message:
+
+    base-url: "https://ntfy.example.com"
+    upstream-base-url: "https://ntfy.sh"
 
 ## Streak facts
 

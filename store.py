@@ -792,6 +792,10 @@ class Diary:
         filled = any(load_list(fields[key]) for key in ("rating", "song") if key in fields)
         return set(ticks.get(GOALS, [])) | ({""} if body.strip() or filled or any(ticks.values()) else set())
 
+    def written(self, day):
+        """Whether a day has anything in it that counts towards the diary streak."""
+        return "" in self._done(day, settler(self.groups()))
+
     @staticmethod
     def carried(goals):
         """{goal: (the day before, the last day)} of each streak brought from another app."""

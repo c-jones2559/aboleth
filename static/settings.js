@@ -178,6 +178,88 @@ function summariesCard({ settings, summaries }) {
   return card;
 }
 
+let ntfyDraft = null; // an address that's typed but not saved
+let ntfySaid = ""; // how the last test went
+
+// `page` is where tapping a reminder goes: whatever address aboleth was open at.
+const changeReminder = (change) => changeSetting(() => ({ reminder: { page: location.origin, ...change } }));
+
+async function testReminder(button) {
+  button.disabled = true;
+  await settingsQueue; // an address that was only just typed
+  try {
+    const { problem } = await api("/api/reminder/test", {});
+    ntfySaid = problem ? `Not sent: ${problem}.` : "Sent. If it doesn't show up, check the topic in the ntfy app.";
+  } catch (error) {
+    ntfySaid = error.status ? error.message : "Not sent, because the server couldn't be reached.";
+  }
+  renderSettings();
+}
+
+function reminderCard({ settings, reminder: { zone, problem } }) {
+  const { on, time, address, topic } = settings.reminder;
+  const card = settingsCard("Reminder");
+  card.append(switchRow("Remind me to write", "Only when the day has nothing in it yet", on, (next) => changeReminder({ on: next })));
+  if (!on) return card;
+
+  const when = make("label", "choice-row");
+  const select = make("select");
+  const times = Array.from({ length: 48 }, (_, n) => `${String(n >> 1).padStart(2, "0")}:${n % 2 ? "30" : "00"}`);
+  select.append(...[...new Set([...times, time])].sort().map((each) => new Option(each, each)));
+  select.value = time;
+  select.dataset.name = "reminder time";
+  select.onchange = () => changeReminder({ time: select.value });
+  const words = make("span", "words");
+  words.append(make("span", "", "Time"));
+  if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) words.append(make("span", "small", `In the server's timezone, ${zone}`));
+  when.append(words, select);
+
+  const where = make("label", "field-row");
+  const input = make("input");
+  Object.assign(input, { type: "url", placeholder: "https://ntfy.example.com", value: ntfyDraft ?? address, autocapitalize: "off", spellcheck: false });
+  input.dataset.name = "ntfy address";
+  input.oninput = () => { ntfyDraft = input.value; };
+  input.onchange = () => {
+    const typed = input.value;
+    ntfySaid = "";
+    changeReminder({ address: typed });
+    settingsQueue = settingsQueue.then(() => {
+      if (settingsProblem || ntfyDraft !== typed) return; // keep it there to put right
+      ntfyDraft = null;
+      renderSettings();
+    });
+  };
+  where.append(make("span", "", "Your ntfy address"), input);
+  card.append(when, where);
+  if (!address) {
+    card.append(make("p", "hint", "Add the address of your ntfy server, or https://ntfy.sh."));
+    return card;
+  }
+
+  const topicRow = make("div", "field-row");
+  const copy = make("button", "main-button", "Copy the topic");
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(topic);
+      copy.textContent = "Copied";
+    } catch { copy.textContent = "Hold the topic to copy it"; }
+  };
+  topicRow.append(make("span", "", "Topic"), make("code", "", topic));
+  const test = make("button", "main-button", "Send a test");
+  test.dataset.name = "reminder test";
+  test.onclick = () => testReminder(test);
+  const buttons = make("div", "button-pair");
+  buttons.append(copy, test);
+  card.append(topicRow, make("p", "hint", `In the ntfy app, subscribe to this topic with ${address} as the server. Keep it to yourself: anyone who knows it can see the reminders.`), buttons);
+  const said = ntfySaid || (problem && `The last reminder wasn't sent: ${problem}.`);
+  if (said) {
+    const line = make("p", "", said);
+    line.setAttribute("role", "status");
+    card.append(line);
+  }
+  return card;
+}
+
 function pageCard() {
   const page = choices();
   const card = settingsCard("Your page");
@@ -221,7 +303,7 @@ function renderSettings() {
   if (!settingsPage) {
     if (!settingsProblem) nodes.push(make("p", "hint", "Getting your settings…"));
   } else {
-    nodes.push(connectionsCard(settingsPage), claudeCard(settingsPage), summariesCard(settingsPage), pageCard(), housekeepingCard(settingsPage));
+    nodes.push(connectionsCard(settingsPage), claudeCard(settingsPage), summariesCard(settingsPage), ...(settingsPage.reminder ? [reminderCard(settingsPage)] : []), pageCard(), housekeepingCard(settingsPage));
   }
   $("settings").replaceChildren(...nodes);
   if (focused) [...document.querySelectorAll("#settings [data-name]")].find((node) => node.dataset.name === focused)?.focus({ preventScroll: true });
