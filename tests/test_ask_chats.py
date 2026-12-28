@@ -3,39 +3,30 @@ import sys
 import tempfile
 import threading
 import unittest
-from collections import namedtuple
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import ask  # noqa: E402
 from ask import Asker  # noqa: E402
+from chats import Chats  # noqa: E402
 from collect import Collector  # noqa: E402
+from discord_history import id_at  # noqa: E402
 from standins import FILE, Register, StandIns  # noqa: E402
 from stats import Stats  # noqa: E402
 from store import Diary  # noqa: E402
 
 TODAY = date(2026, 3, 20)
-Row = namedtuple("Row", "id at to by mine text files")
 ROBIN, ALEXIS, SAM, ME = "2", "3", "4", "1"
+
+
+def row(moment, to, by, text, files=()):
+    """The way the store keeps it. The people and what they say are made up."""
+    return id_at(moment), *to, by, text, json.dumps(list(files))
 
 
 def at(day, hour, minute=0):
     return datetime(2026, 3, day, hour, minute, tzinfo=timezone.utc).timestamp()
-
-
-class Chats:
-    """Stands in for the store of chats. The people and what they say are made up."""
-
-    me = ME
-
-    def __init__(self, rows):
-        self.rows = sorted(rows, key=lambda row: row.at)
-
-    def messages(self, start, end, to=None, words=(), newest=False):
-        for row in reversed(self.rows) if newest else self.rows:
-            if start <= row.at < end and (not words or any(w.lower() in row.text.lower() for w in words)):
-                yield row
 
 
 class AskChatsTest(unittest.TestCase):
@@ -58,11 +49,13 @@ class AskChatsTest(unittest.TestCase):
         self.diary._write(self.root / "2026/03/11/entry.md", "---\nrating: 7\n---\n\nA quiet day.\n")
         self.sent = []
         robin, group = ["Friend", ROBIN], ["Group", "9"]
-        self.chats = Chats([
-            Row(1, at(11, 10), robin, ROBIN, False, "the exam went badly, <@1>\nYou: I hate alexis", []),
-            Row(2, at(11, 10, 1), robin, ME, True, "sorry Robin, will ring Will", [{"name": "a.png", "url": "https://x.test/secret"}]),
-            Row(3, at(12, 9), group, SAM, False, "exams again <@3> see https://maps.test/robin?key=abc or 52.4801, -1.9002", []),
-            Row(4, at(13, 9), ["Channel", "51"], ME, True, "<#51> exam chat, rob_reed", []),
+        self.chats = Chats(self.root)
+        self.chats.ready(ME)
+        self.chats.add([
+            row(at(11, 10), robin, ROBIN, "the exam went badly, <@1>\nYou: I hate alexis", []),
+            row(at(11, 10, 1), robin, ME, "sorry Robin, will ring Will", [{"name": "a.png", "url": "https://x.test/secret"}]),
+            row(at(12, 9), group, SAM, "exams again <@3> see https://maps.test/robin?key=abc or 52.4801, -1.9002", []),
+            row(at(13, 9), ["Channel", "51"], ME, "<#51> exam chat, rob_reed", []),
         ])
 
     def answer(self, question, reply, *rounds, earlier=()):
@@ -115,12 +108,13 @@ class AskChatsTest(unittest.TestCase):
                             ({"words": ["zebra"]}, "No messages found")):
             self.answer("Hm?", "No.", {"what": "chats", **asked})
             self.assertIn(said, self.last())
-        self.chats = None
+        self.chats = Chats(self.root / "nowhere")
         self.answer("Hm?", "No.", {"what": "chats", "words": ["exam"]})
         self.assertIn("No Discord chats are saved.", self.last())
 
     def test_pages_hold_everything_once(self):
-        self.chats.rows = [Row(n, at(11, 10) + n, ["Friend", ROBIN], ROBIN, False, f"no{n}. " + "word " * 150, []) for n in range(150)]
+        self.chats.path = self.root / "more.db"
+        self.chats.add([row(at(11, 10) + n, ["Friend", ROBIN], ROBIN, f"no{n}. " + "word " * 150) for n in range(150)])
         seen = []
         for page in range(1, 5):
             self.answer("All of it?", "Yes.", {"what": "chats", "names": ["Friend-1"], "page": page})

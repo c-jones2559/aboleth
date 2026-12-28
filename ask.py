@@ -661,7 +661,7 @@ class Lookups:
                            for day, found in rows.items())
 
     def _look_chats(self, asked):
-        if not self.chats:
+        if not self.chats or not self.chats.count():
             return "No Discord chats are saved."
         self.sources.add("chats")
         self.sources.add("discord")  # so that names are taken out from here on

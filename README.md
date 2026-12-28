@@ -447,7 +447,8 @@ What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and
 Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
 never sent, and the real names are put back into the answer. This only covers what comes from Discord:
 a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
-what to look for. The messages themselves aren't sent. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+The messages themselves aren't used for summaries. Ask can read them, and [its section](#ask) says what's taken out first.
 
 Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.
