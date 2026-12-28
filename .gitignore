@@ -6,3 +6,4 @@ link/*
 !link/.gitkeep
 __pycache__/
 compose.override.yaml
+import/

@@ -26,6 +26,7 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import standins
 from discord_history import Discord
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
@@ -970,7 +971,8 @@ class Collector:
                            self._save_spending, self.wake.set)
         self.locked_out = 0  # when Nextcloud last refused the password
         token = self.env.get("DISCORD_TOKEN", "").strip("\"'")
-        self.discord = Discord(token, self._discord_notes, self._save_discord, self.zone, self.wake.set) if token else None
+        self.discord = Discord(token, self._discord_notes, self._save_discord, self.zone,
+                               self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
 
     def _zone(self, setting, fallback):
         name = self.env.get(setting) or fallback
@@ -1331,11 +1333,19 @@ class Collector:
         with self.lock, closing(self._open()) as db:
             return self._note(db, "discord", {})
 
-    def _save_discord(self, rows, notes):
+    def _save_discord(self, rows, notes, names, newest=True):
+        """`names` are (kind, id, name, server's id). With `newest` off they're from long ago."""
         with self.lock, closing(self._open()) as db, db:
             for row in rows:
                 self._add(db, *row)
             self._set_note(db, "discord", notes)
+            register = standins.Register(self._note(db, "discord names"))
+            for name in names:
+                if rows or register.has(*name[:2]):  # not everyone they could write to
+                    register.give(*name, newest=newest)
+            self._set_note(db, "discord names", register.known)
+            if register.renamed:
+                db.execute("DELETE FROM notes WHERE name = 'from discord'")  # so old days get the new name
             if rows:
                 first = self.local(min(row[2] for row in rows)).date() - timedelta(days=1)
                 self._redo(db, first, ("discord",))
@@ -1667,16 +1677,23 @@ class Collector:
         for kind in ("discord message", "discord call"):
             for start, end, data in self._events(db, kind, since):
                 days.setdefault(day_of(start), {}).setdefault(kind, []).append((start, end, data))
+        register = standins.Register(self._note(db, "discord names"))
+        if days:  # for what's sent to Claude, which reads the files and not these notes
+            path = self.diary.root / ".aboleth" / standins.FILE
+            text = json.dumps(register.known, ensure_ascii=False, indent=0) + "\n"
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                self.diary._write(path, text)
         for day, found in days.items():
             chats, lines, talked = {}, [], 0
             for start, _, data in found.get("discord message", ()):
-                first, _, n = chats.get(data["to"], (start, start, 0))
-                chats[data["to"]] = first, start, n + 1
+                name = register.name(*data["to"])
+                first, _, n = chats.get(name, (start, start, 0))
+                chats[name] = first, start, n + 1
             for name, (first, last, n) in chats.items():
                 until = f" to {self.clock(last)}" if last - first >= 60 else ""
                 lines.append((first, f"- {self.clock(first)}{until} {name}: {n} message{'' if n == 1 else 's'}"))
             for start, end, data in found.get("discord call", ()):
-                names = ", ".join(sorted(set(data["with"]), key=data["with"].index))
+                names = ", ".join(register.name("Friend", number) for number in data["with"])
                 lines.append((start, f"- {self.clock(start)} Call with {names} ({length(end - start)})"))
                 talked += end - start
             pages[day] = document(
@@ -2002,7 +2019,7 @@ class Collector:
                 notes = self._note(db, "discord", {})
                 total = db.execute("SELECT count(*) FROM events WHERE kind = 'discord message'").fetchone()[0]
             when = f"last read {self.local(notes['done']):%Y-%m-%d %H:%M}" if notes.get("done") \
-                else "still reading the history, or it couldn't start; `docker compose logs aboleth` says which"
+                else "hasn't finished reading yet; `docker compose logs aboleth` says how it's going"
             report["Discord"] = f"{when}, {total:,} messages so far"
         else:
             report["Discord"] = "off: no DISCORD_TOKEN in .env"

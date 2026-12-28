@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import zipfile
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import discord_history  # noqa: E402
+import discord_import  # noqa: E402
 from collect import Collector  # noqa: E402
 from discord_history import Discord, Later, Stopped, Trouble, id_at, sent  # noqa: E402
 from stats import Stats  # noqa: E402
@@ -77,8 +79,8 @@ class DiscordTest(unittest.TestCase):
         self.addCleanup(api.stop)
         self.collector = self.make()
 
-    def make(self):
-        collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London"})
+    def make(self, begin="everything"):
+        collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London", "DISCORD_FROM": begin})
         collector.discord.stop = mock.Mock(wait=self.waits.append, is_set=lambda: False)
         return collector
 
@@ -126,7 +128,9 @@ class DiscordTest(unittest.TestCase):
         stats = Stats(Diary(self.root))
         found = stats.overview("month", datetime(2026, 7, 1).date(), datetime(2026, 7, 20).date())["discord"]
         self.assertEqual((found["total"], found["top"][0]), (6, ["Robin", 3]))
-        self.assertNotIn("Robin", collected(stats.diary, stats, datetime(2026, 7, 16).date()))
+        sent = collected(stats.diary, stats, datetime(2026, 7, 16).date())
+        self.assertIn("- 12:00 Channel-1 in Server-1: 1 message\n", sent)
+        self.assertIn("- 19:00 Call with Friend-1 (1h 20m)", sent)
         for path in self.root.rglob("*"):
             if path.is_file():
                 saved = path.read_bytes()
@@ -225,6 +229,90 @@ class DiscordTest(unittest.TestCase):
         self.instead = [(302, {"Location": "http://127.0.0.1:1/elsewhere"}, b"")]
         with self.assertRaisesRegex(Trouble, "error 302"):  # it isn't followed
             self.collector.discord.visit()
+
+    def test_waits_to_be_told_where_to_start(self):
+        discord = self.make("").discord
+        rounds = []
+        discord.stop = mock.Mock(wait=rounds.append, is_set=lambda: len(rounds) == 2)
+        discord.forever()
+        self.assertEqual((self.asked, rounds), ([], [600, 600]))
+        self.assertIn("waiting for your data package", discord.status)
+
+    def test_starting_from_a_date(self):
+        self.messages["10"] = [message("2026-07-14T20:00"), message("2026-07-15T20:00")]
+        self.messages["50"] = [message("2026-07-10T20:00", channel="51"), message("2026-07-15T21:00", channel="51")]
+        collector = self.make("2026-07-15")
+        collector.discord.visit()
+        collector.run()
+        self.assertEqual((self.file(10), self.file(14)), ("", ""))
+        self.assertIn("messages: 2\n", self.file(15))
+        with self.assertRaisesRegex(Stopped, "has to be a date"):
+            self.make("last week").discord.visit()
+
+    def package(self, **more):
+        """A data package in the shape Discord sends, with messages newest first."""
+        files = {
+            "messages/index.json": {"10": "Direct Message with robin7#0", "51": "general in Book Club", "60": "Unknown channel",
+                                    "61": None, "70": "chat in Gone Server", "11": "Direct Message with Unknown Participant"},
+            "servers/index.json": {"50": "Book Club"},
+            "messages/c10/channel.json": {"id": "10", "type": "DM", "recipients": [ROBIN, ME]},
+            "messages/c11/channel.json": {"id": "11", "type": "DM", "recipients": ["Deleted User", ME]},
+            "messages/c51/channel.json": {"id": "51", "type": "GUILD_TEXT", "name": "general", "guild": {"id": "50", "name": "Book Club"}},
+            "messages/c60/channel.json": {"id": "60", "type": "GROUP_DM"},
+            "messages/c61/channel.json": {"id": "61", "type": "PUBLIC_THREAD"},
+            "messages/c70/channel.json": {"id": "70", "type": "GUILD_TEXT"},
+            "activity/analytics/events.json": "not even json",
+            **more}
+        for n, when in {"10": "2026-07-14T20:00", "11": "2026-07-14T20:30", "51": "2026-07-14T21:00", "60": "2026-07-14T22:00",
+                        "61": "2026-07-14T23:00", "70": "2026-07-15T09:00"}.items():
+            files.setdefault(f"messages/c{n}/messages.json", [
+                {"ID": id_at(at(when)) + int(n), "Timestamp": "x", "Contents": SECRET, "Attachments": ""}])
+        path = self.root.parent / "package.zip"
+        with zipfile.ZipFile(path, "w") as package:
+            for name, content in files.items():
+                package.writestr(name, content if isinstance(content, str) else json.dumps(content))
+        return path
+
+    def test_a_data_package_then_the_token(self):
+        collector = self.make("")
+        path = self.package()
+        for _ in range(2):  # twice is the same as once
+            count, places, first, last = discord_import.bring_in(collector, path)
+            self.assertEqual((count, places), (6, 6))
+        collector.run()
+        lines = self.file(14).split("---\n\n")[1]
+        self.assertEqual(lines, "- 20:00 robin7: 1 message\n- 20:30 Unknown Participant: 1 message\n"
+                                "- 21:00 general in Book Club: 1 message\n- 22:00 Group chat: 1 message\n"
+                                "- 23:00 Unknown server: 1 message\n")
+        self.assertIn("chat in Gone Server", self.file(15))
+
+        # The token only reads what's newer, and people get the names they have now.
+        self.messages["10"] = [message("2026-07-01T10:00"), message("2026-07-14T20:00", extra=10), message("2026-07-16T10:00")]
+        self.messages["50"] = [message("2026-07-01T10:00", channel="51"), message("2026-07-14T21:00", channel="51", extra=51)]
+        collector.discord.visit()
+        collector.run()
+        self.assertEqual(self.file(1), "")
+        self.assertIn("messages: 5\n", self.file(14))
+        self.assertIn("- 20:00 Robin: 1 message", self.file(14))
+        self.assertIn("- 10:00 Robin: 1 message", self.file(16))
+        for saved in self.root.rglob("*"):
+            if saved.is_file():
+                self.assertNotIn(SECRET.encode(), saved.read_bytes())
+
+    def test_a_package_after_the_token_has_started(self):
+        self.messages["10"] = [message("2026-07-14T20:00", extra=10), message("2026-07-16T10:00")]
+        self.collector.discord.visit()
+        discord_import.bring_in(self.collector, self.package())
+        self.collector.run()
+        self.assertIn("- 20:00 Robin: 1 message\n", self.file(14))
+        self.assertIn("messages: 5\n", self.file(14))
+
+    def test_a_package_from_someone_else(self):
+        self.collector.discord.visit()
+        path = self.package(**{f"messages/c{n}/channel.json": {"id": n, "type": "DM", "recipients": ["8", other]}
+                               for n, other in (("10", ROBIN), ("11", ALEX))})
+        with self.assertRaisesRegex(ValueError, "different account"):
+            discord_import.bring_in(self.collector, path)
 
     def test_once_a_night(self):
         discord = self.collector.discord
