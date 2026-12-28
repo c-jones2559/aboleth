@@ -68,6 +68,11 @@ good or bad year doesn't make everything in it look good or bad. Something needs
 only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
 causes. The sums are in `trends.py`.
 
+Groups are three or more things that turn up on the same days. Two people who only meet through a
+third thing don't count: each two have to go together even with the third allowed for, or all of them
+have to be there on at least half the days any of them is. They need 15 days all together, and nearly
+identical groups are shown once.
+
 Tap an activity, person, game or place there, or search for one, to see the trends for just that: how
 those days and the days after are rated, how often it comes up over time, what it turns up with, and
 how it changes with the weather, sleep, steps and the calendar. It says so when nothing is clear, or
