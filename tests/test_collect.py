@@ -748,6 +748,103 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertIn("weather: light rain\nhigh_c: 20.5\nlow_c: 11\nrain_mm: 2.5\nsunrise: \"05:02\"",
                       self.file(16, "weather"))
 
+    def old_weather(self, first="2026/06/01", **env):
+        """Set up a diary that began then, with a made-up Open-Meteo. Returns the collector and what it was asked."""
+        self.diary.location = (52.48, -1.9)
+        folder = self.root / first
+        folder.mkdir(parents=True)
+        (folder / "entry.md").write_text("---\n---\n")
+        asked, real = [], collect.fetch_json
+
+        def fetch(url, params, *rest):
+            if "open-meteo" not in url:
+                return real(url, params, *rest)
+            if "start_date" not in params:
+                days = [date(2026, 7, 13) + timedelta(days=n) for n in range(4)]
+            else:
+                start, end = (date.fromisoformat(params[n]) for n in ("start_date", "end_date"))
+                asked.append((url.split("/")[2].split(".")[0], params["latitude"], params["longitude"],
+                              str(start), str(end)))
+                if self.broken:
+                    raise NotReady("it answered with error 429")
+                days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
+            return {"daily": {"time": [str(d) for d in days], "weather_code": [3] * len(days),
+                              "temperature_2m_max": [None if str(d) == self.unknown else params["latitude"] for d in days],
+                              "temperature_2m_min": [1] * len(days), "precipitation_sum": [0] * len(days),
+                              "sunrise": [f"{d}T05:00" for d in days], "sunset": [f"{d}T21:00" for d in days]}}
+
+        self.broken, self.unknown = False, None
+        patch = mock.patch("collect.fetch_json", fetch)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return self.make(**env), asked
+
+    def test_old_weather(self):
+        collector, asked = self.old_weather()
+        (self.root / "2026/06/10").mkdir()
+        (self.root / "2026/06/10/weather.md").write_text("my own")
+        self.unknown = "2026-06-20"
+        self.assertEqual(collector.run()["Old weather"], "working")
+        self.assertEqual(asked, [("archive-api", 52.5, -1.9, "2026-06-01", "2026-07-06"),
+                                 ("api", 52.5, -1.9, "2026-07-07", "2026-07-15")])
+        self.assertIn("weather: overcast\nhigh_c: 52.5\n", (self.root / "2026/06/01/weather.md").read_text())
+        self.assertIn("high_c: 52.48\n", self.file(13, "weather"))  # it had weather already
+        self.assertEqual((self.root / "2026/06/10/weather.md").read_text(), "my own")
+        self.assertFalse((self.root / "2026/06/20/weather.md").exists())
+        self.assertFalse((self.root / "2026/05/31").exists())
+
+        collector.run()
+        self.assertEqual(len(asked), 2)  # once a day is enough
+        self.now += 86400
+        self.unknown = None
+        collector.run()
+        self.assertEqual(asked[2:], [("archive-api", 52.5, -1.9, "2026-06-20", "2026-06-20")])
+        self.assertTrue((self.root / "2026/06/20/weather.md").exists())
+
+    def test_old_weather_goes_back_a_year_at_a_time(self):
+        collector, asked = self.old_weather("2024/01/01")
+        self.broken = True
+        report = collector.run()
+        self.assertEqual((report["Weather"], report["Old weather"]),
+                         ("working", "not working: it answered with error 429"))
+        self.broken = False
+        collector.run()
+        self.assertEqual(len(asked), 1)  # it waits an hour after a problem
+        self.now += 3600
+        for _ in range(4):
+            collector.run()
+        self.assertEqual([a[3:] for a in asked[1:]], [
+            ("2025-07-12", "2026-07-06"), ("2026-07-07", "2026-07-12"), ("2024-07-11", "2025-07-11"),
+            ("2024-01-01", "2024-07-10")])
+        self.assertEqual(len(list(self.root.glob("*/*/*/weather.md"))), 928)
+
+    def test_old_weather_where_the_day_was_spent(self):
+        def stay(number, start, end, lat, lon):
+            return self.visit(number, start, end, place={"name": "Somewhere", "lat": lat, "lng": lon})
+
+        self.dawarich([
+            # Slept at one place, then spent the next day at another.
+            stay(1, "2026-06-02T17:00:00Z", "2026-06-03T08:00:00Z", 10.123456, 20.123456),
+            stay(2, "2026-06-03T09:00:00Z", "2026-06-03T18:00:00Z", 30.123456, 40.123456),
+        ], [{"year": 2026, "months": ["Jun"]}], tracks=[
+            {"geometry": {"type": "LineString", "coordinates": [[1.234, 2.345], [50.678, 60.789]]},
+             "properties": {"id": 1, "start_at": "2026-06-05T10:00:00Z", "dominant_mode": "train"}}])
+        collector, asked = self.old_weather(DAWARICH_KEY="d")
+        self.assertEqual(collector.run()["Old weather"], "working")
+        highs = {day: re.search("high_c: (.*)", (self.root / f"2026/06/0{day}/weather.md").read_text())[1]
+                 for day in range(1, 7)}
+        self.assertEqual(highs, {1: "52.5", 2: "10.1", 3: "30.1", 4: "52.5", 5: "60.8", 6: "52.5"})
+        # Nothing more exact than that leaves the server, or is kept on it.
+        self.assertEqual({a[1:3] for a in asked}, {(52.5, -1.9), (10.1, 20.1), (30.1, 40.1), (60.8, 50.7)})
+        kept = (self.root / ".aboleth/collected.db").read_bytes()
+        self.assertNotIn(b"30.123456", kept)
+
+    def test_old_weather_waits_for_places(self):
+        self.dawarich([], [])
+        collector, asked = self.old_weather(DAWARICH_KEY="d")
+        self.assertIn("waiting for Dawarich", collector.run()["Old weather"])
+        self.assertEqual(asked, [])
+
     def test_connected(self):
         self.assertEqual(set(self.collector.connected().values()), {"off"})
         (self.sources / "jellyfin").mkdir()

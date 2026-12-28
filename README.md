@@ -325,6 +325,14 @@ A stop is an "Unnamed place" until Dawarich has a name for it. There are two way
 - Turn on reverse geocoding in Dawarich, which names shops and streets by itself. Unless you host
   that too, the coordinates of everywhere you go are sent to whoever runs it.
 
+### Old weather
+
+Days since your first entry that have no weather are filled in by themselves, a year's worth every
+ten minutes. If Dawarich is connected, each old day gets the weather of the area where you spent
+most of it. Open-Meteo is sent that area rounded to one decimal place, about ten kilometres, and the
+dates. Days without a known place use `ABOLETH_LAT` and `ABOLETH_LON`, and so do new days. Weather
+that's already there is never replaced.
+
 ### Nextcloud calendars
 
 Put the address, your username and an app password in `.env`; the notes there say where to make one.
