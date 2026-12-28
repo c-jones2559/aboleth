@@ -27,9 +27,9 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import discord_import
 import standins
-from discord_history import Closed, Discord
+from chats import Chats, readable
+from discord_history import LOST, Closed, Discord
 from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
@@ -37,6 +37,7 @@ from store import Diary, dump_scalar, load_scalar, split_document
 EVERY = 600  # seconds between checks
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
+TALK = 200  # messages of a conversation to show at once
 HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
@@ -974,8 +975,9 @@ class Collector:
                            self._save_spending, self.wake.set)
         self.locked_out = 0  # when Nextcloud last refused the password
         token = self.env.get("DISCORD_TOKEN", "").strip("\"'")
-        self.discord = Discord(token, self._discord_notes, self._save_discord, self.zone,
-                               self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
+        self.chats = Chats(self.env.get("ABOLETH_CHATS"))
+        self.discord = Discord(token, self.chats, self._discord_notes, self._save_discord, self.known_chats,
+                               self.zone, self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
 
     def _zone(self, setting, fallback):
         name = self.env.get(setting) or fallback
@@ -1336,15 +1338,16 @@ class Collector:
         with self.lock, closing(self._open()) as db:
             return self._note(db, "discord", {})
 
-    def _save_discord(self, rows, notes, names, newest=True, chats=()):
-        """`names` are (kind, id, name, server's id). With `newest` off they're from long ago."""
+    def _save_discord(self, rows, notes, names, newest=True, chats=(), only_known=False):
+        """`names` are (kind, id, name, server's id, another name). With `newest` off they're from long ago."""
         with self.lock, closing(self._open()) as db, db:
             for row in rows:
                 self._add(db, *row)
-            self._set_note(db, "discord", notes)
+            if notes is not None:
+                self._set_note(db, "discord", notes)
             register = standins.Register(self._note(db, "discord names"))
             for name in names:
-                if rows or register.has(*name[:2]):  # not everyone they could write to
+                if not only_known or register.has(*name[:2]):  # not everyone they could write to
                     register.give(*name, newest=newest)
             self._set_note(db, "discord names", register.known)
             if chats:  # {person's id: the direct chat with them}
@@ -1355,51 +1358,72 @@ class Collector:
                 first = self.local(min(row[2] for row in rows)).date() - timedelta(days=1)
                 self._redo(db, first, ("discord",))
 
-    def discord_chats(self):
+    def known_chats(self):
+        """({person's id: the direct chat with them}, the ids of the groups)"""
         with self.lock, closing(self._open()) as db:
-            return self._note(db, "discord chats", {})
+            ids = standins.Register(self._note(db, "discord names")).known["ids"]
+            groups = [key.partition(" ")[2] for key in ids if key.startswith("Group ")]
+            return self._note(db, "discord chats", {}), groups
 
     def conversation(self, day, name, after=0):
-        """What was said in one of a day's chats, fetched each time and never saved."""
+        """What was said in one of a day's chats. Discord is only asked about what hasn't been read yet."""
         start, end = self.day_start(day), self.day_start(day + timedelta(days=1))
         with self.lock, closing(self._open()) as db:
             register = standins.Register(self._note(db, "discord names"))
             places = Counter(tuple(json.loads(row[0])["to"]) for row in db.execute(
                 "SELECT data FROM events WHERE kind = 'discord message' AND start >= ? AND start < ?", (start, end)))
-            chats, me = self._note(db, "discord chats", {}), self._note(db, "discord", {}).get("me")
-            servers = {stand_in: key.partition(" ")[2] for key, stand_in in register.known["ids"].items()}
+            chats = self._note(db, "discord chats", {})
         same = [place for place, _ in places.most_common() if register.name(*place) == name]
         if not same:
             raise ValueError("There's no chat by that name on this day.")
-        kind, number = same[0]
-        chat = chats.get(number) if kind == "Friend" else number
-        if kind == "Server":
-            raise NotReady("Discord doesn't say which channel this was in")
-        problem = "Discord isn't connected"
-        if self.discord and me:
-            try:
-                if not chat:
-                    chat, found = self.discord.find_chat(number)
-                    self._save_discord([], self._discord_notes(), [], chats=found)
-                if chat:
-                    where = (servers.get(register.known["servers"].get(register.known["ids"][f"Channel {number}"])), number) \
-                        if kind == "Channel" else chat
-                    found, more = self.discord.conversation(kind, where, me, start, end, after)
-                    return {"messages": [{**m, "at": self.clock(m["at"])} for m in found], "more": more,
-                            "side": kind == "Channel"}
-                problem = "this chat is closed in Discord"
-            except Closed:
-                problem = "Discord won't show this chat"
-            except DiscordTrouble as error:
-                problem = str(error)
-            except Exception as error:  # only its kind, since the words could hold part of a message
-                problem = f"Discord's answer was odd ({type(error).__name__})"
-        # The data package has their own side, if it's been made readable from here.
-        package = Path(self.env.get("ABOLETH_PACKAGE") or "/import/package.zip")
-        own = discord_import.conversation(package, chat or number, start, end) if not after else []
-        if not own:
+        kind, number = to = same[0]
+        servers = {stand_in: key.partition(" ")[2] for key, stand_in in register.known["ids"].items()}
+        server = servers.get(register.known["servers"].get(register.known["ids"].get(f"Channel {number}")))
+        chat = {"Friend": chats.get(number), "Group": number, "Channel": server}.get(kind)
+        _, until, shut = self.chats.reading(chat or number)
+        problem, last, more = "", None, None
+        if chat and until < end and not shut:
+            problem, last = self._fetch_chat(to, (server, number) if kind == "Channel" else chat, start, end, after)
+        found = []
+        for message in self.chats.messages(start, end, to, after=after):
+            if last and message.id > last:
+                more = last
+                break
+            if len(found) == TALK:
+                more = found[-1].id
+                break
+            found.append(message)
+        more = more or last
+        if not found and problem:
             raise NotReady(problem)
-        return {"messages": [{**m, "at": self.clock(m["at"])} for m in own], "more": None, "side": True, "problem": problem}
+
+        def called(kind, number):
+            return "you" if number == self.chats.me else register.name(kind, number)
+
+        note = "Only your own messages are kept from servers." if kind in ("Channel", "Server") else \
+            "Discord doesn't show this chat any more, so this is only your side." if shut == LOST else ""
+        return {"messages": [{"at": self.clock(m.at), "who": "" if m.mine else register.name("Friend", m.by), "mine": m.mine,
+                              "text": readable(m.text, called), "files": m.files} for m in found],
+                "more": more, "note": note, "problem": problem}
+
+    def _fetch_chat(self, to, where, start, end, after):
+        """Get a part of a conversation that hasn't been read yet. Returns (what went wrong, the last id if there's more)."""
+        me = self.chats.me
+        if not self.discord or not me:
+            return "Discord isn't connected", None
+        try:
+            page, last = self.discord.conversation(to[0], where, me, start, end, after)
+            self._save_discord([], None, self.discord.said_by(page, me))
+            self.chats.add_page([(m, to) for m in page])
+            return "", last
+        except Closed:
+            return "Discord won't show this chat", None
+        except DiscordTrouble as error:
+            return str(error), None
+        except (OSError, sqlite3.Error) as error:
+            return f"aboleth couldn't save to the chats folder ({type(error).__name__})", None
+        except Exception as error:  # only its kind, since the words could hold part of a message
+            return f"Discord's answer was odd ({type(error).__name__})", None
 
     def _nextcloud(self):
         settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
@@ -2066,12 +2090,12 @@ class Collector:
             report["Monzo"] = "off: no MONZO_CLIENT_ID and MONZO_CLIENT_SECRET in .env"
         if self.discord:
             # Asks nothing of Discord. The server does that, once a night.
+            done, kept = self.chats.done, self.chats.count()
             with closing(self._open()) as db:
-                notes = self._note(db, "discord", {})
                 total = db.execute("SELECT count(*) FROM events WHERE kind = 'discord message'").fetchone()[0]
-            when = f"last read {self.local(notes['done']):%Y-%m-%d %H:%M}" if notes.get("done") \
+            when = f"last read {self.local(done):%Y-%m-%d %H:%M}" if done \
                 else "hasn't finished reading yet; `docker compose logs aboleth` says how it's going"
-            report["Discord"] = f"{when}, {total:,} messages so far"
+            report["Discord"] = f"{when}, {total:,} messages from you, {kept:,} kept from everyone"
         else:
             report["Discord"] = "off: no DISCORD_TOKEN in .env"
         nextcloud = self._nextcloud()

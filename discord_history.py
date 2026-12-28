@@ -1,8 +1,7 @@
 """Reads who someone wrote to on Discord, and when, with their own account's token.
 
-It only ever asks to read. Nothing here can send, react, join or mark anything as read. What anyone
-wrote is thrown away as soon as it arrives: only times, names and how many messages are kept. The one
-time it's passed on is when someone taps a chat on the Day tab, and then it goes to the page and nowhere else.
+It only ever asks to read. Nothing here can send, react, join or mark anything as read. What was written
+goes into the file that chats.py keeps, and the diary itself only gets times, names and how many messages.
 
 Discord's rules don't allow programs to use a person's account, so this goes slowly, says what it is,
 and stops as soon as Discord objects. https://docs.discord.com/developers has the details.
@@ -10,7 +9,7 @@ and stops as soon as Discord objects. https://docs.discord.com/developers has th
 
 import http.client
 import json
-import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -29,8 +28,9 @@ TAPPED = 3  # seconds that someone waiting at the page can be held up by other r
 UNFINISHED = 2 * 86400  # how long a call can go on before it's taken to have no end
 WRITTEN = (0, 19)  # messages and replies. The other types are notices, such as someone joining
 CALL = 3
-SPOKEN = (*WRITTEN, 20, 23)  # what to show of a conversation. The last two are bots answering
+SPOKEN = (*WRITTEN, 20, 23)  # what to keep of a conversation. The last two are bots answering
 DIRECT, GROUP = 1, 3
+SHUT, LOST = 1, 2  # a chat that isn't open any more: read to its end, or not shown by Discord
 EPOCH = 1420070400  # Discord's ids count milliseconds from the start of 2015
 CHECK_ACCOUNT, BLOCKED = 40002, 40333
 
@@ -90,18 +90,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
-def words(message):
-    """What a message says, as plain text with Discord's codes turned into names."""
-    text = str(message.get("content") or "")
-    for user in message.get("mentions") or []:
-        text = re.sub(rf"<@!?{re.escape(str(user['id']))}>", lambda _: f"@{person(user)}", text)
-    text = re.sub(r"<a?:(\w+):\d+>", r":\1:", text)
-    parts = [text, *(f"[sticker: {sticker.get('name', '')}]" for sticker in message.get("sticker_items") or [])]
-    for copy in message.get("message_snapshots") or []:
-        parts.append(f"[forwarded] {words(copy.get('message') or {})}".rstrip())
-    return "\n".join(part for part in parts if part.strip())
-
-
 def web(address):
     return str(address).startswith("https://")
 
@@ -111,14 +99,16 @@ class Discord:
 
     A row is (kind, id, start, end, data), where the kind is "discord message" or "discord call". A
     message's data is where it went, as [kind of place, id], and a call's is the ids of the others in it.
-    Names go to `save` separately, as (kind, id, name, server's id).
+    Names go to `save` separately, as (kind, id, name, server's id, another name). `chats` is where the
+    messages themselves go, along with how far each chat and server has been read. `known` gives the
+    chats there have been: {person's id: the direct chat with them} and the ids of the groups.
 
     `begin` is DISCORD_FROM: a date to start from, or "everything". Without it, nothing is read until a
     data package has been imported, which notes where it ends.
     """
 
-    def __init__(self, token, load, save, zone, done=lambda: None, begin=""):
-        self.token, self.begin = token, begin
+    def __init__(self, token, chats, load, save, known, zone, done=lambda: None, begin=""):
+        self.token, self.begin, self.chats, self.known = token, begin, chats, known
         self.load, self.save, self.zone, self.done = load, save, zone, done
         self.status = "working, starting"
         self.stop = threading.Event()
@@ -226,30 +216,44 @@ class Discord:
     def visit(self):
         """Read everything that's new, saving as it goes, so stopping halfway loses nothing."""
         notes = self.load()
-        if self.start_id(notes) is None:
+        start = self.start_id(notes)
+        if start is None:
             raise Waiting("waiting for your data package, or for DISCORD_FROM in .env. The README says more")
         me = self._account("/users/@me")["id"]
         if notes.get("me", me) != me:
             raise Stopped("DISCORD_TOKEN is for a different account than before")
-        notes = {"read": {}, "done": 0, **notes, "me": me}
-        start = self.start_id(notes)
+        self.chats.ready(me)
+        first = not self.chats.done
         chats = [c for c in self._account("/users/@me/channels") if c["type"] in (DIRECT, GROUP)]
         servers = self._account("/users/@me/guilds")
-        self.save([], notes, [name for chat in chats for name in self._names(chat)]
-                  + [("Server", server["id"], server["name"], None) for server in servers], chats=self._whose(chats))
+        self.save([], {**notes, "me": me}, [name for chat in chats for name in self._names(chat, me)]
+                  + [("Server", server["id"], server["name"]) for server in servers], chats=self._whose(chats), only_known=True)
+        shut = self._shut({chat["id"] for chat in chats})
+        # A data package has their own messages only, so chats are read from the start for the other side.
+        places = [*((self._chat, c, start if self.begin else 0) for c in chats), *((self._server, s, start) for s in servers),
+                  *((self._chat, c, start if self.begin else 0) for c in shut)]
         closed = 0
-        for n, (read, place) in enumerate([*((self._chat, c) for c in chats), *((self._server, s) for s in servers)]):
-            if not notes["done"]:
-                self.status = f"working, reading the history: {n} of {len(chats) + len(servers)} chats and servers so far"
+        for n, (read, place, begin) in enumerate(places):
+            if first:
+                self.status = f"working, reading the history: {n} of {len(places)} chats and servers so far"
             try:
-                read(me, place, notes, max(start, notes["read"].get(place["id"], 0)))
+                read(me, place, max(begin, self.chats.reading(place["id"])[0]))
             except Closed:
-                closed += 1
+                if place in shut:  # no use asking again
+                    self.chats.add([], place["id"], shut=LOST)
+                else:
+                    closed += 1
         if closed and closed == len(chats) + len(servers):
             raise Trouble("it wouldn't show any chats or servers")
-        notes["done"] = time.time()
-        self.save([], notes, [])
+        self.chats.finished(time.time())
         return f"working, {len(chats)} chats and {len(servers)} servers" + (f", {closed} couldn't be read" if closed else "")
+
+    def _shut(self, seen):
+        """Chats that aren't in the list any more. Each is read to its end once, if Discord still shows it."""
+        direct, groups = self.known()
+        chats = [{"id": chat, "type": DIRECT, "recipients": [{"id": user}], "shut": True} for user, chat in direct.items()]
+        chats += [{"id": chat, "type": GROUP, "shut": True} for chat in groups]
+        return [chat for chat in chats if chat["id"] not in seen and not self.chats.reading(chat["id"])[2]]
 
     @staticmethod
     def _whose(chats):
@@ -257,11 +261,6 @@ class Discord:
         return {c["recipients"][0]["id"]: c["id"] for c in chats if c["type"] == DIRECT and c.get("recipients")}
 
     # one conversation, for someone who tapped on it
-
-    def find_chat(self, user):
-        """The direct chat with someone, if it's open, and all the others while at it."""
-        chats = self._whose(self.get("/users/@me/channels", tapped=True))
-        return chats.get(user), chats
 
     def conversation(self, kind, number, me, start, end, after=0):
         """(one page of messages, the id to go on from or None). In a server it's only their own."""
@@ -277,31 +276,31 @@ class Discord:
             whole = len(page) < 100
         page = sorted(page, key=lambda m: int(m["id"]))
         inside = [m for m in page if after < int(m["id"]) and sent(m["id"]) < end]
-        found = []
-        for m in inside:
-            files = [{"name": " ".join(str(f.get("filename") or "file").split()), "url": f["url"]}
-                     for f in m.get("attachments") or [] if web(f.get("url"))]
-            text = words(m) if m["type"] in SPOKEN else "[call]" if m["type"] == CALL else ""
-            if text or files:
-                found.append({"at": sent(m["id"]), "who": person(m["author"]), "mine": m["author"]["id"] == me,
-                              "text": text, "files": files})
-        return found, None if whole or len(inside) < len(page) or not inside else inside[-1]["id"]
+        return inside, None if whole or len(inside) < len(page) or not inside else int(inside[-1]["id"])
 
     @staticmethod
-    def _names(chat):
-        people = [("Friend", user["id"], person(user), None) for user in chat.get("recipients") or []]
-        return people + ([("Group", chat["id"], chat_name(chat), None)] if chat["type"] == GROUP else [])
+    def people(users, me):
+        """Names for everyone but them. A chat that isn't in the list any more has no name to go by."""
+        return [("Friend", user["id"], person(user), None, user.get("username")) for user in users
+                if user["id"] != me and (user.get("username") or user.get("global_name"))]
 
-    def _chat(self, me, chat, notes, after):
-        """Direct messages and calls. The other people's messages come too, and are dropped here."""
-        if int(chat.get("last_message_id") or 0) <= after:
+    def _names(self, chat, me):
+        named = chat["type"] == GROUP and not chat.get("shut")
+        return self.people(chat.get("recipients") or [], me) + ([("Group", chat["id"], chat_name(chat))] if named else [])
+
+    def _chat(self, me, chat, after):
+        """Direct messages and calls, from everyone in the chat."""
+        shut = SHUT if chat.get("shut") else 0
+        if not shut and int(chat.get("last_message_id") or 0) <= after:
+            self.chats.add([], chat["id"], until=time.time())
             return
         going, people = None, chat.get("recipients") or []
         to = ["Group", chat["id"]] if chat["type"] == GROUP or not people else ["Friend", people[0]["id"]]
         while True:
-            page = self.get(f"/channels/{chat['id']}/messages", limit=100, after=after)
+            asked = time.time()
+            page = sorted(self.get(f"/channels/{chat['id']}/messages", limit=100, after=after), key=lambda m: int(m["id"]))
             rows = []
-            for message in sorted(page, key=lambda m: int(m["id"])):
+            for message in page:
                 began = sent(message["id"])
                 if message["type"] == CALL:
                     call = message.get("call") or {}
@@ -318,24 +317,31 @@ class Discord:
                 elif message["type"] in WRITTEN and message["author"]["id"] == me:
                     rows.append(("discord message", message["id"], began, began, {"to": to}))
             after = max([after, *(int(m["id"]) for m in page)])
-            notes["read"][chat["id"]] = after if going is None else going
-            used = {tuple(data["to"]) for *_, data in rows if "to" in data}
-            used |= {("Friend", user) for *_, data in rows for user in data.get("with", ())}
-            self.save(rows, notes, [name for name in self._names(chat) if name[:2] in used])
-            if len(page) < 100:
+            if page:
+                self.save(rows, None, self._names(chat, me) + self.said_by(page, me))
+            last = len(page) < 100
+            self.chats.add_page([(m, to) for m in page], chat["id"], after if going is None else going,
+                           asked if last else None, shut if last else 0)
+            if last:
                 return
 
-    def _server(self, me, server, notes, newest):
+    def said_by(self, page, me):
+        """Names for whoever wrote or was mentioned in some messages."""
+        return self.people([user for m in page for user in (m["author"], *(m.get("mentions") or []))], me)
+
+    def _server(self, me, server, newest):
         """What this person wrote in a server. Searching for it leaves everyone else's messages alone."""
         path = f"/guilds/{server['id']}"
         after = id_at(sent(newest) - AGAIN) if newest else 0
         names = None
         while True:
+            asked = time.time()
             reply = self.get(f"{path}/messages/search", author_id=me, sort_by="timestamp", sort_order="asc",
                              include_nsfw="true", limit=25, min_id=after)
             found = {m["id"]: m for hit in reply["messages"] for m in hit
                      if m["author"]["id"] == me and int(m["id"]) > after}
             if not found:
+                self.chats.add([], server["id"], until=asked)
                 return
             if names is None:
                 try:
@@ -343,30 +349,31 @@ class Discord:
                 except Closed:
                     names = {}
             names.update({t["id"]: t["name"] for t in reply.get("threads") or []})
-            rows, used = [], {}
+            rows, kept, used = [], [], {}
             for message in found.values():
+                began, channel = sent(message["id"]), message["channel_id"]
+                if channel in names:
+                    used[channel] = "Channel", channel, names[channel], server["id"]
+                to = ["Channel", channel] if channel in names else ["Server", server["id"]]
+                kept.append((message, to))
                 if message["type"] in WRITTEN:
-                    began, channel = sent(message["id"]), message["channel_id"]
-                    if channel in names:
-                        used[channel] = "Channel", channel, names[channel], server["id"]
-                    to = ["Channel", channel] if channel in names else ["Server", server["id"]]
                     rows.append(("discord message", message["id"], began, began, {"to": to}))
             after = max(map(int, found))
-            notes["read"][server["id"]] = max(newest, after)
-            self.save(rows, notes, [("Server", server["id"], server["name"], None), *used.values()])
-            if reply.get("total_results", 0) <= len(found):
+            last = reply.get("total_results", 0) <= len(found)
+            self.save(rows, None, [("Server", server["id"], server["name"]), *used.values(), *self.said_by(found.values(), me)])
+            self.chats.add_page(kept, server["id"], after, asked if last else None)
+            if last:
                 return
 
     # running
 
     def due(self, now):
         """The first time, and then once a night."""
-        done = self.load().get("done", 0)
         local = datetime.fromtimestamp(now, self.zone)
         tonight = local.replace(hour=NIGHT, minute=0, second=0, microsecond=0)
         if local < tonight:
             tonight -= timedelta(days=1)
-        return done < tonight.timestamp()
+        return self.chats.done < tonight.timestamp()
 
     def forever(self):
         while not self.stop.is_set():
@@ -384,6 +391,8 @@ class Discord:
                 return
             except Trouble as error:
                 self.status, wait = f"not working: {error}", error.wait
+            except (OSError, sqlite3.Error) as error:
+                self.status, wait = f"not working: couldn't save to the chats folder ({type(error).__name__})", HOUR
             except Exception as error:  # only its kind, since the words could hold part of a message
                 self.status, wait = f"not working: {type(error).__name__}", HOUR
             self.stop.wait(wait)

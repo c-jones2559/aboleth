@@ -23,9 +23,6 @@ services:
       # The file only exists once the Playback Reporting plugin is installed in Jellyfin.
       # - /CHANGE/ME:/sources/jellyfin:ro
 
-      # DISCORD: your data package, for your own side of chats that Discord won't show any more.
-      # - ./import/package.zip:/import/package.zip:ro
-
     environment:
       # Your timezone, for working out which day something belongs to.
       ABOLETH_TZ: "Europe/London"
