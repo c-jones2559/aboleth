@@ -57,7 +57,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/map.js", "/swipe.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
