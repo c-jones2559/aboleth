@@ -58,7 +58,7 @@ then sleep, weather, calendar, places, spending, music, films, games and anythin
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
 hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
 bubbles, bigger for more days, and greener or redder when those days were rated above or below the
-average. They stay grey with fewer than three rated days. Weeks start on Monday. It's worked out from
+average. They stay grey with fewer than three rated days. Tap a day in the month or year to open it. Weeks start on Monday. It's worked out from
 the files each time, so days you fill in later count. "Out of" counts start from your first entry, and
 leave out today until you've written something.
 
@@ -68,7 +68,7 @@ good or bad year doesn't make everything in it look good or bad. Something needs
 only links that stand out from luck are shown, allowing for how many were tried. They are patterns, not
 causes. The sums are in `trends.py`.
 
-Groups are three or more things that turn up on the same days. Two people who only meet through a
+Groups are three to eight things that turn up on the same days, shown as big as they hold together. Two people who only meet through a
 third thing don't count: each two have to go together even with the third allowed for, or all of them
 have to be there on at least half the days any of them is. They need 15 days all together, and nearly
 identical groups are shown once.

@@ -22,8 +22,8 @@ MOST_ROWS = 12
 MOST_PAIRS = 12
 PAIRS_EACH = 3  # so that one group of friends doesn't fill the whole list
 MOST_GROUPS = 8
-BIGGEST_GROUP = 6
-MOST_TRIOS = 2000  # how many to test, likeliest first, so a crowded diary doesn't take many seconds
+BIGGEST_GROUP = 8
+MOST_TRIOS = 1000  # how many to test, likeliest first, so a crowded diary doesn't take many seconds
 LINKED = 1.3  # how many times more often than by luck counts as turning up together
 
 SKIES = ("clear", "cloudy", "drizzle", "rain", "snow")
@@ -126,9 +126,13 @@ class Togetherness:
     def compare(self, a, b):
         """`a` and `b` are (bits, bits counted by block)."""
         shared = (a[0] & b[0]).bit_count()
-        expected = sum(x * y / n for x, y, n in zip(a[1], b[1], self.sizes))
-        spread = sum(x * y * (n - x) * (n - y) / (n * n * (n - 1))
-                     for x, y, n in zip(a[1], b[1], self.sizes) if n > 1)
+        expected = spread = 0
+        for x, y, n in zip(a[1], b[1], self.sizes):
+            if x and y:
+                likely = x * y / n
+                expected += likely
+                if n > 1:
+                    spread += likely * (n - x) * (n - y) / (n * (n - 1))
         if not spread or max(shared, expected) < FEWEST:
             return None
         return {"days": shared, "times": shared / expected, "chance": chance((shared - expected) / math.sqrt(spread))}
@@ -199,53 +203,77 @@ class Groups:
         """How surprising it is, so that a big group on many days comes before a rare one."""
         return days * math.log(days / self.by_luck(group))
 
-    def trios(self, pairs):
+    def trio_chance(self, trio):
+        """How likely luck is to explain a trio, going by the weakest link in it."""
+        a, b, c = trio
+        if self.rarely_apart(trio):
+            return max(self.odds[frozenset(two)] for two in combinations(trio, 2))
+        worst = 0
+        for x, y, z in ((a, b, c), (a, c, b), (b, c, a)):
+            worst = max(worst, self.linked_beyond(x, y, z))
+            if worst > LUCK:  # it can't be kept now, and this is the slow part
+                break
+        return worst
+
+    def trios(self):
+        """{trio: whether luck doesn't explain it}, for the likeliest ones."""
         order = {tick: i for i, tick in enumerate(self.masks)}
-        friends, odds = {}, {}
-        for row in pairs:
-            if row["times"] > 1:  # all_at_once() asks for more, but of the three together
-                a, b = sorted((row["a"], row["b"]), key=order.get)
-                friends.setdefault(a, set()).add(b)
-                odds[a, b] = row["chance"]
-        likely = [trio for trio in ((a, b, c) for a, b in odds for c in friends[a] & friends.get(b, set()))
-                  if self.all_at_once(trio)]
+        likely = []
+        for a in self.masks:
+            later = [tick for tick in self.friends.get(a, ()) if order[tick] > order[a]]
+            for b, c in combinations(sorted(later, key=order.get), 2):
+                if c in self.friends[b] and self.all_at_once((a, b, c)):
+                    likely.append((a, b, c))
         if len(likely) > MOST_TRIOS:
             likely = sorted(likely, key=lambda trio: self.strength(trio, self.days(trio).bit_count()))[-MOST_TRIOS:]
-        rows = []
-        for a, b, c in likely:
-            if self.rarely_apart((a, b, c)):
-                worst = max(odds[a, b], odds[a, c], odds[b, c])
-            else:
-                worst = 0
-                for x, y, z in ((a, b, c), (a, c, b), (b, c, a)):
-                    worst = max(worst, self.linked_beyond(x, y, z))
-                    if worst > LUCK:  # it can't be kept now, and this is the slow part
-                        break
-            rows.append({"group": (a, b, c), "chance": worst})
-        return [row["group"] for row in stand_out(rows)]
+        rows = [{"group": trio, "chance": self.trio_chance(trio)} for trio in likely]
+        kept = stand_out(rows)
+        self.cutoff = kept[-1]["chance"] if kept else 0
+        kept = {frozenset(row["group"]) for row in kept}
+        return {group: group in kept for group in (frozenset(row["group"]) for row in rows)}
+
+    def is_trio(self, trio):
+        if trio not in self.known:  # it wasn't among the likeliest
+            members = sorted(trio)
+            self.known[trio] = self.all_at_once(members) and self.trio_chance(members) <= self.cutoff
+        return self.known[trio]
+
+    def grow(self, group):
+        """The group with one more in it, or None if nobody else belongs.
+
+        Whoever joins has to be linked to everyone there, and make a trio with at least half of
+        the twos, so a thing that others only meet through stays out. They have to be there more
+        than usual when the rest are, on at least a third of those days."""
+        days = self.days(group)
+        least = max(FEWEST, days.bit_count() / 3)
+        sizes = {tick: (days & self.masks[tick]).bit_count() for tick in set.intersection(*(self.friends[t] for t in group))}
+        twos = [frozenset(two) for two in combinations(group, 2)]
+        for tick in sorted((t for t in sizes if sizes[t] >= least), key=lambda t: (-sizes[t], t)):
+            if 2 * sum(self.is_trio(two | {tick}) for two in twos) < len(twos):
+                continue
+            result = self.together.compare((days, self.together.split(days)), (self.masks[tick], self.splits[tick]))
+            if result and result["times"] >= LINKED and result["chance"] <= LUCK / len(sizes):
+                return group | {tick}
+        return None
 
     def find(self, pairs):
         """All the groups, strongest first. Some are nearly the same as others."""
-        trios = self.trios(pairs)
-        known = {frozenset(trio) for trio in trios}
-        beside = {}
-        for trio in known:
-            for tick in trio:
-                beside.setdefault(trio - {tick}, set()).add(tick)
-        found = set()
-        for trio in known:
-            group = trio
-            while len(group) < BIGGEST_GROUP:
-                # Someone can join if they make a trio with every two already in it, and the
-                # whole group is still together on at least half the days it was without them.
-                welcome = set.intersection(*(beside[frozenset(two)] for two in combinations(group, 2)))
-                days = self.days(group)
-                sizes = {tick: (days & self.masks[tick]).bit_count() for tick in welcome}
-                best = max(sizes, key=lambda tick: (sizes[tick], tick), default=None)
-                if best is None or sizes[best] < max(FEWEST, days.bit_count() / 2):
-                    break
-                group = group | {best}
-            found.add(group)
+        self.friends, self.odds = {}, {}
+        for row in pairs:
+            if row["times"] > 1:  # all_at_once() asks for more, but of the three together
+                self.friends.setdefault(row["a"], set()).add(row["b"])
+                self.friends.setdefault(row["b"], set()).add(row["a"])
+                self.odds[frozenset((row["a"], row["b"]))] = row["chance"]
+        self.known = self.trios()
+        grown, found = {}, set()  # different trios soon grow into the same group
+        for group in [trio for trio, holds in self.known.items() if holds]:
+            while group:
+                if group not in grown:
+                    grown[group] = self.grow(group) if len(group) < BIGGEST_GROUP else None
+                last, group = group, grown[group]
+            found.add(last)
+        # Part of a bigger group isn't shown by itself.
+        found = {group for group in found if not any(group < other for other in found)}
         rows = []
         for group in found:
             members = sorted(group, key=lambda tick: (-self.masks[tick].bit_count(), tick))

@@ -552,6 +552,20 @@ class TrendsTest(unittest.TestCase):
         self.assertEqual(len(self.trends(day, thing="tea")["groups"]), 1)
         self.assertEqual(self.trends(day, thing="thing 1")["groups"], [])
 
+    def test_a_big_group_is_shown_whole(self):
+        gang = [f"thing {i}" for i in range(8)]
+
+        def day(chance, n):
+            rating, _, weather = self.noise(chance, n)
+            ticks = {f"thing {i}" for i in range(8, 40) if chance.random() < 0.2}
+            ticks |= {name for name in gang if chance.random() < 0.05}
+            if chance.random() < 0.2:
+                ticks |= {name for name in gang if chance.random() < 0.85}
+            return rating, ticks, weather
+        for seed in range(3):
+            found = self.trends(day, seed=seed)["groups"]
+            self.assertEqual([{name for _, name in row["group"]} for row in found], [set(gang)])
+
     def test_things_linked_through_another_are_not_a_group(self):
         def day(chance, n):
             rating, ticks, weather = self.noise(chance, n)
