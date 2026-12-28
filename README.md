@@ -268,6 +268,17 @@ night and carries on from there. Each run ends by printing how much it used.
   the five chats you wrote most in, once that day has been read from Discord. If that comes later, the summary is
   written again. Days over a week old don't get this. `--no-chats` turns it off.
 
+If older weather or places are put right after a day's summary was written, the summary can end up not
+matching them. Nothing is done about that until you ask:
+
+    python3 summarise.py --mismatches         # counts them and guesses how much of your plan they'd use
+    python3 summarise.py --mismatches start   # has the nightly run rewrite them
+    python3 summarise.py --mismatches stop    # leaves the rest as they are
+
+Only days whose weather or places really changed count, not ones a degree or two or a few minutes out. Summaries
+you changed and days Claude declined are left alone. They share the nightly number of old days, and
+a week, month or year is rewritten once all its days are done.
+
 Days and weeks are written by Sonnet, and months and years by Opus. `--model` and `--long-model` change
 that. To use something other than Claude Code, replace `ask_claude`, the one
 function that knows about it.

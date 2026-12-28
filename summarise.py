@@ -25,7 +25,7 @@ from settings import Settings, for_claude
 from stats import Stats, period
 from standins import RULE, StandIns
 from status import Status
-from store import GOALS, Diary, dump_scalar, settler, split_document, summary_key
+from store import GOALS, Diary, dump_scalar, load_scalar, read_summary, settler, split_document, summary_key
 from timeline import Timeline
 
 RECENT = 7  # days in which late data, such as sleep, gets a summary rewritten. After that only the entry does
@@ -38,6 +38,8 @@ CHAT_LETTERS = 6000  # of a day's Discord chats that are sent, about 1,500 token
 MESSAGE_LETTERS = 200  # of any one message
 MOST_CHATS = 5  # the ones they wrote most in
 TRIES = 3  # how many nights something that goes wrong is tried
+CLOSE = 2  # degrees that a day's weather can move by before its summary counts as out of date
+MEASURED = {"five_hour": 20 / 240, "seven_day": 3 / 240}  # per cent of a Pro plan for each summary, from the first 240
 NIGHTS = 30  # how many runs the Settings page can look back on
 PATIENCE = 300  # seconds to wait for one summary
 
@@ -310,6 +312,14 @@ def collected(diary, stats, day, only=None, without=()):
     return "\n\n".join(parts)
 
 
+def differs(before, now):
+    """Whether the weather or places changed enough that a summary could now be wrong: not by a degree, or a short walk."""
+    if before is None or now is None:
+        return before is not now
+    return before[0] != now[0] or any(
+        a is not b and (a is None or b is None or abs(a - b) > max(CLOSE, abs(a) / 10)) for a, b in zip(before[1:], now[1:]))
+
+
 class Summariser:
     def __init__(self, diary, ask=ask_claude, model="sonnet", long_model="opus", say=print, chats=None, calendar=None):
         """`chats` is what was said on Discord, if it's to be used, and `calendar` knows when a day began."""
@@ -557,8 +567,10 @@ class Summariser:
         wrote, everything = self._source(span, day)
         if wrote != note["wrote"]:
             return True
-        if span != "day" or (today - day).days > RECENT:
+        if span != "day":
             return False
+        if (today - day).days > RECENT:
+            return "mismatches" in self.notes and bool(self.changed(day, today))
         # Chats that hadn't all been read when it was written get it written once more.
         return everything != note["everything"] or (note.get("chats") is False and self._chats_ready(day, today))
 
@@ -566,18 +578,129 @@ class Summariser:
         """Whether a week, month or year is over and everything it's written from is done."""
         if period(span, day)[1] >= today:
             return False
-        return not any(self.needs(BELOW[span], start, today) for start, _ in self._parts(span, day))
+        below = BELOW[span]
+        return not any(self.needs(below, start, today) or (below != "day" and not self.settled(below, start, today))
+                       for start, _ in self._parts(span, day))
+
+    # weather and places that were put right after the summary was written
+
+    def _seen(self, day):
+        """What a summary could say about the day's weather and places, to compare with later."""
+        def read(name):
+            try:
+                fields, body = split_document((self.diary.folder(day) / f"{name}.md").read_text(
+                    encoding="utf-8", errors="replace"))
+            except FileNotFoundError:
+                return None, ""
+            return {key: load_scalar(raw[0].split(":", 1)[1]) for key, raw in fields.items() if key}, body
+
+        def number(value):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        weather, _ = read("weather")
+        places, visits = read("places")
+        names = {re.sub(r"^- \S+ to \S+ | \([^()]*\)$", "", line) for line in visits.splitlines()}
+        return {"weather": weather and [weather.get("weather", ""), number(weather.get("high_c")), number(weather.get("low_c"))],
+                "places": places and [fingerprint(*sorted(names)), number(places.get("distance_km"))]}
+
+    def changed(self, day, today):
+        """Which of "weather" and "places" really changed since an old day's summary was written.
+
+        It's none for a summary that's to be left alone: one changed by hand, declined, or that keeps going wrong."""
+        note, text = self.notes.get(summary_key("day", day), {}), self._current("day", day)
+        if (text is None or (today - day).days <= RECENT or note.get("declined") or note.get("tries", 0) >= TRIES
+                or fingerprint(text) != note.get("file")):
+            return []
+        if "seen" in note:
+            now = self._seen(day)
+            return [name for name, before in note["seen"].items() if differs(before, now[name])]
+        if self._source("day", day)[1] == note["everything"]:
+            return []
+        # Written before that was noted. The collector only touches a file when what's in it changes.
+        try:
+            written = datetime.strptime(str(read_summary(text)["written"]), "%Y-%m-%d %H:%M").timestamp()
+        except ValueError:
+            return []
+        files = {name: self.diary.folder(day) / f"{name}.md" for name in ("weather", "places")}
+        return [name for name, path in files.items() if path.is_file() and path.stat().st_mtime > written]
+
+    def note_seen(self):
+        """Note what older summaries saw, while what they were written from is still there to look at."""
+        found = False
+        for day in self.entries:
+            note = self.notes.get(summary_key("day", day), {})
+            if note.get("file") and "seen" not in note and self._source("day", day)[1] == note["everything"]:
+                note["seen"] = self._seen(day)
+                found = True
+        if found:
+            self._save()
+
+    def mismatches(self, today, old=None):
+        """What `--mismatches` prints: how many summaries are out of date, and roughly what putting them right uses."""
+        days = {day: names for day in self.entries if (names := self.changed(day, today))}
+        if not days:
+            return "No summaries have weather or places that changed since."
+        longer = {span: {period(span, day)[0] for day in days} for span in SPANS[1:]}
+        longer = {span: [first for first in firsts if self._ours(span, first)] for span, firsts in longer.items()}
+        for_each = Counter(name for names in days.values() for name in names)
+        total = len(days) + sum(map(len, longer.values()))
+        plan = self._plan_each()
+        lines = [f"Days whose weather or places changed since their summary was written: {len(days):,} "
+                 f"(weather on {for_each['weather']:,}, places on {for_each['places']:,}).",
+                 "Rewriting them also rewrites up to " + ", ".join(
+                     f"{len(found):,} {span}{'' if len(found) == 1 else 's'}" for span, found in longer.items()) + ".",
+                 f"That's about {total:,} summaries, and roughly {said(total * plan['seven_day'], 0)}% of a weekly limit in all."]
+        waiting = sum(self._current("day", day) is None and self.needs("day", day, today)
+                      for day in self.entries if (today - day).days > RECENT)
+        if waiting:
+            lines.append(f"Old days with no summary yet, which share the same number a night: {waiting:,}.")
+        if old:
+            nights = -(-(len(days) + waiting) // old)
+            lines.append(f"At {old} old days a night, it takes about {nights} night{'' if nights == 1 else 's'}, each using "
+                         f"roughly {said(min(old, len(days)) * plan['five_hour'], 0)}% of a five-hour limit, plus the longer ones.")
+        else:
+            lines.append("No old days are being done at night, so set a number on the Settings page or with --old first.")
+        return "\n".join(lines)
+
+    def _ours(self, span, day):
+        """Whether there's a summary that hasn't been changed by hand or declined."""
+        note, text = self.notes.get(summary_key(span, day), {}), self._current(span, day)
+        return text is not None and not note.get("declined") and fingerprint(text) == note.get("file")
+
+    def _runs(self):
+        try:
+            found = json.loads((self.diary.root / ".aboleth" / "summary_runs.json").read_text(encoding="utf-8"))
+            return found if isinstance(found["runs"], list) else {"runs": []}
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            return {"runs": []}
+
+    def _plan_each(self):
+        """{limit: per cent of it that one summary uses}, from past nights if they were measured."""
+        each = {}
+        for name, usual in MEASURED.items():
+            runs = [run for run in self._runs()["runs"] if run["written"] and name in run["used"]]
+            written = sum(run["written"] for run in runs)
+            # The percentages are whole numbers, so a few summaries say nothing.
+            each[name] = sum(run["used"][name] for run in runs) / written if written >= 100 else usual
+        return each
 
     # doing it
 
     def _note(self, key, **changes):
         self.notes[key] = {**self.notes.get(key, {}), **changes}
+        self._save()
+
+    def _save(self):
         self.diary._write(self.notes_path, json.dumps(self.notes, indent=0) + "\n")
 
     def write(self, span, day, today):
         """Write one summary. Returns whether it worked."""
         key = summary_key(span, day)
         wrote, everything = self._source(span, day)
+        seen = {"seen": self._seen(day)} if span == "day" else {}
         before = self._current(span, day)
         material = self.day_material(day, today) if span == "day" else self.period_material(span, day, today)
         what, chats = ASKS[span][0], ""
@@ -594,7 +717,7 @@ class Summariser:
             note = self.notes.get(key, {})
             if before is not None and note.get("wrote") == wrote and not note.get("declined"):
                 self.say(f"{key}: Claude declined to write it again, so the one there stays")
-                self._note(key, everything=everything, chats=with_chats)
+                self._note(key, everything=everything, chats=with_chats, **seen)
                 return True
             declined = True
             page = write_page({"declined": "Claude", "written": written}, ["Claude declined to summarise this."], [])
@@ -620,7 +743,7 @@ class Summariser:
             return True
         self.diary._write(self.diary.summary_path(span, day), page)
         self._note(key, wrote=wrote, everything=everything, file=fingerprint(page), declined=declined, tries=0,
-                   names=names, chats=with_chats)
+                   names=names, chats=with_chats, **seen)
         return True
 
     def _page(self, span, day, answer, model, written, material, show=str):
@@ -667,6 +790,7 @@ class Summariser:
             raise
 
     def _night(self, today, old, tonight):
+        self.note_seen()
         days = [day for day in self.entries if day < today]
         recent = [day for day in days if (today - day).days <= RECENT]
         self._all((("day", day) for day in recent), today)
@@ -680,15 +804,16 @@ class Summariser:
                 done += 1
                 self.notes["old days"] = {tonight: done}
                 self._note("old days")
+        if "mismatches" in self.notes and not any(self.changed(day, today) for day in self.entries):
+            del self.notes["mismatches"]
+            self._save()
+            self.say("every day's summary matches its weather and places again")
         self.periods(today)
 
     def record(self, old, before, after, limited):
         """Leave word of a night's run for the Settings page. `before` and `after` are from plan_used()."""
         path = self.diary.root / ".aboleth" / "summary_runs.json"
-        try:
-            runs = json.loads(path.read_text(encoding="utf-8"))["runs"]
-        except (FileNotFoundError, ValueError, KeyError, TypeError):
-            runs = []
+        runs = self._runs()["runs"]
         now = f"{datetime.now():%Y-%m-%d %H:%M}"
         if self.count or limited:
             # A limit that starts again during the run ends up lower than it was.
@@ -735,6 +860,9 @@ def main():
     only.add_argument("--show", type=date.fromisoformat, metavar="DAY", help="print what would be sent for a day, and stop")
     only.add_argument("--days", type=date.fromisoformat, nargs="+", metavar="DAY", help="only write these days")
     only.add_argument("--sample", type=int, metavar="N", help="only write this many days, picked to differ")
+    only.add_argument("--mismatches", nargs="?", const="count", choices=("count", "start", "stop"),
+                      help="count the old summaries whose weather or places changed since, sending nothing. "
+                           "`start` has the nightly run rewrite them, and `stop` ends that")
     parser.add_argument("--no-chats", action="store_true", help="leave out what was said on Discord")
     wanted = parser.parse_args()
 
@@ -789,13 +917,28 @@ def main():
 
         limited = False
         summariser = Summariser(diary, ask, model=wanted.model, long_model=wanted.long_model, say=say, **discord)
+        old = wanted.old if chosen["old"] is None else chosen["old"]
+        if wanted.mismatches:
+            summariser.note_seen()
+            if wanted.mismatches == "stop":
+                summariser.notes.pop("mismatches", None)
+                summariser._save()
+                print("Stopped. What's been rewritten stays.")
+                return
+            # Without --old here, what the last night used is the best guess.
+            print(summariser.mismatches(today, old or (chosen["old"] is None and summariser._runs().get("old"))))
+            if wanted.mismatches == "start" and any(summariser.changed(day, today) for day in summariser.entries):
+                summariser._note("mismatches", started=f"{date.today()}")
+                print("Started. The nightly run rewrites them from now on, newest first, and stops when they're done.")
+            elif "mismatches" in summariser.notes:
+                print("The nightly run is rewriting them.")
+            return
         try:
             if wanted.days or wanted.sample:
                 days = wanted.days or summariser.sample(wanted.sample, today)
                 summariser._all([("day", day) for day in days if day in summariser.entries and day < today], today)
             else:
                 before = plan_used()
-                old = wanted.old if chosen["old"] is None else chosen["old"]
                 try:
                     summariser.night(today, old)
                 except Limit:
