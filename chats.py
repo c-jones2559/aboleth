@@ -102,6 +102,10 @@ class Chats:
         with closing(self._write()) as db, db:
             db.execute("INSERT OR REPLACE INTO notes VALUES ('done', ?)", (json.dumps(moment),))
 
+    def set_pause(self, until, pace):
+        with closing(self._write()) as db, db:
+            db.execute("INSERT OR REPLACE INTO notes VALUES ('pause', ?)", (json.dumps([until, pace]),))
+
     # reading, which never makes the file
 
     def _rows(self, sql, values=(), words=()):
@@ -130,6 +134,10 @@ class Chats:
     def done(self):
         """When everything was last read to the end."""
         return self._note("done", 0)
+
+    def pause(self):
+        """(when Discord can be asked again, how many seconds to leave between requests)"""
+        return self._note("pause", [0, 0])
 
     def reading(self, place):
         """(the newest id read, the time up to which it's complete, whether it's shut) for a chat or server."""

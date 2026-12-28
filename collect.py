@@ -2336,6 +2336,11 @@ class Collector:
                 total = db.execute("SELECT count(*) FROM events WHERE kind = 'discord message'").fetchone()[0]
             when = f"last read {self.local(done):%Y-%m-%d %H:%M}" if done \
                 else "hasn't finished reading yet; `docker compose logs aboleth` says how it's going"
+            until, pace = self.chats.pause()
+            if until > time.time():
+                when += f", paused until {self.local(until):%H:%M} because Discord asked to slow down"
+            if pace > 2:
+                when += f", {pace:.1f} seconds between requests"
             report["Discord"] = f"{when}, {total:,} messages from you, {kept:,} kept from everyone"
         else:
             report["Discord"] = "off: no DISCORD_TOKEN in .env"

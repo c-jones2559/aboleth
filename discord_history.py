@@ -18,9 +18,11 @@ import urllib.request
 from datetime import datetime, timedelta
 
 API = "https://discord.com/api/v10"
-PACE = 2  # seconds between requests
+PACE = 2  # seconds between requests, at the very least
+SHARE = 0.75  # how much of the speed Discord allows to use
+SLOWEST = 60  # the longest it gets between requests from being told to slow down
 PATIENCE = 600  # longest wait Discord can ask for before it's left until later
-TRIES = 5  # how often to ask again for the same thing when told to wait
+TRIES = 3  # how often to ask for the same thing when told to wait
 HOUR = 3600
 NIGHT = 4  # the hour to look for new messages
 AGAIN = 86400  # how much of a server to look at again, because its search can lag behind
@@ -46,7 +48,7 @@ class Later(Trouble):
 
     def __init__(self, text, wait):
         super().__init__(text)
-        self.wait = max(HOUR, wait)
+        self.wait = max(60, wait)
 
 
 class Stopped(Trouble):
@@ -113,7 +115,10 @@ class Discord:
         self.status = "working, starting"
         self.stop = threading.Event()
         self.turn = threading.Lock()  # one request at a time, whoever it's for
-        self.quiet = 0  # when Discord said it can be asked again
+        self.quiet = None  # when Discord said it can be asked again. That and the next are kept on disk
+        self.pace = PACE  # seconds between requests, which grows each time Discord says it's too fast
+        self.allowed = PACE  # the same, from the limits Discord gives with its answers
+        self.windows = {}  # {one of Discord's limits: the seconds it's counted over}
         self.objected = ""  # what Discord said when it refused, after which nothing more is asked
 
     # asking
@@ -131,7 +136,7 @@ class Discord:
 
     def get(self, path, tapped=False, **params):
         """`tapped` is for someone waiting at the page. It gives up sooner, but goes no faster."""
-        if not self.turn.acquire(timeout=TAPPED if tapped else -1):
+        if not self.turn.acquire(timeout=TAPPED + min(self.pace, 10) if tapped else -1):
             raise Trouble("aboleth is in the middle of reading Discord. Try again in a minute")
         try:
             if self.objected:
@@ -148,10 +153,15 @@ class Discord:
 
     def _ask(self, path, params, tapped):
         for _ in range(TRIES):
-            left = self.quiet - time.time()
+            left = self.paused()
+            if tapped and max(self.pace, self.allowed) > 10:
+                raise Trouble("aboleth is going slowly because Discord asked it to. Try again later")
             if tapped and left > TAPPED:
-                raise Trouble("Discord asked to slow down. Try again in a minute")
-            self.stop.wait(max(PACE, left))
+                raise Trouble("Discord asked to slow down. Try again in a minute" if left < 60 else
+                              f"Discord asked to slow down. Try again after {self._clock(self.quiet)}")
+            if left > PATIENCE:
+                raise Later(f"Discord asked to slow down, so the rest comes after {self._clock(self.quiet)}", left)
+            self.stop.wait(max(self.pace, self.allowed, left))
             try:
                 status, headers, body = self._once(path, params, *([7] if tapped else []))
             except ValueError:  # a line break or an odd letter in the token. The error would show it
@@ -164,12 +174,14 @@ class Discord:
                 reply = None
             said = reply if isinstance(reply, dict) else {}
             if status == 200 and reply is not None:
-                if headers.get("X-RateLimit-Remaining") == "0":
-                    self.quiet = time.time() + min(self._seconds(headers.get("X-RateLimit-Reset-After")), PATIENCE)
+                self._note_limits(headers)
                 return reply
             if status in (202, 429):  # still getting its search ready, or asked too often
-                wait = self._seconds(said.get("retry_after", headers.get("Retry-After"))) + 1
-                self.quiet = time.time() + wait
+                waits = [value for value in (said.get("retry_after"), headers.get("Retry-After")) if value is not None]
+                wait = max(map(self._seconds, waits or [None])) + 1
+                if status == 429:  # that was too fast, so go at a share of it from now on
+                    self.pace = min(max(self.pace, self.allowed) / SHARE, SLOWEST)
+                self._pause(wait)
                 if wait > PATIENCE:
                     raise Later("Discord asked for a long wait, so the rest comes later", wait)
                 continue
@@ -184,7 +196,38 @@ class Discord:
             raise Trouble(f"it answered with error {status}")
         if status == 202:
             raise Closed("its search isn't ready")
+        self._pause(HOUR)
         raise Later("Discord keeps asking to slow down, so the rest comes later", HOUR)
+
+    def _note_limits(self, headers):
+        """Go at a share of the speed that an answer's headers allow: so many requests in so many seconds."""
+        if headers.get("X-RateLimit-Remaining") == "0":
+            self.quiet = max(self.quiet, time.time() + min(self._seconds(headers.get("X-RateLimit-Reset-After")), PATIENCE))
+        try:
+            limit, left, resets = (float(headers[f"X-RateLimit-{name}"]) for name in ("Limit", "Remaining", "Reset-After"))
+        except (KeyError, TypeError, ValueError):  # it doesn't always say
+            self.allowed = PACE
+            return
+        # The headers say when the count starts again, so the longest that's been is how long it's counted over.
+        bucket = headers.get("X-RateLimit-Bucket") or ""
+        self.windows[bucket] = max(resets, self.windows.get(bucket, 0))
+        self.allowed = max(PACE, min(self.windows[bucket] / (max(limit, 1) * SHARE), PATIENCE))
+        if limit - left >= max(1, int(limit * SHARE)):  # the share is used up
+            self.quiet = max(self.quiet, time.time() + min(resets, PATIENCE))
+
+    def paused(self):
+        """How many more seconds Discord wants to be left alone. A restart doesn't change it."""
+        if self.quiet is None:
+            self.quiet, pace = self.chats.pause()
+            self.pace = max(PACE, pace)
+        return self.quiet - time.time()
+
+    def _pause(self, seconds):
+        self.quiet = max(self.quiet, time.time() + seconds)
+        self.chats.set_pause(self.quiet, self.pace)
+
+    def _clock(self, moment):
+        return f"{datetime.fromtimestamp(moment, self.zone):%H:%M}"
 
     @staticmethod
     def _seconds(value):
@@ -246,6 +289,8 @@ class Discord:
         if closed and closed == len(chats) + len(servers):
             raise Trouble("it wouldn't show any chats or servers")
         self.chats.finished(time.time())
+        self.pace = PACE  # a night's worth is small, so it can start afresh
+        self.chats.set_pause(self.quiet, self.pace)
         return f"working, {len(chats)} chats and {len(servers)} servers" + (f", {closed} couldn't be read" if closed else "")
 
     def _shut(self, seen):
@@ -379,6 +424,9 @@ class Discord:
         while not self.stop.is_set():
             wait = HOUR / 6
             try:
+                left = self.paused()
+                if left > PATIENCE:
+                    raise Later(f"Discord asked to slow down, so it carries on after {self._clock(self.quiet)}", left)
                 if self.due(time.time()):
                     self.status = self.visit()
                     self.done()
