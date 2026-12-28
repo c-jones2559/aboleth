@@ -275,6 +275,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .gridline.usual { border-top: 1px dashed var(--soft); }
 .faint .bar { opacity: .45; }
 .ticks.named span { padding: 0 1px; font-size: .72rem; line-height: 1.25; white-space: pre-line; }
+.pairs .whole-group { display: block; }
+.whole-group .pair-faces { flex-wrap: wrap; margin-bottom: .4rem; }
+.group-rating::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .4em; border-radius: 50%; background: var(--mood); }
 .gaps { display: flex; gap: 2px; }
 .gap { flex: 1; min-width: 0; display: grid; align-content: start; padding: 0; border: 0; background: none; }
 .gap-plot { position: relative; height: 7rem; background: linear-gradient(var(--soft), var(--soft)) center / 100% 1px no-repeat; }

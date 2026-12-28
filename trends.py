@@ -8,6 +8,7 @@ compare, some would look linked by luck alone, so only links that stand out from
 import math
 from collections import Counter
 from datetime import timedelta
+from itertools import combinations
 
 from stats import days_between
 from store import GOALS, settler
@@ -20,6 +21,10 @@ SMALLEST_GAP = 0.2  # a difference in rating too small to care about
 MOST_ROWS = 12
 MOST_PAIRS = 12
 PAIRS_EACH = 3  # so that one group of friends doesn't fill the whole list
+MOST_GROUPS = 8
+BIGGEST_GROUP = 6
+MOST_TRIOS = 2000  # how many to test, likeliest first, so a crowded diary doesn't take many seconds
+LINKED = 1.3  # how many times more often than by luck counts as turning up together
 
 SKIES = ("clear", "cloudy", "drizzle", "rain", "snow")
 SLEEP = ((0, "under 5h"), (300, "5 to 6h"), (360, "6 to 7h"), (420, "7 to 8h"), (480, "8 to 9h"), (540, "9h or more"))
@@ -129,6 +134,139 @@ class Togetherness:
         return {"days": shared, "times": shared / expected, "chance": chance((shared - expected) / math.sqrt(spread))}
 
 
+class Groups:
+    """Three or more things that turn up on the same days.
+
+    Two people who both come to parties are linked to the party and, through it, to each other.
+    That isn't a group unless there's more to it. So each two of a trio have to go together even
+    with the third allowed for, or all three have to be on most of the days any of them is."""
+
+    def __init__(self, blocks, masks):
+        self.blocks, self.masks = blocks, masks
+        self.together = Togetherness(blocks)
+        self.splits = {tick: self.together.split(mask) for tick, mask in masks.items()}
+
+    def pairs(self):
+        """Every two that luck doesn't explain, more or less often than it would."""
+        rows = []
+        for a, b in combinations(self.masks, 2):
+            result = self.together.compare((self.masks[a], self.splits[a]), (self.masks[b], self.splits[b]))
+            if result:
+                rows.append({"a": a, "b": b, **result})
+        return stand_out(rows)
+
+    def days(self, group):
+        found = -1
+        for tick in group:
+            found &= self.masks[tick]
+        return found
+
+    def rarely_apart(self, group):
+        return 2 * self.days(group).bit_count() >= max(self.masks[tick].bit_count() for tick in group)
+
+    def linked_beyond(self, a, b, third):
+        """How likely luck is to put `a` and `b` together this often, once `third` is allowed for.
+
+        Days with it are only compared with each other, and so are days without it."""
+        with_a, with_b, with_third = self.masks[a], self.masks[b], self.masks[third]
+        both = with_a & with_b
+        shared = expected = spread = 0
+        for month, x, y, z, n in zip(self.together.masks, self.splits[a], self.splits[b], self.splits[third], self.together.sizes):
+            if not x or not y:
+                continue
+            on = month & with_third
+            x1, y1 = (on & with_a).bit_count(), (on & with_b).bit_count()
+            for days, m, p, q in ((on, z, x1, y1), (month ^ on, n - z, x - x1, y - y1)):
+                if p and q and m > 1:
+                    shared += (days & both).bit_count()
+                    expected += p * q / m
+                    spread += p * q * (m - p) * (m - q) / (m * m * (m - 1))
+        return chance((shared - expected) / math.sqrt(spread)) if spread and shared > expected else 1
+
+    def all_at_once(self, trio):
+        """Whether each one turns up more on days with the other two than it does usually."""
+        days, total = self.days(trio).bit_count(), len(self.blocks)
+        return days >= FEWEST and all(
+            days * total >= LINKED * self.masks[one].bit_count() * self.days([t for t in trio if t != one]).bit_count()
+            for one in trio)
+
+    def by_luck(self, group):
+        """On how many days they'd all turn up if none had anything to do with the others."""
+        return sum(math.prod(counts) / n ** (len(group) - 1)
+                   for n, *counts in zip(self.together.sizes, *(self.splits[tick] for tick in group)))
+
+    def strength(self, group, days):
+        """How surprising it is, so that a big group on many days comes before a rare one."""
+        return days * math.log(days / self.by_luck(group))
+
+    def trios(self, pairs):
+        order = {tick: i for i, tick in enumerate(self.masks)}
+        friends, odds = {}, {}
+        for row in pairs:
+            if row["times"] > 1:  # all_at_once() asks for more, but of the three together
+                a, b = sorted((row["a"], row["b"]), key=order.get)
+                friends.setdefault(a, set()).add(b)
+                odds[a, b] = row["chance"]
+        likely = [trio for trio in ((a, b, c) for a, b in odds for c in friends[a] & friends.get(b, set()))
+                  if self.all_at_once(trio)]
+        if len(likely) > MOST_TRIOS:
+            likely = sorted(likely, key=lambda trio: self.strength(trio, self.days(trio).bit_count()))[-MOST_TRIOS:]
+        rows = []
+        for a, b, c in likely:
+            if self.rarely_apart((a, b, c)):
+                worst = max(odds[a, b], odds[a, c], odds[b, c])
+            else:
+                worst = 0
+                for x, y, z in ((a, b, c), (a, c, b), (b, c, a)):
+                    worst = max(worst, self.linked_beyond(x, y, z))
+                    if worst > LUCK:  # it can't be kept now, and this is the slow part
+                        break
+            rows.append({"group": (a, b, c), "chance": worst})
+        return [row["group"] for row in stand_out(rows)]
+
+    def find(self, pairs):
+        """All the groups, strongest first. Some are nearly the same as others."""
+        trios = self.trios(pairs)
+        known = {frozenset(trio) for trio in trios}
+        beside = {}
+        for trio in known:
+            for tick in trio:
+                beside.setdefault(trio - {tick}, set()).add(tick)
+        found = set()
+        for trio in known:
+            group = trio
+            while len(group) < BIGGEST_GROUP:
+                # Someone can join if they make a trio with every two already in it, and the
+                # whole group is still together on at least half the days it was without them.
+                welcome = set.intersection(*(beside[frozenset(two)] for two in combinations(group, 2)))
+                days = self.days(group)
+                sizes = {tick: (days & self.masks[tick]).bit_count() for tick in welcome}
+                best = max(sizes, key=lambda tick: (sizes[tick], tick), default=None)
+                if best is None or sizes[best] < max(FEWEST, days.bit_count() / 2):
+                    break
+                group = group | {best}
+            found.add(group)
+        rows = []
+        for group in found:
+            members = sorted(group, key=lambda tick: (-self.masks[tick].bit_count(), tick))
+            days = self.days(group).bit_count()
+            rows.append({"group": members, "mask": self.days(group), "days": days, "luck": self.by_luck(members),
+                         "strength": self.strength(members, days)})
+        return sorted(rows, key=lambda row: (-row["strength"], row["group"]))
+
+
+def distinct(rows):
+    """The strongest groups, leaving out any that's mostly the same as a stronger one."""
+    kept, used = [], Counter()
+    for row in rows:
+        group = set(row["group"])
+        if len(kept) < MOST_GROUPS and all(used[tick] < PAIRS_EACH for tick in group) \
+                and all(2 * len(group & set(k["group"])) <= min(len(group), len(k["group"])) for k in kept):
+            used.update(group)
+            kept.append(row)
+    return kept
+
+
 def spaced_out(rows):
     kept, used = [], Counter()
     for row in rows:
@@ -145,6 +283,9 @@ def timeline(days, ratings, weekly):
     for day, rating in zip(days, ratings):
         found.setdefault(day - timedelta(days=day.weekday()) if weekly else day.replace(day=1), []).append(rating)
     return [[start.isoformat(), sum(r) / len(r), len(r)] for start, r in sorted(found.items()) if len(r) >= 3]
+
+
+_links = {}  # what Log.links() last found
 
 
 class Log:
@@ -204,18 +345,53 @@ class Log:
                 found[tick] |= 1 << i
         return found
 
-    def pairs(self, masks):
-        """What turns up together, or apart, too often for luck."""
-        together = Togetherness(self.months)
-        sets = [(tick, (mask, together.split(mask))) for tick, mask in masks.items()]
-        rows = []
-        for i, (a, days) in enumerate(sets):
-            for b, others in sets[i + 1:]:
-                result = together.compare(days, others)
-                if result:
-                    rows.append({"a": list(a), "b": list(b), **result})
-        rows = stand_out(rows)
-        return [row for row in rows if row["times"] >= 1.3], [row for row in rows if row["times"] <= 0.6]
+    def links(self):
+        """What turns up together, or apart, too often for luck: (pairs, pairs that avoid each other, groups).
+
+        This is the slow part, so it's only worked out again when something it uses has changed."""
+        places = (frozenset(facts.get("places", ())) for facts in self.found)
+        key = hash((tuple(self.days), tuple(map(frozenset, self.ticks)), tuple(places)))
+        if key not in _links:
+            while len(_links) >= len(RANGES):
+                del _links[next(iter(_links))]
+            _links[key] = self.find_links()
+        return _links[key]
+
+    def find_links(self):
+        everything = Groups(self.months, self.masks())
+        pairs = everything.pairs()
+        groups = [{**row, "rows": list(range(len(self.days)))} for row in everything.find(pairs)]
+        # Places are only known on some days, so groups with a place in them only look at those.
+        known = [i for i, facts in enumerate(self.found) if facts.get("places")]
+        masks = Counter()
+        for n, i in enumerate(known):
+            for tick in self.ticks[i]:
+                if tick[0] != GOALS:
+                    masks[tick] |= 1 << n
+            for name in self.found[i]["places"]:
+                masks["places", name] |= 1 << n
+        masks = {tick: mask for tick, mask in masks.items() if mask.bit_count() >= FEWEST}
+        if any(tick[0] == "places" for tick in masks):
+            outings = Groups([self.months[i] for i in known], masks)
+            groups += [{**row, "rows": known} for row in outings.find(outings.pairs())
+                       if any(tick[0] == "places" for tick in row["group"])]
+        groups.sort(key=lambda row: (-row["strength"], row["group"]))
+        return ([row for row in pairs if row["times"] >= LINKED], [row for row in pairs if row["times"] <= 0.6], groups)
+
+    def show_groups(self, groups):
+        """The ones worth showing, with how their days are rated if there are enough of them."""
+        shown = []
+        for row in distinct(groups):
+            has = [None] * len(self.days)
+            for n, i in enumerate(row["rows"]):
+                has[i] = bool(row["mask"] >> n & 1)
+            shown.append({"group": row["group"], "days": row["days"], "luck": row["luck"], "rating": self.same_day(has)})
+        clear = stand_out([row["rating"] for row in shown if row["rating"]])
+        for row in shown:
+            if row["rating"]:
+                gap = abs(row["rating"]["rated"] - row["rating"]["usual"])
+                row["rating"] = {**row["rating"], "clear": row["rating"] in clear and gap >= SMALLEST_GAP}
+        return shown
 
     def charts(self, rows, values, span):
         """How `values`, one for each of the days in `rows`, change with the weather, sleep and so on."""
@@ -259,7 +435,7 @@ def trends(stats, span, today):
         return [row for row in results if row["when"] == when and (row["rated"] > row["usual"]) == better][:MOST_ROWS]
 
     masks = log.masks()
-    together, apart = log.pairs(masks)
+    together, apart, groups = log.links()
 
     # What gets done in which weather, only looking at days when the weather is known.
     outside = [i for i, facts in enumerate(log.found) if facts.get("sky")]
@@ -287,7 +463,7 @@ def trends(stats, span, today):
         "timeline": timeline([log.days[i] for i in log.rated], ratings, span == "season"),
         "better": lifts("same", True), "worse": lifts("same", False),
         "after": [row for row in results if row["when"] == "after"][:MOST_ROWS],
-        "together": spaced_out(together), "apart": spaced_out(apart)[:6],
+        "groups": log.show_groups(groups), "together": spaced_out(together), "apart": spaced_out(apart)[:6],
         "weather": habits[:MOST_ROWS],
         "charts": log.charts(log.rated, ratings, span),
         "things": sorted(things, key=lambda row: (-row[2], row[1])),
@@ -308,7 +484,7 @@ def trends_of(stats, span, today, key, name):
         "range": span, "key": key, "name": name, "fewest": FEWEST, "days": len(on), "known": len(known),
         "first": on[0].isoformat() if on else None, "last": on[-1].isoformat() if on else None,
         "often": [[start.isoformat(), often[start], n] for start, n in sorted(logged.items())],
-        "same": None, "after": None, "together": [], "apart": [], "charts": {},
+        "same": None, "after": None, "groups": [], "together": [], "apart": [], "charts": {},
     }
     if not FEWEST <= len(on) < len(known):  # too few, or every single day, so there's nothing to compare
         return answer
@@ -319,13 +495,15 @@ def trends_of(stats, span, today, key, name):
             answer[when] = {**result, "clear": clear}
 
     def about_this(rows):
-        return [{**row, "a": row["b"], "b": row["a"]} if row["b"] == [key, name] else row
-                for row in rows if [key, name] in (row["a"], row["b"])]
+        return [{**row, "a": row["b"], "b": row["a"]} if row["b"] == tick else row
+                for row in rows if tick in (row["a"], row["b"])]
 
-    # These have to stand out among all the pairs, so they agree with the list for everything.
-    together, apart = map(about_this, log.pairs(log.masks()))
+    # These have to stand out among everything, so they agree with the full lists.
+    together, apart, groups = log.links()
+    together, apart = about_this(together), about_this(apart)
+    groups = log.show_groups([row for row in groups if tick in row["group"]])
     usual = len(on) / len(known)
     charts = log.charts(known, [int(has[i]) for i in known], span)
     for chart in charts.values():
         chart["bars"] = [[label, n, min(1, max(0, usual + gap))] for label, n, gap in chart["bars"]]
-    return {**answer, "together": together[:MOST_ROWS], "apart": apart[:MOST_ROWS], "usual": usual, "charts": charts}
+    return {**answer, "groups": groups, "together": together[:MOST_ROWS], "apart": apart[:MOST_ROWS], "usual": usual, "charts": charts}
