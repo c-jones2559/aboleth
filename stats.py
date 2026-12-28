@@ -10,7 +10,7 @@ from store import GOALS, RESERVED, load_list, load_scalar, settler, split_docume
 SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
            "reminders", "weather", "spending", "discord")
 AVERAGED = ("rating", "sleep", "steps", "heart")
-SHAPE = 4  # goes up when the answer changes, so phones drop the old ones they kept
+SHAPE = 5  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
 _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
@@ -28,6 +28,9 @@ _EVENT = re.compile(r"[-*] (?:all day: |\d\d:\d\d(?: to \d\d:\d\d)? )(.+?)\s*")
 
 # "- 12:31 to 14:02 general in Book Club: 12 messages" in discord.md.
 _CHAT = re.compile(r"[-*] \d\d:\d\d (?:to \d\d:\d\d )?(.+): (\d+) messages?\s*")
+
+# "- 19:00 Call with Robin, Alex (1h 20m)" in discord.md.
+_CALL = re.compile(r"[-*] \d\d:\d\d Call with (.+) \(((?:\d+h )?\d+m)\)\s*")
 
 # "- 12:31 £4.50 Some Cafe (eating out)" in spending.md. A refund is -£4.50.
 _SPENT = re.compile(r"[-*] \d\d:\d\d (-?)£(\d+)\.(\d\d) (.+) \(([^()]+)\)\s*")
@@ -150,7 +153,10 @@ class Stats:
             elif name == "github":
                 found["github"] = Counter(title.split(": ", 1)[0] for title, _ in lines)
             elif name == "discord":
-                found["discord"] = Counter()
+                found["discord"], found["calls"] = Counter(), Counter()  # messages to each, and minutes with each
+                found["called"] = minutes(fields.get("in_calls")) or 0
+                for match in filter(None, map(_CALL.fullmatch, body.split("\n"))):
+                    found["calls"].update({name: minutes(match[2]) for name in match[1].split(", ")})
                 for match in filter(None, map(_CHAT.fullmatch, body.split("\n"))):
                     found["discord"][match[1]] += int(match[2])
             elif name == "music":
@@ -274,6 +280,7 @@ class Stats:
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
             **{name: total(name) for name in ("games", "watching", "github", "workouts", "places", "discord")},
             "spending": {"total": sum(shops.values()), "shops": ranked(+shops), "kinds": ranked(+kinds)},
+            "called": sum(f.get("called", 0) for f in found),
             "distance": sum(f.get("distance") or 0 for f in found),
             **{name: sum(f.get(name, 0) for f in found) for name in ("calendar", "reminders", "files")},
         }

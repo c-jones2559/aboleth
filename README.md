@@ -192,7 +192,8 @@ are written from their days, and years from their months.
 
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
-you wrote, and what was collected, spending and health included. On your own plan, whether it can be
+you wrote, and what was collected, spending and health included. The people, groups, channels and servers
+in what comes from [Discord](#discord) go as stand-ins. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
 
@@ -234,7 +235,8 @@ day itself, does the counting, and sends what it found. **These go to Anthropic:
 - up to 40 days that match: what you wrote, the rating, the song and what you ticked. Only the parts of a
   long entry that matter are sent
 - your average rating each month
-- sleep, health, spending, places and the other collected data, but only the kinds the question needs
+- sleep, health, spending, places and the other collected data, but only the kinds the question needs, with
+  stand-ins for the names on [Discord](#discord)
 
 Each answer lists the days that were sent. Claude gets no tools and no way into the diary, so nothing
 written there can make it change or run anything. The chat is kept on the device you asked from, not on the
@@ -386,6 +388,19 @@ Discord app, and stops as soon as Discord objects.
 **Whoever has the token can use your account**: read everything and write as you. Keep it in `.env` and
 nowhere else. Don't paste it into a chat, and keep `.env` out of backups you don't encrypt.
 
+Discord's own data package has all the messages you've sent, so use that for the history and the token only for
+what's newer. That's far fewer requests. Ask for it in Discord under Settings > Data & Privacy (it can take
+up to a month), then on the server, in aboleth's folder:
+
+    python3 discord_import.py import/package.zip
+
+It opens only the messages part of the zip and the list of server names, and saves no message text. The package
+has your own messages only, so calls from before it aren't included. Keep the zip somewhere private: it holds
+much more than aboleth reads.
+
+Then turn on the token, which reads nothing until a package has been imported. If you don't have one, put
+the date to start from in `DISCORD_FROM`, or `everything`.
+
 1. In `.env`, put the token on this line, with no quotes: `DISCORD_TOKEN=`
 2. Run `docker compose up -d --build`
 3. `docker compose exec aboleth python collect.py` says how it's going. If it stops, `docker compose logs aboleth`
@@ -394,13 +409,18 @@ nowhere else. Don't paste it into a chat, and keep `.env` out of backups you don
 To cancel the token, change your Discord password. That signs you out everywhere and makes a new token. To turn
 this off, empty the line in `.env` and run `docker compose up -d`.
 
-The first run reads everything, which can take hours. If it's interrupted it carries on from where it was. After that
+The first run can take hours if there is a lot to read. If it's interrupted it carries on from where it was. After that
 it looks for new messages once a night, from 04:00, so a day is complete the next morning.
 
 It keeps when you wrote, the name of the person, group or channel, and how many messages, plus who was in a
 direct call and how long the call lasted. What anyone wrote is never saved. In a direct chat Discord sends the
-other person's messages too, and they're dropped straight away. In servers it only asks for yours. None of this
-is sent to Claude, for summaries or for Ask.
+other person's messages too, and they're dropped straight away. In servers it only asks for yours.
+
+What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and Server-2 instead of the names on
+Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
+never sent, and the real names are put back into the answer. This only covers what comes from Discord:
+a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
+what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
 
 Left out: chats you've closed in Discord, servers you've left, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.

@@ -8,9 +8,9 @@ const SENT = `When you ask something, aboleth sends these to Claude, through you
 • the names on your lists, including people, and your life timeline
 • up to 40 days that match, with what you wrote, the rating, the song and what you ticked
 • your average rating each month
-• sleep, health, spending, places and other collected data, but only the kinds the question needs
+• sleep, health, spending, places and other collected data, but only the kinds the question needs. People, groups and servers from Discord go as stand-ins, such as Friend-1
 Claude can't open the diary itself or change anything. Under each answer you can see which days were sent.`;
-const DATA_WORDS = { logged: "how often you ticked things", watching: "films and TV", health: "steps, heart rate and workouts", github: "code" };
+const DATA_WORDS = { logged: "how often you ticked things", watching: "films and TV", health: "steps, heart rate and workouts", github: "code", discord: "Discord" };
 const WORKING = { planning: "Working out what to look for…", searching: "Searching your diary…" };
 const CHAT = 20; // questions kept on this device
 
