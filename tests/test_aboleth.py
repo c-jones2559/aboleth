@@ -463,7 +463,7 @@ class TrendsTest(unittest.TestCase):
 
     LAST = date(2026, 12, 20)
 
-    def trends(self, make_day, days=900, span="all", seed=1, thing=None):
+    def trends(self, make_day, days=900, span="all", seed=1, thing=None, files=None):
         chance = random.Random(seed)
         with tempfile.TemporaryDirectory() as temp:
             diary = Diary(temp)
@@ -477,14 +477,47 @@ class TrendsTest(unittest.TestCase):
                 (folder / "entry.md").write_text(
                     f"---\nrating: {min(10, max(1, round(rating)))}\nactivities: [{', '.join(sorted(ticks))}]\n---\n")
                 (folder / "weather.md").write_text(f"---\nweather: {weather[0]}\nhigh_c: {weather[1]}\n---\n")
+                for name, text in (files(n) if files else {}).items():
+                    (folder / f"{name}.md").write_text(text)
             if thing:
-                return trends_of(Stats(diary), span, self.LAST, "activities", thing)
+                key, name = thing if isinstance(thing, tuple) else ("activities", thing)
+                return trends_of(Stats(diary), span, self.LAST, key, name)
             return trends(Stats(diary), span, self.LAST)
 
     @staticmethod
     def noise(chance, n):
         ticks = {f"thing {i}" for i in range(40) if chance.random() < 0.2}
         return chance.gauss(6, 1.5), ticks, (chance.choice(["clear", "heavy rain"]), chance.randint(-5, 30))
+
+    @staticmethod
+    def discord(n):
+        """Someone on every third day, someone else on every fifth, from day 100 on."""
+        chats = [("Friend A", 12)] * (n % 3 == 0) + [("Friend B", 3)] * (n % 5 == 0)
+        if n < 100 or not chats:
+            return {}
+        lines = "".join(f"- 12:31 to 14:02 {name}: {sent} messages\n" for name, sent in chats)
+        return {"discord": f"---\nmessages: {sum(sent for _, sent in chats)}\n---\n\n{lines}"}
+
+    def test_each_topic_is_compared(self):
+        def day(chance, n):
+            rating, ticks, weather = self.noise(chance, n)
+            return rating - 1.5 * (n >= 100 and n % 3 == 0), ticks, weather
+        found = self.trends(day, files=self.discord)["topics"]
+        self.assertEqual([row["name"] for row in found["discord"]["worse"]], ["Friend A"])
+        self.assertEqual(found["discord"]["better"], [])
+        self.assertTrue(found["discord"]["charts"]["messages"]["clear"])
+        self.assertEqual(found["discord"]["from"], str(self.LAST - timedelta(days=799)))
+        self.assertIsNone(found["spending"]["from"])
+        friend = self.trends(day, files=self.discord, thing=("@chats", "Friend A"))
+        self.assertTrue(friend["same"]["clear"])
+        # The days before Discord was collected aren't days without a message.
+        self.assertLess(friend["same"]["days"] + friend["same"]["others"], 820)
+
+    def test_a_new_source_says_how_little_there_is(self):
+        found = self.trends(self.noise, files=lambda n: self.discord(n) if n > 885 else {})["topics"]["discord"]
+        self.assertLess(found["rated"], 30)
+        self.assertGreater(found["from"], str(self.LAST - timedelta(days=16)))
+        self.assertEqual((found["better"], found["worse"]), ([], []))
 
     def test_real_links_are_found(self):
         def day(chance, n):
@@ -501,15 +534,17 @@ class TrendsTest(unittest.TestCase):
                 ticks.add("swim")
             return rating, ticks, weather
         found = self.trends(day)
-        walk = next(row for row in found["better"] if row["name"] == "walk")
+        walk = next(row for row in found["topics"]["doing"]["better"] if row["name"] == "walk")
         self.assertAlmostEqual(walk["rated"] - walk["usual"], 1.2, delta=0.4)  # about three standard errors
         self.assertGreater(walk["days"], 300)
-        self.assertEqual(found["worse"][0]["name"], "ill")
+        self.assertEqual(found["topics"]["doing"]["worse"][0]["name"], "ill")
         self.assertEqual({found["together"][0]["a"][1], found["together"][0]["b"][1]}, {"tea", "cake"})
         self.assertIn(("clear", "swim"), [(row["sky"], row["name"]) for row in found["weather"]])
 
     def test_luck_is_left_out(self):
         rows = [self.trends(self.noise, seed=seed) for seed in range(3)]
+        for found in rows:
+            found.update({kind: [row for topic in found["topics"].values() for row in topic[kind]] for kind in ("better", "worse")})
         for kind in ("better", "worse", "after", "groups", "together", "apart", "weather"):
             self.assertLessEqual(sum(len(found[kind]) for found in rows), 1, kind)
 
@@ -520,7 +555,7 @@ class TrendsTest(unittest.TestCase):
                 ticks.add("party")
             return rating + (2 if n > 450 else -1), ticks, weather
         found = self.trends(day)
-        self.assertNotIn("party", [row["name"] for row in found["better"]])
+        self.assertNotIn("party", [row["name"] for row in found["topics"]["doing"]["better"]])
 
     def test_the_day_after(self):
         state = {"party": False}
@@ -618,7 +653,7 @@ class TrendsTest(unittest.TestCase):
             for span in ("all", "year", "season"):
                 found = self.trends(self.noise, days=days, span=span)
                 self.assertEqual(found["rated"], days)
-                self.assertFalse(found.get("better") or found.get("together"))
+                self.assertFalse(any(t["better"] for t in found.get("topics", {}).values()) or found.get("together"))
 
 
 class AchievementsTest(FolderTest):

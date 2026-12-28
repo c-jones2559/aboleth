@@ -3,6 +3,7 @@
 // decides what stands out from luck. Loaded before app.js, whose helpers these functions use.
 
 const RANGES = { all: "All time", year: "Past year", season: "3 months" };
+const TRENDS_SHAPE = 2; // the same number as in trends.py: answers kept from before a change don't fit any more
 const WEATHER_WORDS = { clear: "on clear days", rain: "on rainy days", snow: "on snowy days", hot: "on hot days (22° or more)", cold: "on cold days (5° or less)" };
 const WEATHER_ICONS = { ...SKIES, hot: "🥵", cold: "🥶" };
 const CHARTS = {
@@ -10,19 +11,52 @@ const CHARTS = {
   sleep: ["😴 Sleep the night before", "how long you slept"], steps: ["👟 Steps", "how much you walked"],
   weekday: ["📅 Day of the week", "the day of the week"], month: ["🗓️ Time of year", "the month"],
 };
+const AMOUNTS = {
+  exercise: ["🏋️ Workouts in a day", "how many workouts you do"], heart: ["❤️ Resting heart rate", "your resting heart rate"],
+  plays: ["🎵 Songs played", "how much music you play"], watched: ["🍿 Time watching", "how long you watch"],
+  played: ["🎮 Time in games", "how long you play"], distance: ["🧭 Distance travelled", "how far you go"],
+  visited: ["📍 Places in a day", "how many places you go to"], spent: ["💷 Money spent", "how much you spend"],
+  events: ["📅 Calendar events", "how much is in your calendar"], reminders: ["✅ Tasks finished", "how many tasks you finish"],
+  commits: ["💻 Commits", "how much code you commit"], files: ["🗂️ Files changed", "how many files you change"],
+  messages: ["💬 Messages sent", "how many messages you send"], chats: ["👥 Chats in a day", "how many chats you write in"],
+  calls: ["📞 Time in calls", "how long you're in calls"],
+};
+// What each topic is called, and what it asks.
+const TOPICS = {
+  doing: ["✨", "What you do", "What goes with better days?"],
+  weather: ["🌦️", "Weather", "Are your days better in good weather?"],
+  sleep: ["😴", "Sleep", "Are days better after more sleep?"],
+  body: ["👟", "Health", "Are active days better?"],
+  discord: ["💬", "Discord", "Are days better when you talk to people?"],
+  music: ["🎵", "Music", "Does what you play go with your mood?"],
+  watching: ["🍿", "Films and TV", "Are days with something to watch better?"],
+  games: ["🎮", "Steam", "Are gaming days better?"],
+  places: ["📍", "Places", "Are days better when you go out?"],
+  spending: ["💷", "Spending", "Are days better when you spend more?"],
+  plans: ["📅", "Plans", "Are busy days better?"],
+  work: ["💻", "Code and files", "Are days better when you make things?"],
+  when: ["🗓️", "When", "Are some days of the week better?"],
+};
+const KIND_ICONS = { "@workouts": "🏋️", "@artists": "🎵", "@watched": "🍿", "@played": "🎮", "@places": "📍", "@kinds": "💷",
+  "@shops": "🛒", "@events": "📅", "@repos": "💻", "@chats": "💬" };
+const ENOUGH = 30; // rated days before a topic can say anything: 15 with something and 15 without
 
 const trendsBy = new Map(); // range, or range and thing -> the server's answer
 let trendRange = "all";
+let trendTopic = ""; // which topic is open, or "" for the summary
 let trendThing = null; // {key, name} when looking at one activity, person, game or place
 let thingSearch = "";
 let trendsTop = 0; // how far down the full list was, to go back to
+// What's asked of the server, which gives all the topics at once.
 const trendsKey = () => (trendThing ? `${trendRange}/${trendThing.key}/${trendThing.name}` : trendRange);
+const trendsPlace = () => `${trendTopic} ${trendsKey()}`;
 const trending = () => !$("trends").hidden;
 
 function recallTrends() {
   if (RANGES[recall("trend-range", "")]) trendRange = recall("trend-range", "");
+  if (TOPICS[recall("trend-topic", "")]) trendTopic = recall("trend-topic", "");
   const kept = recall("trends-kept", null);
-  if (kept?.together) trendsBy.set(kept.range, kept);
+  if (kept?.shape === TRENDS_SHAPE) trendsBy.set(kept.range, kept);
 }
 
 function dropTrends() {
@@ -86,7 +120,7 @@ function rangePicker() {
 }
 
 const percent = ({ rated, usual }) => Math.round(100 * Math.abs(rated / usual - 1));
-const placeFace = (key, name) => (key === "places" ? make("span", "disc", "📍") : face(key, name, "disc"));
+const placeFace = (key, name) => (KIND_ICONS[key] ? make("span", "disc", KIND_ICONS[key]) : face(key, name, "disc"));
 
 // A name that opens the trends for just that.
 function thingLink(key, name, className = "") {
@@ -103,17 +137,17 @@ function thingsCard(things) {
   const card = statCard("Look at just one");
   const search = make("input", "thing-search");
   search.type = "search";
-  search.placeholder = "Activity, person, game or place";
+  search.placeholder = "Activity, person, artist, chat, shop…";
   search.setAttribute("aria-label", "Find something to see its trends");
   search.value = thingSearch;
   const list = make("div", "things");
   const show = () => {
     thingSearch = search.value;
     const wanted = plain(search.value.trim());
-    const found = things.filter(([key, name]) => (wanted ? plain(name).includes(wanted) : key !== GOALS && key !== "places"));
+    const found = things.filter(([key, name]) => (wanted ? plain(name).includes(wanted) : key !== GOALS && !KIND_ICONS[key]));
     list.replaceChildren(...found.slice(0, wanted ? 20 : 8).map(([key, name, n]) => {
       const chip = thingLink(key, name, "thing-chip");
-      chip.prepend(key === "places" ? "📍 " : `${iconFrom(key)(name) || ""} `);
+      chip.prepend(`${KIND_ICONS[key] || iconFrom(key)(name) || ""} `);
       chip.append(make("span", "small", inWhole(n)));
       return chip;
     }));
@@ -256,7 +290,7 @@ function weatherCard(rows) {
 
 // Bars up for better than usual and down for worse.
 function gapCard(name, { clear, bars }) {
-  const [title, thing] = CHARTS[name];
+  const [title, thing] = CHARTS[name] || AMOUNTS[name];
   const card = statCard(title);
   const weight = ([, n, gap]) => Math.abs(gap) * Math.sqrt(n);
   const [standout, , by] = bars.reduce((a, b) => (weight(b) > weight(a) ? b : a));
@@ -391,7 +425,7 @@ function thingCards(data) {
     pairCard("Rarely on the same day", data.apart, "These avoid it.", "than by luck"),
     ...charts.filter((chart) => data.charts[chart].clear).map((chart) => shareCard(chart, data.charts[chart], data)),
   );
-  if (!data.together.length && !data.apart.length && !data.groups?.length && key !== "places" && key !== GOALS) {
+  if (!data.together.length && !data.apart.length && !data.groups?.length && !KIND_ICONS[key] && key !== GOALS) {
     cards.push(make("p", "hint", "Nothing turns up with it more, or less, than luck would explain."));
   }
   const unclear = charts.filter((chart) => !data.charts[chart].clear);
@@ -403,6 +437,102 @@ function thingCards(data) {
   }
   cards.push(make("p", "hint", "These are patterns, not causes."));
   return cards;
+}
+
+// The topics with anything collected in the time being looked at.
+const topicsIn = (data) => Object.keys(TOPICS).filter((topic) => data.topics[topic]?.from);
+
+function openTopic(topic) {
+  trendTopic = topic;
+  remember("trend-topic", topic);
+  renderTrends();
+  window.scrollTo({ top: 0 });
+}
+
+function topicPicker(data) {
+  const row = make("div", "topics");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", "Topic");
+  for (const topic of ["", ...topicsIn(data)]) {
+    const [icon, name] = TOPICS[topic] || ["📈", "Summary"];
+    const button = make("button", "topic", `${icon} ${name}`);
+    button.setAttribute("aria-pressed", String(topic === trendTopic));
+    button.onclick = () => openTopic(topic);
+    row.append(button);
+  }
+  return row;
+}
+
+const mostApart = (bars) => bars.reduce((a, b) => (Math.abs(b[2]) * Math.sqrt(b[1]) > Math.abs(a[2]) * Math.sqrt(a[1]) ? b : a));
+
+// The answer to a topic's question in a few words, and whether there is one.
+function answerTo(topic, { charts, better, worse, rated }) {
+  const clear = Object.entries(charts).filter(([, chart]) => chart.clear);
+  const said = clear.slice(0, 2).map(([name, { bars }]) => {
+    const [label, , gap] = mostApart(bars);
+    return `${(CHARTS[name] || AMOUNTS[name])[0].replace(/^\S+ /, "")}: days with “${label}” are rated ${oneDecimal(Math.abs(gap))} ${gap > 0 ? "higher" : "lower"} than usual.`;
+  });
+  const names = (rows) => listed(rows.slice(0, 3).map((row) => row.name));
+  if (better.length) said.push(`Rated higher with ${names(better)}.`);
+  if (worse.length) said.push(`Rated lower with ${names(worse)}.`);
+  if (said.length) return [true, said.join(" ")];
+  if (rated < ENOUGH) return [false, `Not enough yet: ${count(rated, "rated day")} so far.`];
+  return [false, "Nothing stands out from luck."];
+}
+
+function summaryCards(data) {
+  const all = (better) => Object.values(data.topics).flatMap((topic) => topic[better ? "better" : "worse"])
+    .sort((a, b) => percent(b) - percent(a)).slice(0, 5);
+  const index = statCard("By topic");
+  const list = make("ul", "pairs");
+  const topics = topicsIn(data).map((topic) => [topic, ...answerTo(topic, data.topics[topic])]);
+  for (const [topic, found, answer] of topics.sort((a, b) => b[1] - a[1])) {
+    const [icon, , question] = TOPICS[topic];
+    const item = make("li", found ? "" : "quiet");
+    const words = make("div");
+    const link = make("button", "thing whole", question);
+    link.onclick = () => openTopic(topic);
+    words.append(link, make("span", "small", answer));
+    item.append(make("span", "disc", icon), words);
+    list.append(item);
+  }
+  index.append(list);
+  return [
+    data.things?.length ? thingsCard(data.things) : null,
+    index,
+    liftCard("😊 Better days", all(true), "The biggest differences from every topic, next to other days in the same months."),
+    liftCard("😔 Harder days", all(false), "Days with these are rated lower than other days in the same months."),
+    historyCard(data),
+    footnote(data),
+  ];
+}
+
+const footnote = (data) => make("p", "hint", `From ${count(data.rated, "rated day")}. These are patterns, not causes: a better day might be why you did something, rather than the other way round. The more that's compared, the more turns up by luck, so everything in every topic is tested together. One or two may still be luck.`);
+
+function topicCards(data) {
+  const topic = data.topics[trendTopic];
+  const [icon, name, question] = TOPICS[trendTopic];
+  if (!topic?.from) return [make("p", "hint", `Nothing about ${name.toLowerCase()} in this time.`)];
+  const [found, answer] = answerTo(trendTopic, topic);
+  const top = make("section", "group thing-top");
+  const words = make("div");
+  words.append(make("h2", "", question), make("p", "answer", answer));
+  if (topic.rated < ENOUGH && !found) words.append(make("p", "hint", `This started on ${withYear(topic.from)}. It takes at least ${ENOUGH} rated days before anything can show, and usually more.`));
+  else words.append(make("span", "small", `${count(topic.rated, "rated day")} since ${withYear(topic.from)}`));
+  top.append(make("span", "disc", icon), words);
+  const charts = Object.entries(topic.charts).sort(([, a], [, b]) => b.clear - a.clear).map(([chart, made]) => gapCard(chart, made));
+  const same = "Next to other days in the same months. Tap one to see more.";
+  const lifts = [liftCard("▲ Rated higher", topic.better, same), liftCard("▼ Rated lower", topic.worse, same)];
+  if (trendTopic === "weather") return [top, ...charts, weatherCard(data.weather), footnote(data)];
+  if (trendTopic !== "doing") return [top, ...lifts, ...charts, footnote(data)];
+  return [
+    top, ...lifts,
+    liftCard("The day after", data.after, "How the next day is rated."),
+    groupsCard("Groups", data.groups),
+    pairCard("Often together", data.together, "These turn up on the same day far more than luck would explain.", "than by luck"),
+    pairCard("Rarely together", data.apart, "These avoid each other.", "than by luck"),
+    footnote(data),
+  ];
 }
 
 function renderTrends(trouble = "") {
@@ -427,24 +557,9 @@ function renderTrends(trouble = "") {
   if (trendThing) {
     if (data) cards.push(...thingCards(data).filter(Boolean));
   } else if (data?.rated) {
-    const found = [
-      data.things?.length ? thingsCard(data.things) : null,
-      historyCard(data),
-      liftCard("😊 Better days", data.better, "Days with these are rated higher than other days in the same months."),
-      liftCard("😔 Harder days", data.worse, "Days with these are rated lower than other days in the same months."),
-      liftCard("The day after", data.after, "How the next day is rated."),
-      groupsCard("Groups", data.groups),
-      pairCard("Often together", data.together, "These turn up on the same day far more than luck would explain.", "than by luck"),
-      pairCard("Rarely together", data.apart, "These avoid each other.", "than by luck"),
-      ...["sky", "heat"].filter((name) => data.charts[name]).map((name) => gapCard(name, data.charts[name])),
-      weatherCard(data.weather),
-      ...["sleep", "steps", "weekday", "month"].filter((name) => data.charts[name]).map((name) => gapCard(name, data.charts[name])),
-    ].filter(Boolean);
-    cards.push(...found);
-    if (!data.better.length && !data.worse.length) {
-      cards.push(make("p", "hint", "Nothing stands out from luck yet. Things need at least 15 days, and more days make smaller links show."));
-    }
-    cards.push(make("p", "hint", `From ${count(data.rated, "rated day")}. These are patterns, not causes: a better day might be why you did something, rather than the other way round. With this many things compared, one or two may still be luck.`));
+    cards.push(topicPicker(data), ...(trendTopic ? topicCards(data) : summaryCards(data)).filter(Boolean));
   } else if (data) cards.push(make("p", "hint", "Nothing to compare yet. Trends appear once there are a few weeks of rated days."));
   $("trends").replaceChildren(...cards);
+  const chip = document.querySelector(".topic[aria-pressed=true]");
+  if (chip) chip.parentNode.scrollLeft = chip.offsetLeft - (chip.parentNode.clientWidth - chip.offsetWidth) / 2;
 }
