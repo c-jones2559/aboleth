@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills in each day's data: music, films, games, code, files, places, spending, weather, sleep, calendar and reminders.
+"""Fills in each day's data: music, films, games, code, files, places, Discord, spending, weather, sleep, calendar and reminders.
 
 Every source is optional and gets its own markdown file in the day's folder, never entry.md.
 Run this file by itself to check which sources are working. Python standard library only.
@@ -26,6 +26,7 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from discord_history import Discord
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
 
@@ -35,7 +36,7 @@ MIN_KEY = 20
 HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
-         "reminders", "spending", "weather")
+         "reminders", "discord", "spending", "weather")
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 FILE_PAGES = 50  # how much of Nextcloud's file history to read on each check, 200 changes to a page
 FILE_LINES = 20  # past this many in a day, files are counted by folder instead
@@ -968,6 +969,8 @@ class Collector:
                            self.env.get("ABOLETH_KEYS") or Path(__file__).parent / "keys",
                            self._save_spending, self.wake.set)
         self.locked_out = 0  # when Nextcloud last refused the password
+        token = self.env.get("DISCORD_TOKEN", "").strip("\"'")
+        self.discord = Discord(token, self._discord_notes, self._save_discord, self.zone, self.wake.set) if token else None
 
     def _zone(self, setting, fallback):
         name = self.env.get(setting) or fallback
@@ -1178,6 +1181,8 @@ class Collector:
                 report["Monzo"] = f"not working: {error}"
             except Exception as error:
                 report["Monzo"] = f"not working: {type(error).__name__}: {error}"
+        if self.discord:
+            report["Discord"] = self.discord.status
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -1194,7 +1199,8 @@ class Collector:
                                   ("files", self._files),
                                   ("places", self._places),
                                   ("calendar", self._calendar),
-                                  ("reminders", self._reminders), ("spending", self._spending),
+                                  ("reminders", self._reminders), ("discord", self._discord),
+                                  ("spending", self._spending),
                                   ("weather", self._weather)):
                 source = {"music": "Navidrome", "watching": "Jellyfin"}.get(name)
                 if source and not (self.sources / source.lower()).is_dir():
@@ -1320,6 +1326,19 @@ class Collector:
             if changed:
                 first = self.local(min(row[0] for row in changed)).date() - timedelta(days=1)
                 self._redo(db, first, ("spending",))
+
+    def _discord_notes(self):
+        with self.lock, closing(self._open()) as db:
+            return self._note(db, "discord", {})
+
+    def _save_discord(self, rows, notes):
+        with self.lock, closing(self._open()) as db, db:
+            for row in rows:
+                self._add(db, *row)
+            self._set_note(db, "discord", notes)
+            if rows:
+                first = self.local(min(row[2] for row in rows)).date() - timedelta(days=1)
+                self._redo(db, first, ("discord",))
 
     def _nextcloud(self):
         settings = [self.env.get(f"NEXTCLOUD_{name}") for name in ("URL", "USER", "PASSWORD")]
@@ -1632,6 +1651,39 @@ class Collector:
                                        "commits": len(lines)}, lines)
         return pages
 
+    def _discord(self, db, since):
+        """Who was written to, with a line for each chat, and direct calls."""
+        pages, starts, days = {}, {}, {}
+
+        def day_of(moment):  # as in the main one, but there can be a hundred thousand of these
+            day = self.local(moment).date()
+            for d in (day, day + timedelta(days=1)):
+                if d not in starts:
+                    starts[d] = self.day_start(d)
+            if moment >= starts[day + timedelta(days=1)]:
+                return day + timedelta(days=1)
+            return day if moment >= starts[day] else day - timedelta(days=1)
+
+        for kind in ("discord message", "discord call"):
+            for start, end, data in self._events(db, kind, since):
+                days.setdefault(day_of(start), {}).setdefault(kind, []).append((start, end, data))
+        for day, found in days.items():
+            chats, lines, talked = {}, [], 0
+            for start, _, data in found.get("discord message", ()):
+                first, _, n = chats.get(data["to"], (start, start, 0))
+                chats[data["to"]] = first, start, n + 1
+            for name, (first, last, n) in chats.items():
+                until = f" to {self.clock(last)}" if last - first >= 60 else ""
+                lines.append((first, f"- {self.clock(first)}{until} {name}: {n} message{'' if n == 1 else 's'}"))
+            for start, end, data in found.get("discord call", ()):
+                names = ", ".join(sorted(set(data["with"]), key=data["with"].index))
+                lines.append((start, f"- {self.clock(start)} Call with {names} ({length(end - start)})"))
+                talked += end - start
+            pages[day] = document(
+                {"day": day.isoformat(), "source": "Discord", "messages": len(found.get("discord message", ())),
+                 "in_calls": length(talked) if talked else ""}, [line for _, line in sorted(lines)])
+        return pages
+
     def _files(self, db, since):
         pages = {}
         for day, rows in self._by_day(self._events(db, "nextcloud file", since)).items():
@@ -1881,6 +1933,7 @@ class Collector:
             "github": state("GitHub", bool(self.env.get("GITHUB_TOKEN"))),
             "files": state("Nextcloud files", self._wants_files()),
             "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
+            "discord": state("Discord", bool(self.discord)),
             "spending": state("Monzo", self._monzo()),
             "weather": state("Weather", bool(self.diary.location)),
             **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
@@ -1943,6 +1996,16 @@ class Collector:
                 report["Monzo"] = f"not working: {error}"
         else:
             report["Monzo"] = "off: no MONZO_CLIENT_ID and MONZO_CLIENT_SECRET in .env"
+        if self.discord:
+            # Asks nothing of Discord. The server does that, once a night.
+            with closing(self._open()) as db:
+                notes = self._note(db, "discord", {})
+                total = db.execute("SELECT count(*) FROM events WHERE kind = 'discord message'").fetchone()[0]
+            when = f"last read {self.local(notes['done']):%Y-%m-%d %H:%M}" if notes.get("done") \
+                else "still reading the history, or it couldn't start; `docker compose logs aboleth` says which"
+            report["Discord"] = f"{when}, {total:,} messages so far"
+        else:
+            report["Discord"] = "off: no DISCORD_TOKEN in .env"
         nextcloud = self._nextcloud()
         if nextcloud:
             def try_nextcloud():
@@ -2003,6 +2066,8 @@ class Collector:
 
     def start(self):
         threading.Thread(target=self.forever, daemon=True).start()
+        if self.discord:
+            self.discord.start()
 
 
 def main():
