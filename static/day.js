@@ -102,6 +102,96 @@ function mostPlayed(lines) {
     .map(([text, n]) => ({ text, detail: n > 1 ? `${n} times` : "" }));
 }
 
+// A chat on Discord, which opens to show what was said that day. That's asked for each time the page is
+// opened and only kept in memory, never on the device.
+const talks = new Map(); // "day/name" -> what the server sent
+const drawTalk = new Map(); // "day/name" -> what draws it on the page as it is now
+
+async function fetchTalk(day, name) {
+  const place = `${day}/${name}`;
+  const redraw = () => drawTalk.get(place)(); // the page can have been drawn again meanwhile
+  const before = talks.get(place);
+  talks.set(place, { ...before, problem: "", waiting: true });
+  redraw();
+  let found;
+  try {
+    found = await api("/api/conversation", { day, name, after: before?.more || 0 });
+  } catch (error) {
+    found = { problem: error.status ? error.message : "couldn't reach the server" };
+  }
+  const messages = [...(before?.messages || []), ...(found.messages || [])];
+  talks.set(place, { ...found, messages, more: found.messages ? found.more : before?.more });
+  redraw();
+}
+
+// What someone wrote, as text. Only addresses become links, and nothing is loaded from them.
+function saidText(text) {
+  const box = make("span", "said");
+  for (const part of text.split(/(https?:\/\/[^\s<>]+)/)) {
+    box.append(/^https?:\/\//.test(part) ? outLink(part, part) : part);
+  }
+  return box;
+}
+
+function outLink(address, text) {
+  const link = make("a", "", text);
+  link.href = address;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function talkBox(day, name) {
+  const { messages = [], more, side, problem, waiting: busy } = talks.get(`${day}/${name}`) || {};
+  const box = make("div", "talk");
+  if (side && messages.length) {
+    box.append(make("p", "hint", `Only your side${problem ? `, from your data package: ${problem}` : " of a server is shown"}.`));
+  }
+  let last = null;
+  for (const { at, who, mine, text, files } of messages) {
+    const row = make("div", mine ? "message mine" : "message");
+    const speaker = mine ? "You" : who;
+    if (speaker !== last) row.append(make("span", "small", `${speaker}, ${at}`));
+    last = speaker;
+    if (text) row.append(saidText(text));
+    for (const file of files) row.append(outLink(file.url, file.name));
+    box.append(row);
+  }
+  if (busy) box.append(make("p", "hint", "Getting it from Discord…"));
+  else if (problem && !messages.length) box.append(make("p", "hint", `Can't show this: ${problem}.`), plainButton("Try again", () => fetchTalk(day, name)));
+  else if (problem && !side) box.append(make("p", "hint", `Can't show the rest: ${problem}.`));
+  else if (!messages.length) box.append(make("p", "hint", "Nothing left to show from this day."));
+  if (more && !busy) box.append(plainButton("Show more", () => fetchTalk(day, name)));
+  return box;
+}
+
+function chatRow(day, read) {
+  const [, name] = read.text.match(/^(.+): \d+ messages?$/) || [];
+  if (!name) return lineRow(read, true);
+  const place = `${day}/${name}`;
+  const row = lineRow(read, true);
+  row.classList.add("chat");
+  const words = row.lastChild;
+  const draw = () => {
+    const open = opened.has(`talk ${place}`);
+    const button = make("button", "chat-name", read.text);
+    button.setAttribute("aria-expanded", String(open));
+    button.onclick = () => {
+      if (open) opened.delete(`talk ${place}`);
+      else opened.add(`talk ${place}`);
+      if (!open && !talks.get(place)?.messages?.length && !talks.get(place)?.waiting) fetchTalk(day, name);
+      else draw();
+      words.querySelector("button").focus({ preventScroll: true });
+    };
+    words.replaceChildren(button, ...(read.detail ? [make("span", "small", read.detail)] : []));
+    row.querySelector(".talk")?.remove();
+    if (open) row.append(talkBox(day, name));
+  };
+  drawTalk.set(place, draw);
+  draw();
+  return row;
+}
+
 const opened = new Set(); // "day/name" of lists shown in full
 
 function factCard(day, { name, fields, lines }) {
@@ -127,7 +217,7 @@ function factCard(day, { name, fields, lines }) {
   const rows = full ? read : name === "music" ? mostPlayed(read) : read.slice(0, SHORT_LIST - 1);
   const timed = rows.some((row) => row.time);
   const list = make("ul", "lines");
-  for (const row of rows) list.append(lineRow(row, timed));
+  for (const row of rows) list.append(name === "discord" ? chatRow(day, row) : lineRow(row, timed));
   if (rows.length) card.append(list);
   if (name === "places" && fields.travel) card.append(make("p", "hint", upperFirst(fields.travel)));
   if (long) {

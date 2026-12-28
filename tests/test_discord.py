@@ -3,9 +3,11 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -14,8 +16,9 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import discord_history  # noqa: E402
 import discord_import  # noqa: E402
-from collect import Collector  # noqa: E402
+from collect import Collector, NotReady  # noqa: E402
 from discord_history import Discord, Later, Stopped, Trouble, id_at, sent  # noqa: E402
+from server import make_handler  # noqa: E402
 from stats import Stats  # noqa: E402
 from store import Diary  # noqa: E402
 from summarise import collected  # noqa: E402
@@ -32,7 +35,7 @@ def at(text):
 
 def message(when, author=ME, channel="10", kind=0, extra=0, **more):
     return {"id": str(id_at(at(when)) + extra), "type": kind, "channel_id": channel, "content": SECRET,
-            "author": {"id": author}, **more}
+            "author": author if isinstance(author, dict) else {"id": author}, **more}
 
 
 class DiscordTest(unittest.TestCase):
@@ -98,7 +101,8 @@ class DiscordTest(unittest.TestCase):
         newer = sorted((m for m in self.messages[place] if int(m["id"]) > after), key=lambda m: int(m["id"]))
         if path.endswith("/search"):
             self.assertEqual((query["author_id"], query["sort_order"]), (ME, "asc"))
-            newer = [m for m in newer if m["author"]["id"] == ME]
+            newer = [m for m in newer if m["author"]["id"] == ME and int(m["id"]) < int(query.get("max_id", 1 << 80))
+                     and query.get("channel_id", m["channel_id"]) == m["channel_id"]]
             return {"total_results": len(newer), "messages": [[m] for m in newer[:25]],
                     "threads": [{"id": "52", "name": "July pick"}]}
         return newer[:int(query["limit"])][::-1]
@@ -200,7 +204,7 @@ class DiscordTest(unittest.TestCase):
     def test_stops_when_discord_objects(self):
         for status, body in ((401, {"message": "401: Unauthorized", "code": 0}), (403, {"code": 40002}),
                              (400, {"captcha_key": ["captcha-required"]}), (403, b"<html>blocked</html>")):
-            self.instead, self.asked = [(status, {}, body)], []
+            self.instead, self.asked, self.collector.discord.objected = [(status, {}, body)], [], ""
             self.collector.discord.forever()  # comes back, because it has given up
             self.assertEqual(len(self.asked), 1)
             self.assertTrue(self.collector.discord.status.startswith("not working: "))
@@ -225,7 +229,7 @@ class DiscordTest(unittest.TestCase):
         with self.assertRaises(Stopped) as caught:
             self.collector.discord.visit()
         self.assertNotIn(TOKEN, str(caught.exception))
-        self.collector.discord.token = TOKEN
+        self.collector.discord.token, self.collector.discord.objected = TOKEN, ""
         self.instead = [(302, {"Location": "http://127.0.0.1:1/elsewhere"}, b"")]
         with self.assertRaisesRegex(Trouble, "error 302"):  # it isn't followed
             self.collector.discord.visit()
@@ -313,6 +317,105 @@ class DiscordTest(unittest.TestCase):
                                for n, other in (("10", ROBIN), ("11", ALEX))})
         with self.assertRaisesRegex(ValueError, "different account"):
             discord_import.bring_in(self.collector, path)
+
+    def talk(self, day, name, after=0, collector=None):
+        return (collector or self.collector).conversation(date(2026, 7, day), name, after)
+
+    def test_reading_a_conversation(self):
+        robin = {"author": {"id": ROBIN, "global_name": "Robin"}}
+        mine = {"author": {"id": ME, "username": "sam"}}
+        self.messages["10"] = [
+            message("2026-07-15T02:00", **mine),  # still the 14th
+            message("2026-07-15T20:00", **{**mine, "content": "hi <@2> <:wave:99>", "mentions": [{"id": ROBIN, "global_name": "Robin"}]}),
+            message("2026-07-15T20:01", **{**robin, "content": "<b>look</b> https://example.com/a", "attachments": [
+                {"filename": "cat.png", "url": "https://cdn.example/cat.png"}, {"filename": "bad", "url": "javascript:alert(1)"}]}),
+            message("2026-07-15T20:02", kind=6, **{**robin, "content": ""}),
+            message("2026-07-16T03:00", **{**mine, "content": "night"}),
+            message("2026-07-16T09:00", **mine)]
+        self.collector.discord.visit()
+        self.asked.clear()
+        found = self.talk(15, "Robin")
+        self.assertEqual([(m["at"], m["who"], m["mine"], m["text"]) for m in found["messages"]], [
+            ("20:00", "sam", True, "hi @Robin :wave:"), ("20:01", "Robin", False, "<b>look</b> https://example.com/a"),
+            ("03:00", "sam", True, "night")])
+        self.assertEqual(found["messages"][1]["files"], [{"name": "cat.png", "url": "https://cdn.example/cat.png"}])
+        self.assertEqual((found["more"], found["side"], self.asked), (None, False, ["/channels/10/messages"]))
+        self.collector.run()
+        for saved in self.root.rglob("*"):
+            if saved.is_file():
+                for text in (b"look</b>", b"night", SECRET.encode()):
+                    self.assertNotIn(text, saved.read_bytes())
+        with self.assertRaisesRegex(ValueError, "no chat by that name"):
+            self.talk(15, "Alexis")
+        with self.assertRaisesRegex(ValueError, "no chat by that name"):
+            self.talk(1, "Robin")
+
+    def test_a_long_conversation_comes_in_parts(self):
+        self.messages["10"] = [message("2026-07-15T20:00", extra=n) for n in range(150)] + [message("2026-07-18T10:00")]
+        self.collector.discord.visit()
+        first = self.talk(15, "Robin")
+        second = self.talk(15, "Robin", int(first["more"]))
+        self.assertEqual([len(first["messages"]), len(second["messages"]), second["more"]], [100, 50, None])
+
+    def test_only_your_side_of_a_server(self):
+        self.messages["50"] = [message("2026-07-15T20:00", channel="51"), message("2026-07-15T20:01", ALEX, "51"),
+                               message("2026-07-15T20:02", channel="52")]
+        self.collector.discord.visit()
+        found = self.talk(15, "general in Book Club")
+        self.assertEqual((len(found["messages"]), found["side"]), (1, True))
+
+    def test_a_chat_discord_wont_show(self):
+        collector = self.make("")
+        path = self.package()
+        discord_import.bring_in(collector, path)
+        self.instead = [(403, {}, {"code": 50001})]
+        with self.assertRaisesRegex(NotReady, "won't show"):
+            self.talk(14, "robin7", collector=collector)
+        collector.env["ABOLETH_PACKAGE"] = str(path)
+        self.instead = [(403, {}, {"code": 50001})]
+        found = self.talk(14, "robin7", collector=collector)
+        self.assertEqual([(m["at"], m["mine"], m["text"]) for m in found["messages"]], [("20:00", True, SECRET)])
+        self.assertTrue(found["side"])
+        self.assertIn("won't show", found["problem"])
+
+    def test_tapping_stops_when_discord_objects(self):
+        self.messages["10"] = [message("2026-07-15T20:00")]
+        self.collector.discord.visit()
+        self.instead = [(429, {}, {"retry_after": 60})]
+        with self.assertRaisesRegex(NotReady, "slow down"):
+            self.talk(15, "Robin")
+        self.collector.discord.quiet = 0
+        self.instead = [(401, {}, {})]
+        self.asked.clear()
+        for _ in range(2):
+            with self.assertRaisesRegex(NotReady, "didn't accept"):
+                self.talk(15, "Robin")
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("didn't accept", self.collector.discord.status)
+
+    def test_the_page_can_only_ask_when_signed_in(self):
+        self.messages["10"] = [message("2026-07-15T20:00")]
+        self.collector.discord.visit()
+        self.collector.run()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Diary(self.root), "pass", self.collector))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        address = f"http://127.0.0.1:{server.server_port}"
+
+        def post(path, body, cookie=""):
+            request = urllib.request.Request(address + path, json.dumps(body).encode(), {"X-Aboleth": "1", "Cookie": cookie})
+            with urllib.request.urlopen(request) as reply:
+                return reply.headers, json.load(reply)
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            post("/api/conversation", {"day": "2026-07-15", "name": "Robin"})
+        self.assertEqual(caught.exception.code, 401)
+        cookie = post("/api/login", {"password": "pass"})[0]["Set-Cookie"].split(";")[0]
+        headers, found = post("/api/conversation", {"day": "2026-07-15", "name": "Robin"}, cookie)
+        self.assertEqual((headers["Cache-Control"], found["messages"][0]["text"]), ("no-store", SECRET))
+        with urllib.request.urlopen(urllib.request.Request(address + "/api/offline?tz=Europe/London", headers={"Cookie": cookie})) as reply:
+            self.assertNotIn(SECRET, reply.read().decode())
 
     def test_once_a_night(self):
         discord = self.collector.discord

@@ -325,6 +325,13 @@ def make_handler(diary, password="", collector=None, claude=None):
             if path == "/api/monzo/disconnect" and collector:
                 collector.monzo.disconnect()
                 return self.reply(200, collector.monzo.status())
+            if path == "/api/conversation":  # sent, not in the address, because proxies keep those in their logs
+                try:
+                    if not collector:
+                        raise NotReady("Discord isn't connected")
+                    return self.reply(200, collector.conversation(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
+                except NotReady as error:
+                    return self.reply(200, {"problem": str(error)})
             moment = local_time(data.get("tz"))
             if path == "/api/ask":
                 with lock:
