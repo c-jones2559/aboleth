@@ -121,7 +121,7 @@ function trackCard(track, fresh) {
 }
 
 // How many there are, and the ones that are closest.
-function summaryCard() {
+function trophyCase() {
   const earned = milestones(achieved).length;
   const all = earned + achieved.reduce((sum, { ahead = [] }) => sum + ahead.length, 0);
   const card = make("section", "group trophy-case");
@@ -166,7 +166,7 @@ function renderAchievements(fresh, trouble = "") {
   const cards = [];
   if (trouble) cards.push(make("p", "hint", trouble));
   if (achieved) {
-    cards.push(summaryCard());
+    cards.push(trophyCase());
     // Ones kept on the phone from an older version have no sections.
     for (const section of new Set(achieved.map((track) => track.section))) {
       if (section) cards.push(make("h2", "part", section));
