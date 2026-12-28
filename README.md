@@ -201,7 +201,7 @@ are written from their days, and years from their months.
 
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
-you wrote, and what was collected, spending and health included, with your notes on it. The people, groups, channels and servers
+you wrote, and what was collected, spending and health included. The people, groups, channels and servers
 in what comes from [Discord](#discord) go as stand-ins. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
