@@ -6,6 +6,9 @@ switch counts straight away. No keys or passwords go in it: those stay in .env o
 
 import copy
 import json
+import re
+import secrets
+from urllib.parse import urlsplit
 
 from stats import Stats
 
@@ -26,7 +29,25 @@ USUAL = {
     "claude": dict.fromkeys(SEEN, True),
     "summaries": {"on": True, "old": None},
     "page": {"hidden": [], "fun_facts": True, "on_this_day": True},
+    # A nudge through ntfy. The topic is made up here, and "page" is where tapping the reminder goes.
+    "reminder": {"on": False, "time": "21:00", "address": "", "topic": "", "page": ""},
 }
+
+
+def web_address(text):
+    """The address of a server, such as https://ntfy.example.com, however it was typed."""
+    text = text.strip().rstrip("/") if isinstance(text, str) else None
+    if text == "":
+        return ""
+    try:
+        parts = urlsplit(text if "://" in text else f"https://{text}")
+        fine = (parts.scheme in ("http", "https") and re.fullmatch(r"[\w.-]+|\[[\da-f:.]+\]", parts.netloc.removesuffix(f":{parts.port}"))
+                and not (parts.path or parts.query or parts.fragment))
+    except (TypeError, ValueError):
+        fine = False
+    if not fine:
+        raise ValueError("That address should look like https://ntfy.example.com, with nothing after it.")
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def _fits(section, name, value):
@@ -34,6 +55,15 @@ def _fits(section, name, value):
         return value is None or (type(value) is int and 0 <= value <= MOST_OLD)
     if name == "hidden":
         return isinstance(value, list) and all(part in SECTIONS for part in value)
+    if name == "time":
+        return isinstance(value, str) and bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value))
+    if name == "topic":
+        return isinstance(value, str) and bool(re.fullmatch(r"[\w-]{0,64}", value, re.ASCII))
+    if name in ("address", "page"):
+        try:
+            return web_address(value) == value
+        except ValueError:
+            return False
     return type(value) is bool
 
 
@@ -74,9 +104,14 @@ class Settings:
             for name, value in part.items():
                 if name not in USUAL[section]:
                     raise ValueError("There's no such setting.")
+                if name in ("address", "page"):
+                    value = web_address(value)
                 if not _fits(section, name, value):
                     raise ValueError("That setting can't be that.")
                 found[section][name] = value
+        if found["reminder"]["on"] and not found["reminder"]["topic"]:
+            # ntfy has no other lock: whoever knows the name can read it, so it can't be one to guess.
+            found["reminder"]["topic"] = f"aboleth-{secrets.token_hex(12)}"
         self.diary._write(self.path, json.dumps(found, indent=1) + "\n")
         return found
 

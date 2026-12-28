@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from achievements import achievements
 from ask import Asker, Helper
 from collect import Collector, NotReady
+from reminder import Reminder
 from settings import Settings
 from stats import Stats
 from status import Status
@@ -149,7 +150,7 @@ def offline_copy(diary, moment, collector, status):
             "sources": collector.connected() if collector else {}, "settings": Settings(diary).read()}
 
 
-def settings_page(diary, collector, ask_ready):
+def settings_page(diary, collector, ask_ready, reminder=None):
     """What the Settings page shows. Keys and passwords stay in .env, and nothing here says what they are."""
     folder = diary.root / ".aboleth"
     try:
@@ -161,7 +162,8 @@ def settings_page(diary, collector, ask_ready):
     except FileNotFoundError:
         backup = None
     return {"settings": Settings(diary).read(), "connections": collector.connections() if collector else [],
-            "ask": ask_ready, "summaries": runs, "backup": backup}
+            "ask": ask_ready, "summaries": runs, "backup": backup,
+            "reminder": {"zone": reminder.zone_name, "problem": reminder.problem} if reminder else None}
 
 
 def zip_diary(diary, file):
@@ -206,7 +208,7 @@ def edit_timeline(timeline, data):
         raise ValueError("Unknown change.")
 
 
-def make_handler(diary, password="", collector=None, claude=None):
+def make_handler(diary, password="", collector=None, claude=None, reminder=None):
     lock = threading.Lock()
     stats = Stats(diary)
     status = Status(stats, collector)
@@ -306,7 +308,7 @@ def make_handler(diary, password="", collector=None, claude=None):
             if url.path == "/api/ask":  # also outside the lock, because Asker holds it while it searches
                 return self.reply(200, asker.result(query["id"]) if "id" in query else {"ready": asker.ready()})
             if url.path == "/api/settings":
-                return self.reply(200, settings_page(diary, collector, asker.ready()))
+                return self.reply(200, settings_page(diary, collector, asker.ready(), reminder))
             if url.path == "/api/download":
                 return self.send_diary()
             if url.path == "/monzo/callback":
@@ -394,6 +396,8 @@ def make_handler(diary, password="", collector=None, claude=None):
                     return self.reply(200, collector.conversation(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
+            if path == "/api/reminder/test" and reminder:  # outside the lock, because ntfy can be slow
+                return self.reply(200, {"problem": reminder.test()})
             moment = local_time(data.get("tz"))
             if path == "/api/ask" and "stop" in data:
                 asker.stop(str(data["stop"]))
@@ -432,14 +436,16 @@ def main():
     collector = Collector(diary, os.environ)
     password = os.environ.get("ABOLETH_PASSWORD", "")
     claude = Helper(Path(os.environ.get("ABOLETH_LINK") or Path(__file__).parent / "link") / "claude.sock")
+    reminder = Reminder(diary, collector.zone_name)
     port = int(os.environ.get("ABOLETH_PORT") or 8721)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password, collector, claude))
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(diary, password, collector, claude, reminder))
     print(f"aboleth is on http://localhost:{port}, writing to {diary.root.resolve()}", flush=True)
     if not password:
         print("No ABOLETH_PASSWORD set: anyone who can reach this port can read the diary.", flush=True)
     if not diary.location:
         print("No ABOLETH_LAT/ABOLETH_LON set: treating 06:00 as dawn.", flush=True)
     collector.start()
+    reminder.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
