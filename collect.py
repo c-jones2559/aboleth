@@ -42,6 +42,8 @@ HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
          "reminders", "discord", "spending", "weather")
+ARCHIVE_AFTER = 10  # days until Open-Meteo's archive is sure to have a day. Its forecasts cover the time before
+OLD_WEATHER_DAYS = 366  # how much of the old weather to look up on each check
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
 FILE_PAGES = 50  # how much of Nextcloud's file history to read on each check, 200 changes to a page
 FILE_LINES = 20  # past this many in a day, files are counted by folder instead
@@ -398,15 +400,64 @@ def dawarich_months(url, key):
         raise NotReady("its list of months has changed shape, so aboleth needs updating") from None
 
 
-def weather_days(location, zone_name):
+def archived():
+    """The last day that Open-Meteo's archive is sure to have."""
+    return datetime.fromtimestamp(time.time(), timezone.utc).date() - timedelta(days=ARCHIVE_AFTER)
+
+
+def weather_days(location, zone_name, first=None, last=None):
+    """{day: weather}, for the last few days or for the days from `first` to `last`."""
     names = ("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum",
              "sunrise", "sunset")
+    url, span = "https://api.open-meteo.com/v1/forecast", {"past_days": REDO_DAYS, "forecast_days": 1}
+    if first:
+        span = {"start_date": first.isoformat(), "end_date": last.isoformat()}
+        if last <= archived():
+            url = "https://archive-api.open-meteo.com/v1/archive"
     # Two decimals is about a kilometre: enough for weather, without giving out an address.
-    reply = fetch_json("https://api.open-meteo.com/v1/forecast", {
+    reply = fetch_json(url, {
         "latitude": round(location[0], 2), "longitude": round(location[1], 2),
-        "daily": ",".join(names), "timezone": zone_name, "past_days": REDO_DAYS, "forecast_days": 1})
+        "daily": ",".join(names), "timezone": zone_name, **span})
     daily = reply.get("daily", {})
     return {day: {name: daily[name][i] for name in names} for i, day in enumerate(daily.get("time", []))}
+
+
+def rough(lat, lon):
+    """Which town, more or less: one decimal is about ten kilometres."""
+    return round(lat, 1), round(lon, 1)
+
+
+def rough_places(lines, stops, zone):
+    """{day: rough place} from what dawarich_map found: where most of the waking day was spent."""
+    scores = {}
+
+    def score(day, place, points):
+        places = scores.setdefault(day, {})
+        places[place] = places.get(place, 0) + points
+
+    for began, ended, _, lat, lon in stops:
+        day = datetime.fromtimestamp(began, zone).date()
+        while (start := datetime(day.year, day.month, day.day, tzinfo=zone).timestamp()) < ended:
+            whole = min(ended, start + 24 * HOUR) - max(began, start)
+            awake = min(ended, start + 22 * HOUR) - max(began, start + 8 * HOUR)
+            score(day, rough(lat, lon), max(0, whole) + 10 * max(0, awake))
+            day += timedelta(days=1)
+    for began, _, points in lines:  # hardly counts, so it only decides a day without any stops
+        score(datetime.fromtimestamp(began, zone).date(), rough(*points[-1]), 1)
+    return {day: max(places, key=places.get) for day, places in scores.items()}
+
+
+def weather_requests(places):
+    """[(place, first day, last day)] that cover {day: place} without asking for each day separately."""
+    spans, archive = {}, archived()
+    for day, place in sorted(places.items()):
+        mine = spans.setdefault(place, [])
+        # A few days too many beats another request, but newer days come from somewhere else.
+        if mine and (day - mine[-1][1]).days <= 31 and not mine[-1][1] <= archive < day:
+            mine[-1][1] = day
+        else:
+            mine.append([day, day])
+    return [(place, first, last) for place, mine in spans.items() for first, last in mine]
 
 
 def vikunja_tasks(url, key, since):
@@ -1143,6 +1194,13 @@ class Collector:
                 report["Weather"] = "working"
             except NotReady as error:
                 report["Weather"] = f"not working: {error}"
+            try:
+                self._save_old_weather()
+                report["Old weather"] = "working"
+            except NotReady as error:
+                report["Old weather"] = f"not working: {error}"
+            except Exception as error:
+                report["Old weather"] = f"not working: {type(error).__name__}: {error}"
         if self.env.get("GITHUB_TOKEN"):
             try:
                 self._save_github(self.env["GITHUB_TOKEN"])
@@ -1193,9 +1251,7 @@ class Collector:
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
-            for day, data in (weather or {}).items():
-                noon = self.midnight(date.fromisoformat(day)) + 43200
-                self._add(db, "weather", day, noon, noon, data)
+            self._add_weather(db, weather or {})
             if self._note(db, "not spending") != NOT_SPENDING:  # write every day again from our own copy
                 db.execute("DELETE FROM notes WHERE name = 'from spending'")
                 self._set_note(db, "not spending", NOT_SPENDING)
@@ -1222,6 +1278,61 @@ class Collector:
                     db.rollback()
                     report[source or f"{name}.md"] = f"not working: {type(error).__name__}: {error}"
         return report
+
+    def _add_weather(self, db, days):
+        for day, data in days.items():
+            noon = self.midnight(date.fromisoformat(day)) + 43200
+            self._add(db, "weather", day, noon, noon, data)
+
+    def _save_old_weather(self):
+        """Fill in the days since the diary began that have no weather, a year at a time, newest first.
+
+        Once it has been through them all, it looks again once a day, for days that were missed.
+        """
+        now = time.time()
+        with self.lock, closing(self._open()) as db:
+            state = self._note(db, "old weather", {"before": None, "began": 0, "failed": 0})
+            have = {row[0] for row in db.execute("SELECT key FROM events WHERE kind = 'weather' "
+                                                 "AND json_extract(data, '$.temperature_2m_max') IS NOT NULL")}
+        if now - state["failed"] < HOUR or (not state["before"] and now - state["began"] < 86400):
+            return
+        if not state["before"]:
+            state.update(before=self.local(now).date().isoformat(), began=now)
+        day, first = date.fromisoformat(state["before"]) - timedelta(days=1), self._first_day()
+        while day >= first and day.isoformat() in have:
+            day -= timedelta(days=1)
+        oldest = max(first, day - timedelta(days=OLD_WEATHER_DAYS - 1))
+        missing = [d for n in range((day - oldest).days + 1)
+                   if (d := oldest + timedelta(days=n)).isoformat() not in have]
+        state["failed"] = now  # until it has worked
+        with self.lock, closing(self._open()) as db, db:
+            self._set_note(db, "old weather", state)
+        if missing:
+            places = self._weather_places(missing)
+            for place, since, until in weather_requests(places):
+                found = weather_days(place, self.zone_name, since, until)
+                found = {d: data for d, data in found.items() if data["temperature_2m_max"] is not None
+                         and places.get(date.fromisoformat(d)) == place}
+                with self.lock, closing(self._open()) as db, db:
+                    self._add_weather(db, found)
+                    self._redo(db, since, ("weather",))
+        state.update(failed=0, before=oldest.isoformat() if oldest > first else None)
+        with self.lock, closing(self._open()) as db, db:
+            self._set_note(db, "old weather", state)
+
+    def _weather_places(self, days):
+        """{day: rough place} for looking up old weather. The places are never saved."""
+        places = {}
+        if self.env.get("DAWARICH_KEY"):
+            if not dawarich_months(*self._dawarich()):  # the wrong weather would stay for good
+                raise NotReady("waiting for Dawarich to have some history")
+            day = days[0]
+            while day <= days[-1]:
+                following = day + timedelta(days=28)
+                places.update(rough_places(*dawarich_map(
+                    *self._dawarich(), self.midnight(day), min(self.midnight(following), time.time())), self.zone))
+                day = following
+        return {day: places.get(day) or rough(*self.diary.location) for day in days}
 
     def _save_github(self, token):
         """Look through the repositories that were pushed to since last time, one at a time."""
