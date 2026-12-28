@@ -158,7 +158,7 @@ function summariesCard({ settings, summaries }) {
     const select = make("select");
     const usual = summaries?.old;
     const numbers = [...new Set([...OLD_A_NIGHT, ...(old === null ? [] : [old])])].sort((a, b) => a - b);
-    select.append(new Option(usual === undefined ? "Server's own" : `Server's own (${usual})`, ""),
+    select.append(new Option(usual === undefined ? "Default" : `Default: ${usual}`, ""),
       ...numbers.map((n) => new Option(n || "None", n)));
     select.value = old ?? "";
     select.onchange = () => {
