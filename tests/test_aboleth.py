@@ -220,7 +220,7 @@ class StoreTest(unittest.TestCase):
         self.update("alex", name="Alexandra", aliases=["Al"])
         self.update("read", group="Goals", name="read a page")
         self.assertEqual(self.diary.read(DAY)["activities"]["people"], ["Alexandra", "sam"])
-        self.assertEqual(self.diary.catalogue("people")["Alexandra"], {"days": 1, "last": "2026-12-25"})
+        self.assertEqual(self.diary.catalogue("people")["Alexandra"], {"days": 1, "last": "2026-12-25", "latest": ["2026-12-25"]})
         self.assertEqual(self.diary.streaks(date(2026, 12, 26)), {"": 1, "read a page": 10})
         self.diary.save(DAY, {**self.diary.read(DAY), "activities": {"people": ["al", "Alexandra"]}}, NOW)
         self.assertIn("people: [Alexandra]\n", self.path.read_text())
@@ -241,7 +241,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(after[2:], [["Hobbies", "walk"], ["Places", "home", "chess"]])
         # The day it was ticked on follows it, on the page and in the counts.
         self.assertEqual(self.diary.read(DAY)["activities"], {"people": ["alex"], "hobbies": ["walk"], "places": ["chess"]})
-        self.assertEqual(self.diary.catalogue("places"), {"chess": {"days": 1, "last": "2026-12-25"}})
+        self.assertEqual(self.diary.catalogue("places"), {"chess": {"days": 1, "last": "2026-12-25", "latest": ["2026-12-25"]}})
         self.arrange("hide", "Places", {"hidden": True}, "chess")
         self.assertTrue(self.item("chess", "places")["hidden"])
         self.arrange("add", "People", None, "home")
@@ -288,34 +288,17 @@ class StoreTest(unittest.TestCase):
             folder = self.root / day
             folder.mkdir(parents=True)
             (folder / "entry.md").write_text(f"---\npeople: {people}\n---\n")
-        expected = {"alex": {"days": 2, "last": "2021-03-02"}, "ROBIN": {"days": 2, "last": "2021-03-02"},
-                    "kim": {"days": 1, "last": "2026-12-01"}}
+        expected = {"alex": {"days": 2, "last": "2021-03-02", "latest": ["2021-03-01", "2021-03-02"]},
+                    "ROBIN": {"days": 2, "last": "2021-03-02", "latest": ["2021-03-01", "2021-03-02"]},
+                    "kim": {"days": 1, "last": "2026-12-01", "latest": ["2026-12-01"]}}
         self.assertEqual(self.diary.catalogues(["folk", "games"]), {"folk": expected, "games": {}})
         # Changed, new and deleted files are noticed.
         (self.root / "2021/03/02/entry.md").write_text("---\npeople: [kim]\n---\n")
         (self.root / "2026/12/01/entry.md").unlink()
         self.assertEqual(self.diary.catalogue("folk"), {
-            "alex": {"days": 1, "last": "2021-03-01"}, "Robin": {"days": 1, "last": "2021-03-01"},
-            "kim": {"days": 1, "last": "2021-03-02"}})
-
-    def test_when_things_were_added(self):
-        def added(day):
-            group = self.diary.groups()[0]
-            return self.diary.added(group, self.diary.catalogue("people"), date.fromisoformat(day))
-
-        path = self.diary.activities_path
-        path.write_text("## People\n- alex\n- sam\n")
-        self.diary.save(DAY, entry(activities={"people": ["alex"]}), NOW)
-        # Nothing says when sam was added, so it counts from now. alex has been picked, so that counts.
-        self.assertEqual(added("2026-12-27"), {"sam": "2026-12-27"})
-        path.write_text("## People\n- alexandra (aka alex)\n- samuel (aka sam)\n- kim\n")
-        self.assertEqual(added("2027-02-01"), {"samuel": "2026-12-27", "kim": "2027-02-01"})
-        path.write_text("## People\n- samuel\n")
-        added("2027-03-01")
-        path.write_text("## People\n- samuel\n- alexandra\n")  # taken off, then put back
-        self.assertEqual(added("2027-04-01"), {"samuel": "2026-12-27", "alexandra": "2027-04-01"})
-        (self.root / ".aboleth/added.json").write_text("broken")
-        self.assertEqual(added("2027-05-01"), {"samuel": "2027-05-01", "alexandra": "2027-05-01"})
+            "alex": {"days": 1, "last": "2021-03-01", "latest": ["2021-03-01"]},
+            "Robin": {"days": 1, "last": "2021-03-01", "latest": ["2021-03-01"]},
+            "kim": {"days": 1, "last": "2021-03-02", "latest": ["2021-03-02"]}})
 
     def test_memories(self):
         def log(day, **changes):

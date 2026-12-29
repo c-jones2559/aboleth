@@ -145,7 +145,8 @@ def offline_copy(diary, moment, collector, status):
     return {"now": now, "groups": groups, "from": days[-1].isoformat(), "to": days[0].isoformat(),
             "streaks": diary.streaks(days[-1]), "entries": entries,
             "facts": {day.isoformat(): day_facts(diary, day, collector, statuses[day]) for day in days},
-            "seen": seen, "added": {g["key"]: diary.added(g, seen[g["key"]], days[0]) for g in lists},
+            "seen": seen,
+            "added": {},  # unused, but a page kept on a device from before December 2026 breaks without it
             "memories": {day.isoformat(): diary.memories(day) for day in ahead},
             "sources": collector.connected() if collector else {}, "settings": Settings(diary).read()}
 

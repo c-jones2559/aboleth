@@ -209,9 +209,11 @@ aren't on the list. Picking one of those for today puts them on the list.
 Games are in order of when you ticked them: the five most recent first, then the rest by how many
 days they're on. Time played on Steam doesn't count towards that.
 
-People who haven't been picked in about six months (183 days) are put away: off the page, but still
-in the search. Nothing is changed in `activities.md`, and picking them brings them back. Someone new
-to the list gets six months from when they joined it, which is noted in `diary/.aboleth/added.json`.
+People are on the page once you've ticked them on 3 different days in the last year, so someone you
+meet once doesn't stay there. After about six months (183 days) without being ticked, they're off it
+again. Everyone else is still in the search, where you can add, find and tick them, and still counts
+everywhere else. This is worked out from your entries, so nothing changes in `activities.md`. The numbers
+are `REGULAR_DAYS`, `REGULAR_WITHIN` and `AWAY_AFTER` in `static/rules.js`.
 
 The group called `Goals` is different: it shows as a daily checklist with streaks. To carry on a
 streak from another app, put its length and the last day it covers after the name:

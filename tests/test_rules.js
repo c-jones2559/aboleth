@@ -1,7 +1,7 @@
 // Run with: node --test tests/*.js
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isCovered, isList, nameFit, periodOf, recentFirst, runUpTo, settle, shift } = require("../static/rules.js");
+const { isCovered, isList, isRegular, nameFit, periodOf, recentFirst, runUpTo, settle, shift } = require("../static/rules.js");
 
 const item = (name, aliases = []) => ({ name, aliases });
 const group = (key, items, aliases = []) => ({ key, items, aliases });
@@ -68,4 +68,15 @@ test("the five latest games come first, then the most played", () => {
   const order = recentFirst([..."nabcdefgh"], (name) => played[name] || null);
   assert.equal(order.join(""), "dfebg" + "ahc" + "n");
   assert.deepEqual(recentFirst(["y", "x"], () => null), ["y", "x"]);
+});
+
+test("people are on the page after three days in a year, until six months without them", () => {
+  const today = "2026-12-28";
+  assert.equal(isRegular([], today), false);
+  assert.equal(isRegular(["2026-12-26", "2026-12-28"], today), false);
+  assert.equal(isRegular(["2026-12-28", "2026-12-28", "2026-12-26"], today), false); // the same day twice
+  assert.equal(isRegular(["2026-12-28", "2025-12-28", "2026-03-01"], today), true);
+  assert.equal(isRegular(["2026-12-28", "2025-12-27", "2026-03-01"], today), false); // one is over a year ago
+  assert.equal(isRegular(["2026-01-05", "2026-02-01", "2026-06-28"], today), true);
+  assert.equal(isRegular(["2026-01-05", "2026-02-01", "2026-06-27"], today), false);
 });
