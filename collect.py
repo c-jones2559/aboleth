@@ -35,6 +35,9 @@ from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
 
 EVERY = 600  # seconds between checks
+LOOK = 5  # seconds between looks for a request to collect now
+STALE = 3600  # seconds after which nobody is waiting for one any more
+ASKED, ANSWERED = "collect-now.json", "collected-now.json"  # the request and its answer, in .aboleth
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
 TALK = 200  # messages of a conversation to show at once
@@ -1004,6 +1007,30 @@ def sleep_blocks(rows):
             for start, end in merged(spans, gap=HOUR)]
 
 
+# ---------- asking for a round now ----------
+
+def collect_now(diary, since, until=None, patience=1800, notice=60):
+    """Has the running aboleth collect what's missing from the day `since` on, and waits for it.
+
+    summarise.py uses this from outside the container, and the diary folder is what they both reach.
+    `until` is the time that Discord has to be read up to, if it's wanted. Returns the names of what
+    couldn't be collected, or None if there was no answer in time."""
+    folder, asked, began = diary.root / ".aboleth", time.time(), time.monotonic()
+    diary._write(folder / ASKED, json.dumps({"asked": asked, "since": since.isoformat(), "until": until}) + "\n")
+    heard = False
+    while time.monotonic() - began < (patience if heard else notice):
+        try:
+            answer = json.loads((folder / ANSWERED).read_text(encoding="utf-8"))
+            if answer["asked"] == asked:
+                heard = True
+                if answer["done"]:
+                    return answer["missing"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # not there yet
+        time.sleep(min(2, notice / 10))
+    return None
+
+
 # ---------- the collector ----------
 
 class Collector:
@@ -1018,6 +1045,8 @@ class Collector:
             self.phone_key = ""
         self.lock = threading.RLock()
         self.wake = threading.Event()
+        self.request = None  # what collect_now() asked for, until it's answered
+        self.heard = None  # when the last of those was asked
         self.said = {}
         self.worked = None  # {source: when it last worked}, read when it's first needed
         self.monzo = Monzo(self.env.get("MONZO_CLIENT_ID", ""), self.env.get("MONZO_CLIENT_SECRET", ""),
@@ -1175,6 +1204,52 @@ class Collector:
             current = self._note(db, f"from {name}")
             if current and day.isoformat() < current:
                 self._set_note(db, f"from {name}", day.isoformat())
+
+    # a round for someone who's waiting
+
+    def heed(self):
+        """Look for a request from collect_now(), and get started on it."""
+        try:
+            found = json.loads((self.diary.root / ".aboleth" / ASKED).read_text(encoding="utf-8"))
+            asked, since = float(found["asked"]), date.fromisoformat(found["since"])
+            until = None if found["until"] is None else min(float(found["until"]), time.time())
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        if asked == self.heard or not 0 <= time.time() - asked < STALE:
+            return
+        self.heard = asked
+        self._answer(asked)
+        with self.lock, closing(self._open()) as db, db:
+            self._redo(db, since)
+        if self.discord and until is not None:
+            self.discord.catch_up(until)
+        self.request = {"asked": asked, "until": until}
+        self.wake.set()
+
+    def _answer(self, asked, done=False, missing=()):
+        self.diary._write(self.diary.root / ".aboleth" / ANSWERED,
+                          json.dumps({"asked": asked, "done": done, "missing": list(missing)}) + "\n")
+
+    def _ready(self):
+        """The request that the next round will complete, which is none while Discord is still being read."""
+        return None if self.discord and self.discord.wanted is not None else self.request
+
+    def _answer_with(self, request, report):
+        missing = [source for source, state in report.items() if state.startswith("not working")]
+        until = request["until"]
+        if self.discord and until is not None and self.chats.done < until and "Discord" not in missing:
+            missing.append("Discord")
+        self._answer(request["asked"], True, missing)
+        if self.request is request:
+            self.request = None
+
+    def listen(self):
+        while True:
+            try:
+                self.heed()
+            except (OSError, sqlite3.Error) as error:
+                print(f"Collecting on request: not working: {type(error).__name__}", flush=True)
+            time.sleep(LOOK)
 
     # one round of collecting
 
@@ -2265,7 +2340,7 @@ class Collector:
         add("Steam", "Steam", bool(self.env.get("STEAM_KEY") and self.env.get("STEAM_ID")))
         add("Discord", "Discord", bool(self.discord))
         if self.discord:
-            rows[-1]["at"] = self.chats.done or None  # it only reads once a night
+            rows[-1]["at"] = self.chats.done or None  # it only reads once or twice a day
         add("Dawarich", "Dawarich", bool(self.env.get("DAWARICH_KEY")))
         add("Nextcloud calendars", "Nextcloud", bool(self._nextcloud()))
         add("Nextcloud files", "Nextcloud files", bool(self._wants_files()))
@@ -2330,7 +2405,7 @@ class Collector:
         else:
             report["Monzo"] = "off: no MONZO_CLIENT_ID and MONZO_CLIENT_SECRET in .env"
         if self.discord:
-            # Asks nothing of Discord. The server does that, once a night.
+            # Asks nothing of Discord. The server does that, once or twice a day.
             done, kept = self.chats.done, self.chats.count()
             with closing(self._open()) as db:
                 total = db.execute("SELECT count(*) FROM events WHERE kind = 'discord message'").fetchone()[0]
@@ -2392,6 +2467,7 @@ class Collector:
     def forever(self):
         while True:
             self.wake.clear()
+            request = self._ready()  # before the round, so that it has everything Discord sent
             try:
                 report = self.run()
             except Exception as error:  # one bad round must never take the diary page down
@@ -2405,10 +2481,16 @@ class Collector:
                 self._note_working(report)
             except sqlite3.Error:
                 pass  # only the Settings page misses it
+            if request:
+                try:
+                    self._answer_with(request, report)
+                except (OSError, sqlite3.Error):
+                    pass  # whoever is waiting gives up after a while
             self.wake.wait(EVERY)
 
     def start(self):
         threading.Thread(target=self.forever, daemon=True).start()
+        threading.Thread(target=self.listen, daemon=True).start()
         if self.discord:
             self.discord.start()
 

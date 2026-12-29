@@ -377,6 +377,7 @@ class ChatsTest(SummariseTest):
         self.assertNotIn("nobody answered", self.material)
         self.assertNotIn("robin", self.material.casefold())
         self.assertIn("Don't quote chats", self.instructions)
+        self.assertIn(["Discord", "discord here"], self.diary.summary("day", self.day)["points"])
         self.assertEqual(self.diary.summary("day", self.day)["paragraphs"], ["You heard Robin Reed found a flat."])
         self.reply = {}
         self.assertEqual(self.night(old=1)[0], f"{self.old:%A} {self.old.day} {self.old:%B %Y}")
@@ -405,6 +406,37 @@ class ChatsTest(SummariseTest):
         self.assertEqual(len(self.night()), 1)
         self.assertIn("lake", self.material)
         self.assertEqual(self.night(), [])
+
+    def test_it_collects_what_is_missing_first(self):
+        self.log(self.day)
+        self.log(self.old)
+        self.read_up_to(self.day)
+        asked = []
+
+        def collect(diary, since, until):
+            asked.append((since, until))
+            self.write(self.day, ("Friend", "2"), "1", "off to the lake")
+            self.put(self.day, "music", "---\nplays: 3\n---\n\n" + "- 14:02 One by Al\n" * 3)
+            if len(asked) > 1:
+                self.read_up_to(TODAY)
+            return [] if len(asked) > 1 else ["Discord"]
+
+        def night():
+            self.asked.clear()
+            Summariser(self.diary, self.ask, say=self.said.append, chats=self.chats, calendar=Collector(self.diary, {}),
+                       collect=collect).night(TODAY)
+            return len(self.asked)
+
+        self.assertEqual(night(), 1)
+        end = datetime(TODAY.year, TODAY.month, TODAY.day, 6, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(asked, [(self.day, end)])
+        self.assertIn("One by Al (3 plays)", self.material)
+        self.assertIn(["Soundtrack", "Al, 3 plays"], self.diary.summary("day", self.day)["points"])
+        self.assertNotIn("lake", self.material)
+        self.assertIn("couldn't collect from Discord, so going on without", self.said)
+        self.assertEqual(night(), 1)  # an hour later, for the chats
+        self.assertIn("lake", self.material)
+        self.assertEqual((night(), len(asked)), (0, 2))
 
     def test_a_good_summary_outlives_a_no(self):
         self.log(self.day)

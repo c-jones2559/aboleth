@@ -86,6 +86,7 @@ class DiscordTest(unittest.TestCase):
         collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London", "DISCORD_FROM": begin,
                                                      "ABOLETH_CHATS": str(self.root.parent)})
         collector.discord.stop = mock.Mock(wait=self.waits.append, is_set=lambda: False)
+        collector.discord.nudge = mock.Mock(wait=self.waits.append)
         return collector
 
     def answer(self, path, query):
@@ -277,7 +278,8 @@ class DiscordTest(unittest.TestCase):
     def test_waits_to_be_told_where_to_start(self):
         discord = self.make("").discord
         rounds = []
-        discord.stop = mock.Mock(wait=rounds.append, is_set=lambda: len(rounds) == 2)
+        discord.nudge = mock.Mock(wait=rounds.append)
+        discord.stop = mock.Mock(is_set=lambda: len(rounds) == 2)
         discord.forever()
         self.assertEqual((self.asked, rounds), ([], [600, 600]))
         self.assertIn("waiting for your data package", discord.status)
@@ -506,9 +508,60 @@ class DiscordTest(unittest.TestCase):
         discord = self.collector.discord
         self.assertTrue(discord.due(self.now))
         discord.visit()
-        self.assertFalse(discord.due(at("2026-07-21T03:59")))
-        self.assertTrue(discord.due(at("2026-07-21T04:00")))
+        self.assertFalse(discord.due(at("2026-07-21T09:59")))
+        self.assertTrue(discord.due(at("2026-07-21T10:00")))
+        self.now = at("2026-07-21T06:10")
+        discord.catch_up(at("2026-07-21T06:00"))  # a summary wants yesterday
+        self.assertTrue(discord.due(self.now))
+        discord.visit()
+        discord._settle(False)
+        self.assertIsNone(discord.wanted)
+        self.assertFalse(discord.due(at("2026-07-21T10:00")))
+        self.assertTrue(discord.due(at("2026-07-22T10:00")))
         self.assertAlmostEqual(sent(id_at(self.now)), self.now, places=2)
+
+    def ask_for_a_round(self, until):
+        folder = self.root / ".aboleth"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "collect-now.json").write_text(json.dumps({"asked": self.now, "since": "2026-07-19", "until": until}))
+        self.collector.heed()
+
+    def answer_now(self):
+        return json.loads((self.root / ".aboleth/collected-now.json").read_text())
+
+    def test_a_summary_can_have_it_catch_up(self):
+        self.collector.discord.visit()
+        self.now = at("2026-07-21T06:10")
+        self.messages["10"] = [message("2026-07-21T05:30")]  # before dawn, so still the 20th
+        self.ask_for_a_round(at("2026-07-21T06:00"))
+        self.assertFalse(self.answer_now()["done"])
+        self.assertIsNone(self.collector._ready())  # until Discord has been read
+        self.collector.discord.stop.is_set = mock.Mock(side_effect=[False, True])
+        self.collector.discord.forever()
+        request = self.collector._ready()
+        self.collector._answer_with(request, self.collector.run())
+        self.assertEqual((self.answer_now()["done"], self.answer_now()["missing"]), (True, []))
+        self.assertIn("messages: 1\n", self.file(20))
+        self.collector.heed()  # the same request again
+        self.assertIsNone(self.collector.request)
+
+    def test_catching_up_stops_when_discord_objects(self):
+        for instead, asked in (((429, {}, {"retry_after": 3000}), 1), ((401, {}, {}), 1)):
+            self.now += 86400
+            self.collector = self.make()
+            self.collector.discord.visit()
+            self.now += 86400
+            self.instead = [instead]
+            self.asked.clear()
+            self.ask_for_a_round(self.now)
+            self.collector.discord.stop.is_set = mock.Mock(side_effect=[False, True])
+            self.collector.discord.forever()
+            self.collector._answer_with(self.collector._ready(), self.collector.run())
+            self.assertEqual((self.answer_now()["done"], self.answer_now()["missing"]), (True, ["Discord"]))
+            self.assertEqual(len(self.asked), asked)
+        self.now += 60
+        self.ask_for_a_round(self.now)  # it refused, so it isn't asked any more
+        self.assertIsNone(self.collector.discord.wanted)
 
     def test_off_without_a_token(self):
         collector = Collector(Diary(self.root), {"DISCORD_TOKEN": ""})

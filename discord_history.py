@@ -24,7 +24,8 @@ SLOWEST = 60  # the longest it gets between requests from being told to slow dow
 PATIENCE = 600  # longest wait Discord can ask for before it's left until later
 TRIES = 3  # how often to ask for the same thing when told to wait
 HOUR = 3600
-NIGHT = 4  # the hour to look for new messages
+NIGHT = 4  # the hour from which reading counts for the day before
+FALLBACK = 10  # the hour to look for new messages if a summary hasn't asked for them since then
 AGAIN = 86400  # how much of a server to look at again, because its search can lag behind
 TAPPED = 3  # seconds that someone waiting at the page can be held up by other reading
 UNFINISHED = 2 * 86400  # how long a call can go on before it's taken to have no end
@@ -119,6 +120,8 @@ class Discord:
         self.pace = PACE  # seconds between requests, which grows each time Discord says it's too fast
         self.allowed = PACE  # the same, from the limits Discord gives with its answers
         self.windows = {}  # {one of Discord's limits: the seconds it's counted over}
+        self.wanted = None  # the time that someone is waiting for it to have read up to
+        self.nudge = threading.Event()  # ends the wait between rounds, but never one that Discord asked for
         self.objected = ""  # what Discord said when it refused, after which nothing more is asked
 
     # asking
@@ -258,6 +261,7 @@ class Discord:
 
     def visit(self):
         """Read everything that's new, saving as it goes, so stopping halfway loses nothing."""
+        began = time.time()
         notes = self.load()
         start = self.start_id(notes)
         if start is None:
@@ -288,7 +292,7 @@ class Discord:
                     closed += 1
         if closed and closed == len(chats) + len(servers):
             raise Trouble("it wouldn't show any chats or servers")
-        self.chats.finished(time.time())
+        self.chats.finished(began)  # what was written since could have been missed
         self.pace = PACE  # a night's worth is small, so it can start afresh
         self.chats.set_pause(self.quiet, self.pace)
         return f"working, {len(chats)} chats and {len(servers)} servers" + (f", {closed} couldn't be read" if closed else "")
@@ -413,16 +417,31 @@ class Discord:
     # running
 
     def due(self, now):
-        """The first time, and then once a night."""
-        local = datetime.fromtimestamp(now, self.zone)
-        tonight = local.replace(hour=NIGHT, minute=0, second=0, microsecond=0)
-        if local < tonight:
-            tonight -= timedelta(days=1)
-        return self.chats.done < tonight.timestamp()
+        """The first time, when a summary is waiting for it, and otherwise once a day."""
+        done = self.chats.done
+        if self.wanted is not None and done < self.wanted:
+            return True
+        day = datetime.fromtimestamp(now, self.zone)
+        if day.hour < FALLBACK:
+            day -= timedelta(days=1)
+        return done < day.replace(hour=NIGHT, minute=0, second=0, microsecond=0).timestamp()
+
+    def catch_up(self, until):
+        """Read everything up to a time soon. `wanted` is None again when that's done, or can't be done now."""
+        # The first read can take hours, which is too long to wait for.
+        if not self.objected and 0 < self.chats.done < until:
+            self.wanted = until
+            self.nudge.set()
+
+    def _settle(self, gave_up):
+        if self.wanted is not None and (gave_up or self.chats.done >= self.wanted):
+            self.wanted = None
+            self.done()
 
     def forever(self):
         while not self.stop.is_set():
-            wait = HOUR / 6
+            wait, gave_up = HOUR / 6, True
+            self.nudge.clear()
             try:
                 left = self.paused()
                 if left > PATIENCE:
@@ -432,10 +451,13 @@ class Discord:
                     self.done()
                 elif self.status.endswith("starting"):
                     self.status = "working"
+                gave_up = False
             except Waiting as error:
                 self.status = f"not working: {error}"
             except Stopped as error:
                 self.status = f"not working: {error}"
+                self.objected = str(error)
+                self._settle(True)
                 return
             except Trouble as error:
                 self.status, wait = f"not working: {error}", error.wait
@@ -443,7 +465,8 @@ class Discord:
                 self.status, wait = f"not working: couldn't save to the chats folder ({type(error).__name__})", HOUR
             except Exception as error:  # only its kind, since the words could hold part of a message
                 self.status, wait = f"not working: {type(error).__name__}", HOUR
-            self.stop.wait(wait)
+            self._settle(gave_up)
+            self.nudge.wait(wait)
 
     def start(self):
         threading.Thread(target=self.forever, daemon=True).start()

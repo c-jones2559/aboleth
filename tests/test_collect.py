@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import collect  # noqa: E402
-from collect import Collector, NotReady  # noqa: E402
+from collect import Collector, NotReady, collect_now  # noqa: E402
 from server import day_facts, make_handler  # noqa: E402
 from store import Diary  # noqa: E402
 
@@ -48,6 +48,17 @@ class CollectTest(unittest.TestCase):
     def make(self, **env):
         return Collector(self.diary, {"ABOLETH_TZ": "Europe/London", "ABOLETH_PHONE_KEY": KEY,
                                       "ABOLETH_SOURCES": str(self.sources), **env})
+
+    def test_a_round_on_request(self):
+        self.navidrome(("sam", "a", "2026-07-14T14:00"))
+        self.collector.start()
+        with mock.patch("collect.time.sleep", lambda _: threading.Event().wait(0.02)):
+            found = collect_now(self.diary, date(2026, 7, 14), patience=10, notice=10)
+        self.assertEqual(found, [])
+        self.assertIn("plays: 1", self.file(14, "music"))
+
+    def test_nobody_answers_a_request(self):
+        self.assertIsNone(collect_now(self.diary, date(2026, 7, 14), patience=0.2, notice=0.1))
 
     def file(self, day, name):
         path = self.root / f"2026/07/{day:02}/{name}.md"
