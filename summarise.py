@@ -170,8 +170,11 @@ You write the summaries in someone's private diary. They will read them back yea
 """
 
 CHAT_RULES = """
-- Some of what was said on Discord that day is in the material, cut short. Use it for one short sentence at the \
-very most, on what they talked about and with whom, and leave it out if it was only small talk.
+- Some of what was said on Discord that day is in the material, cut short. The "discord" field is one short sentence \
+on who they talked to and what about. Fill it in whenever there is a topic, a plan, some news or something done together \
+to name, even an everyday one, and pick the one or two chats that mattered most. Leave it empty only if there was \
+nothing but greetings, links and a few words.
+- Leave what was said on Discord out of the other fields, unless it was a main part of the day.
 - Don't quote chats. What other people wrote there is their word, not a fact and not what this person thinks. \
 Leave out other people's private matters, such as their health, relationships or money.
 """
@@ -212,7 +215,10 @@ ASKS = {
 }
 
 
-def shape_for(span):
+CHAT_FIELD = "who they talked to on Discord and what about, in one short sentence"
+
+
+def shape_for(span, chats=False):
     text = {"type": "string"}
     fields = {"title": {**text, "description": "no full stop"}}
     if span == "year":
@@ -222,6 +228,8 @@ def shape_for(span):
     else:
         fields["text"] = text
     fields.update({key: {**text, "description": about} for key, _, about in ASKS[span][1]})
+    if chats:
+        fields["discord"] = {**text, "description": CHAT_FIELD}
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
@@ -321,10 +329,12 @@ def differs(before, now):
 
 
 class Summariser:
-    def __init__(self, diary, ask=ask_claude, model="sonnet", long_model="opus", say=print, chats=None, calendar=None):
-        """`chats` is what was said on Discord, if it's to be used, and `calendar` knows when a day began."""
+    def __init__(self, diary, ask=ask_claude, model="sonnet", long_model="opus", say=print, chats=None, calendar=None,
+                 collect=None):
+        """`chats` is what was said on Discord, if it's to be used, and `calendar` knows when a day began.
+        `collect` is collect_now() from collect.py, to fill in what new days still lack before they're written."""
         self.diary, self.ask, self.say = diary, ask, say
-        self.chats, self.calendar = chats, calendar
+        self.chats, self.calendar, self.collect = chats, calendar, collect
         # There are few months and years, and seeing patterns in them is harder.
         self.models = {"day": model, "week": model, "month": long_model, "year": long_model}
         self.used, self.count = Counter(), 0
@@ -712,7 +722,7 @@ class Summariser:
         try:
             answer, model, used = self.ask(f"{RULES}{CHAT_RULES if chats else ''}\n{what}",
                                            f"<material>\n{material}{chats}\n</material>\n",
-                                           shape_for(span), self.models[span])
+                                           shape_for(span, bool(chats)), self.models[span])
         except Declined:
             note = self.notes.get(key, {})
             if before is not None and note.get("wrote") == wrote and not note.get("declined"):
@@ -761,6 +771,7 @@ class Summariser:
         points = [(name, tidy(answer.get(key, ""))) for key, name, _ in ASKS[span][1]]
         if span == "day":
             points.insert(2, ("Soundtrack", one_line(self._soundtrack(day))))
+            points.append(("Discord", tidy(answer.get("discord", ""))))
         title = tidy(answer["title"]).rstrip(".")
         return write_page({"title": title, "model": model or self.models[span], "written": written}, text,
                           [(name, text) for name, text in points if text])
@@ -789,10 +800,29 @@ class Summariser:
             self._note("limit", night=tonight)
             raise
 
+    def _lacks_chats(self, day):
+        """Whether a summary was written before the day's chats had all been read, and they still haven't been."""
+        return (self.chats and self.notes.get(summary_key("day", day), {}).get("chats") is False and self._ours("day", day)
+                and self.chats.done < self.calendar.day_start(day + timedelta(days=1)))
+
+    def gather(self, days, today):
+        """Have aboleth collect whatever new days still lack, if any of them are about to be written."""
+        due = [day for day in days if self.needs("day", day, today) or self._lacks_chats(day)]
+        if not due or not self.collect:
+            return
+        until = self.calendar.day_start(max(due) + timedelta(days=1)) if self.chats else None
+        missing = self.collect(self.diary, min(due), until)
+        if missing is None:
+            self.say("aboleth didn't finish collecting in time, so going on with what's there")
+        elif missing:
+            self.say(f"couldn't collect from {', '.join(missing)}, so going on without")
+        self.entries = self._entries()
+
     def _night(self, today, old, tonight):
         self.note_seen()
         days = [day for day in self.entries if day < today]
         recent = [day for day in days if (today - day).days <= RECENT]
+        self.gather(recent, today)
         self._all((("day", day) for day in recent), today)
         self.periods(today)
         done = self.notes.get("old days", {}).get(tonight, 0)
@@ -886,7 +916,7 @@ def main():
     diary, _ = for_claude(diary, None, kept_back)
     today = date.fromisoformat(diary.now(datetime.now().astimezone())["day"])
     from chats import Chats
-    from collect import Collector  # only here, because the Ask helper uses this file and doesn't need it
+    from collect import Collector, collect_now  # only here, because the Ask helper uses this file and doesn't need it
     discord = {} if wanted.no_chats or "discord" in kept_back else {"chats": Chats(), "calendar": Collector(
         diary, {"ABOLETH_TZ": os.environ.get("ABOLETH_TZ", "")})}
     if wanted.show:
@@ -916,7 +946,8 @@ def main():
             return ask_claude(*asked)
 
         limited = False
-        summariser = Summariser(diary, ask, model=wanted.model, long_model=wanted.long_model, say=say, **discord)
+        summariser = Summariser(diary, ask, model=wanted.model, long_model=wanted.long_model, say=say,
+                                collect=collect_now, **discord)
         old = wanted.old if chosen["old"] is None else chosen["old"]
         if wanted.mismatches:
             summariser.note_seen()

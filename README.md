@@ -283,12 +283,15 @@ more than that many old days in one night. If your plan's limit is reached, it s
 night and carries on from there. Each run ends by printing how much it used.
 
 - Only days with something written in them get a summary.
+- Before writing about a new day, it has aboleth collect whatever is still missing from every connected source, Discord included, and
+  waits up to half an hour. If something can't be reached, it says so and goes on without it. What your phone sends
+  can't be fetched this way, so that's whatever has arrived.
 - If you change an entry, its summary is rewritten, and so are the week, month and year it's in. Data that
   arrives late only counts for the first week.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
-- A new day's summary can have a short mention of what you talked about on Discord. That uses at most 6,000 letters of
+- A new day's summary has a short line on who you talked to on Discord and what about, if there's something to say. That uses at most 6,000 letters of
   the five chats you wrote most in, once that day has been read from Discord. If that comes later, the summary is
   written again. Days over a week old don't get this. `--no-chats` turns it off.
 
@@ -368,7 +371,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `github.md` | your commits on GitHub, private repositories included | `.env` |
 | `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
-| `discord.md` (who you wrote to, how much, direct calls) | Discord, once a night | `.env` |
+| `discord.md` (who you wrote to, how much, direct calls) | Discord, once or twice a day | `.env` |
 | `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
@@ -524,7 +527,7 @@ To cancel the token, change your Discord password. That signs you out everywhere
 this off, empty the line in `.env` and run `docker compose up -d`.
 
 The first run can take hours if there is a lot to read, because it gets every direct and group chat from the start. If it's interrupted it carries on from where it was. After that
-it looks for new messages once a night, from 04:00, so a day is complete the next morning.
+it looks for new messages when a [summary](#summaries) is about to be written, or at 10:00 if none has asked since 04:00.
 
 The diary gets when you wrote, the name of the person, group or channel, and how many messages, plus who was in
 a direct call and how long the call lasted. The messages themselves are in one file apart from the diary,
