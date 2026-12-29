@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import re
 import sys
@@ -46,6 +47,32 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((saved["rating"], saved["song"], saved["text"]),
                          ("7", "night song <3", "one\n\n---\ntwo: x"))
         self.assertEqual(saved["written"], "2026-12-26 04:40")
+
+    def test_deleted_text_is_kept_for_a_day(self):
+        def write(text, by, hours):
+            version = self.diary.read(DAY)["version"]
+            self.diary.save(DAY, entry(version=version, text=text, by=by), NOW + timedelta(hours=hours))
+
+        def found(by, hours):
+            return [edit["text"] for edit in self.diary.edits(DAY, by, (NOW + timedelta(hours=hours)).timestamp())]
+
+        for text in ("Went", "Went to\nthe beach 😀", "Went to", ""):
+            write(text, "phone", 1)
+        write("Something else", "laptop", 2)
+        write("Something new", "phone", 3)
+        self.assertEqual(found("laptop", 4), ["Went to\nthe beach 😀", "Something else"])
+        self.assertEqual(found("phone", 4), [])
+        self.assertEqual(found("", 26.5), ["Something else"])
+        path = self.root / ".aboleth/edits/2026-12-25.jsonl"
+        self.assertEqual(len(path.read_text().splitlines()), 6)
+        with path.open("a") as file:
+            file.write('{"at": 1\n')  # cut short by a crash
+        write("Last", "phone", 26.5)
+        self.assertEqual(found("", 26.5), ["Something else", "Something new"])
+        self.assertEqual(len(path.read_text().splitlines()), 2)
+        os.utime(path, (0, 0))
+        self.diary.save(DAY + timedelta(days=1), entry(text="Next"), NOW)
+        self.assertFalse(path.exists())
 
     def test_hand_edits_survive(self):
         self.path.parent.mkdir(parents=True)

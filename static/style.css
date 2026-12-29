@@ -91,6 +91,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 /* The hidden copy of the text sizes the box, so it grows without the page jumping. */
 .grow { display: grid; }
+.writing { margin-top: -.75rem; }
+.writing .ends { gap: .75rem; }
+.writing .plain { min-width: 44px; }
+.writing .plain:disabled { color: var(--soft); opacity: .6; text-decoration: none; cursor: default; }
 .grow::after { content: attr(data-text) " "; visibility: hidden; white-space: pre-wrap; }
 .grow::after, .grow textarea {
   grid-area: 1 / 1; min-width: 0; min-height: 15rem; padding: 1rem; border: 1px solid var(--line);

@@ -244,6 +244,17 @@ places, both versions are joined into one entry and the page tells you.
 
 Clearing Safari's website data or deleting the home screen icon also deletes anything not sent yet.
 
+## Undo
+
+Undo and Redo above the text box step back and forward through what you wrote, on whichever day is
+open. A pause or a big deletion starts a new step, so text you deleted by accident comes back in one
+tap, even after it saved, after closing the page or on another device. They only change the text, not
+the rating, song or activities.
+
+Earlier versions are kept for 24 hours after they were replaced: on the device, so it works without a
+signal, and in `.aboleth/edits` in the diary folder. That folder has every version that was saved, one
+file for each day of the diary, and old ones are cleared the next time you write.
+
 ## When a day starts
 
 A new day starts when you sleep, or at dawn if you don't. Between midnight and dawn the page stays

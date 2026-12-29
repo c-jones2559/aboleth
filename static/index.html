@@ -48,7 +48,13 @@
       <legend>Rating</legend>
       <div id="rating"></div>
     </fieldset>
-    <div class="grow"><textarea id="text" aria-label="Diary entry" placeholder="What happened today?"></textarea></div>
+    <div class="writing">
+      <div class="ends">
+        <button id="text-undo" class="plain" aria-label="Undo writing" disabled>Undo</button>
+        <button id="text-redo" class="plain" aria-label="Redo writing" disabled>Redo</button>
+      </div>
+      <div class="grow"><textarea id="text" aria-label="Diary entry" placeholder="What happened today?"></textarea></div>
+    </div>
     <label class="song"><span>Song</span><input id="song" autocomplete="off" enterkeyhint="done"></label>
   </section>
   <section class="tap" aria-label="Activities">
@@ -160,6 +166,7 @@
 <script src="/rules.js"></script>
 <script src="/facts.js"></script>
 <script src="/merge.js"></script>
+<script src="/undo.js"></script>
 <script src="/arrange.js"></script>
 <script src="/day.js"></script>
 <script src="/annotate.js"></script>
