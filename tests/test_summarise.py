@@ -34,12 +34,12 @@ class SummariseTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.diary = Diary(self.root)
-        self.asked, self.said, self.trouble, self.models = [], [], {}, []
+        self.asked, self.said, self.trouble, self.models, self.material_of = [], [], {}, [], {}
 
     def ask(self, instructions, material, shape, model):
         first = material.split("\n")[1]
         self.asked.append(first)
-        self.material = material
+        self.material = self.material_of[first] = material
         for word, error in self.trouble.items():
             if word in material:
                 raise error
@@ -94,7 +94,7 @@ class SummariseTest(unittest.TestCase):
         for day in (near, far):  # saved again without a change, and something collected late
             self.put(day, "entry", (self.root / f"{day:%Y/%m/%d}/entry.md").read_text().replace("updated: x", "updated: y"))
             self.put(day, "sleep", "---\nslept: 7h 10m\n---\n")
-        self.assertEqual(self.night(old=5), ["Wednesday 18 March 2026"])
+        self.assertEqual(self.night(old=5), ["Wednesday 18 March 2026", "Monday 19 January 2026"])
         self.log(far, "Something else.")
         self.assertEqual(self.night(old=5), ["Monday 19 January 2026"])
         path.write_text(path.read_text() + "\nMine.\n")
@@ -218,7 +218,7 @@ class SummariseTest(unittest.TestCase):
         (self.root / f"{days[7]:%Y/%m/%d}/places.md").unlink()
         self.assertEqual(self.changed(), {days[3]: ["weather"], days[4]: ["weather"], days[5]: ["places"],
                                           days[6]: ["places"], days[7]: ["places"]})
-        self.assertEqual(self.night(old=20), [])  # not until it's started
+        self.assertEqual(self.night(old=20), [f"{days[2]:%A} {days[2].day} {days[2]:%B %Y}"])  # the rest wait for a start
 
     def test_summaries_from_before_it_was_noted(self):
         same, changed, other = days = [TODAY - timedelta(days=n) for n in (30, 31, 32)]
@@ -229,7 +229,8 @@ class SummariseTest(unittest.TestCase):
         notes = self.root / ".aboleth/summaries.json"
         found = json.loads(notes.read_text())
         for note in found.values():
-            note.pop("seen", None)
+            for name in ("seen", "files"):
+                note.pop(name, None)
         notes.write_text(json.dumps(found))
         hour_ago, hour_on = (datetime.now().timestamp() + n for n in (-3600, 3600))
         self.weather(changed, words="Sunny")
@@ -237,9 +238,9 @@ class SummariseTest(unittest.TestCase):
         for day, when in ((same, hour_on), (changed, hour_on), (other, hour_ago)):
             os.utime(self.root / f"{day:%Y/%m/%d}/weather.md", (when, when))
         self.assertEqual(self.changed(), {changed: ["weather"]})
-        self.summariser().note_seen()
+        self.summariser().note_days()
         found = json.loads(notes.read_text())
-        self.assertEqual([day for day in days if "seen" in found[f"day/{day}"]], [same])
+        self.assertEqual([day for day in days if {"seen", "files"} <= found[f"day/{day}"].keys()], [same])
         self.assertEqual(self.changed(), {changed: ["weather"]})
 
     def test_mismatches_are_rewritten_with_the_old_days(self):
@@ -273,12 +274,11 @@ class SummariseTest(unittest.TestCase):
         self.assertEqual(self.night(old=3, tonight="a"), [])  # an hour later
         self.assertEqual(self.night(old=3, tonight="b"), [
             "Monday 3 November 2025", "The week from Monday 3 November 2025 to Sunday 9 November 2025", "November 2025", "2025"])
-        self.assertIn("every day's summary matches its weather and places again", self.said)
         self.assertIn("Mine.", path.read_text())
         self.assertTrue(self.diary.summary("day", declined)["declined"])
-        self.weather(days[0], words="Snow")  # it's over, so this waits for another start
-        self.assertEqual(self.night(old=3, tonight="c"), [])
-        self.assertEqual(self.changed(), {days[0]: ["weather"]})
+        self.weather(days[0], words="Snow")  # it stays on
+        self.assertEqual(self.night(old=3, tonight="c")[0], "Monday 3 November 2025")
+        self.assertEqual(self.changed(), {})
 
     def test_a_no_or_a_limit_while_putting_mismatches_right(self):
         near, far = TODAY - timedelta(days=30), TODAY - timedelta(days=31)
@@ -298,6 +298,45 @@ class SummariseTest(unittest.TestCase):
         self.trouble = {}
         self.assertEqual(self.night(old=9, tonight="b")[0], f"{far:%A} {far.day} {far:%B %Y}")
         self.assertEqual(self.changed(), {})
+
+    def test_new_data_after_the_summary(self):
+        old, older, unwritten = days = [TODAY - timedelta(days=n) for n in (30, 31, 32)]
+        self.log(old)
+        self.log(older)
+        self.put(old, "spending", "---\nspent_gbp: 4.50\n---\n")
+        self.night(old=9)
+        saved = json.loads((self.root / ".aboleth/summaries.json").read_text())["days"][f"{old}"]
+        self.assertLessEqual(saved["data"], saved["made"])
+
+        self.log(unwritten)
+        self.put(old, "spending", "---\nspent_gbp: 4.50\n---\n")  # saved again, with nothing new
+        self.put(older, "spending", "---\nspent_gbp: 9.00\n---\n")
+        later = datetime.now().timestamp() + 60
+        for day in (old, older):
+            os.utime(self.root / f"{day:%Y/%m/%d}/spending.md", (later, later))
+        self.assertIn("Old days with other new data since: 1.", self.summariser().mismatches(TODAY))
+        name = "{0:%A} {0.day} {0:%B %Y}".format
+        self.assertEqual(self.night(old=1, tonight="a"), [name(unwritten)])  # days without one come first, whatever their age
+        saved = json.loads((self.root / ".aboleth/summaries.json").read_text())["days"][f"{older}"]
+        self.assertGreater(saved["data"], saved["made"])
+        self.assertEqual(self.night(old=1, tonight="b")[0], name(older))
+        self.assertIn("spent gbp 9", self.material_of[name(older)])
+        (self.root / f"{old:%Y/%m/%d}/spending.md").unlink()
+        self.assertEqual(self.night(old=1, tonight="c")[0], name(old))
+        self.assertEqual(self.night(old=9, tonight="d"), [])
+
+    def test_a_switch_on_the_settings_page_is_not_new_data(self):
+        day = TODAY - timedelta(days=30)
+        self.log(day)
+        self.put(day, "spending", "---\nspent_gbp: 4.50\n---\n")
+        self.night(old=9)
+        whole = self.diary
+        self.diary = whole.without({"spending", "annotations"})
+        self.assertEqual(self.night(old=9, tonight="b"), [])
+        self.put(day, "spending", "---\nspent_gbp: 9.00\n---\n")  # Claude can't see it, so there's nothing to say
+        self.assertEqual(self.night(old=9, tonight="c"), [])
+        self.diary = whole
+        self.assertEqual(len(self.night(old=9, tonight="d")), 1)
 
     def test_sample(self):
         for n in range(1, 400, 3):
@@ -383,6 +422,16 @@ class ChatsTest(SummariseTest):
         self.assertEqual(self.night(old=1)[0], f"{self.old:%A} {self.old.day} {self.old:%B %Y}")
         self.assertEqual(self.seen.count("nice one"), 1)
         self.assertNotIn("Don't quote chats", self.instructions)
+
+    def test_a_day_that_had_chats_keeps_them(self):
+        self.log(self.day)
+        self.write(self.day, ("Friend", "2"), "1", "off to the lake")
+        self.read_up_to(TODAY)
+        self.night()
+        self.put(self.day, "music", "---\nplays: 3\n---\n\n" + "- 14:02 One by Al\n" * 3)
+        self.night(TODAY + timedelta(days=30), old=9)
+        self.assertIn("lake", self.material_of["Thursday 19 March 2026"])
+        self.assertIn("One by Al", self.material_of["Thursday 19 March 2026"])
 
     def test_a_busy_day_is_cut_short(self):
         self.log(self.day)

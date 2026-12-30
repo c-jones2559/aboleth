@@ -297,20 +297,23 @@ night and carries on from there. Each run ends by printing how much it used.
 - Before writing about a new day, it has aboleth collect whatever is still missing from every connected source, Discord included, and
   waits up to half an hour. If something can't be reached, it says so and goes on without it. What your phone sends
   can't be fetched this way, so that's whatever has arrived.
-- If you change an entry, its summary is rewritten, and so are the week, month and year it's in. Data that
-  arrives late only counts for the first week.
+- Each day saves when it last got new data and when its summary was made, in `.aboleth/summaries.json`. If there's new data after
+  the summary, it's rewritten, and so are the week, month and year it's in. Only data that differs counts, not a
+  file saved again with the same in it.
+- Days from the last week, and entries you change, are rewritten in the next run. Older days with other new data wait until every old day has
+  a summary. Both kinds of older day count towards the nightly number of old days.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
 - A new day's summary has a short line on who you talked to on Discord and what about, if there's something to say. That uses at most 6,000 letters of
   the five chats you wrote most in, once that day has been read from Discord. If that comes later, the summary is
-  written again. Days over a week old don't get this. `--no-chats` turns it off.
+  written again. A day that's over a week old when it's first written doesn't get this. `--no-chats` turns it off.
 
-If older weather or places are put right after a day's summary was written, the summary can end up not
-matching them. Nothing is done about that until you ask:
+Older days whose weather or places changed are the exception, because importing old locations can change years of them, more than
+once. They wait until you say the import is finished:
 
-    python3 summarise.py --mismatches         # counts them and guesses how much of your plan they'd use
-    python3 summarise.py --mismatches start   # has the nightly run rewrite them
+    python3 summarise.py --mismatches         # counts what's out of date and guesses how much of your plan it'd use
+    python3 summarise.py --mismatches start   # has the nightly run rewrite them, from now on
     python3 summarise.py --mismatches stop    # leaves the rest as they are
 
 Only days whose weather or places really changed count, not ones a degree or two or a few minutes out. Summaries
