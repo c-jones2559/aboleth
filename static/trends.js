@@ -3,7 +3,7 @@
 // decides what stands out from luck. Loaded before app.js, whose helpers these functions use.
 
 const RANGES = { all: "All time", year: "Past year", season: "3 months" };
-const TRENDS_SHAPE = 2; // the same number as in trends.py: answers kept from before a change don't fit any more
+const TRENDS_SHAPE = 3; // the same number as in trends.py: answers kept from before a change don't fit any more
 const WEATHER_WORDS = { clear: "on clear days", rain: "on rainy days", snow: "on snowy days", hot: "on hot days (22° or more)", cold: "on cold days (5° or less)" };
 const WEATHER_ICONS = { ...SKIES, hot: "🥵", cold: "🥶" };
 const CHARTS = {
@@ -499,6 +499,7 @@ function summaryCards(data) {
   index.append(list);
   return [
     data.things?.length ? thingsCard(data.things) : null,
+    spreadCard(data.spread),
     index,
     liftCard("😊 Better days", all(true), "The biggest differences from every topic, next to other days in the same months."),
     liftCard("😔 Harder days", all(false), "Days with these are rated lower than other days in the same months."),

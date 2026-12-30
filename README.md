@@ -77,7 +77,8 @@ enough days yet. A day without a file only counts as a day with none of it if th
 within two weeks before and after. The topics are listed in `topics.py`. Each day is compared with others in the same month, so a
 good or bad year doesn't make everything in it look good or bad. Something needs at least 15 days, and
 only links that stand out from luck are shown, allowing for how many were tried in every topic together. They are patterns, not
-causes. The sums are in `trends.py`.
+causes. It also shows how many days got each rating, with a normal curve that has the same average and
+spread; Overview does the same for a year. The sums are in `trends.py`.
 
 Groups are three to eight things that turn up on the same days, shown as big as they hold together. Two people who only meet through a
 third thing don't count: each two have to go together even with the third allowed for, or all of them
