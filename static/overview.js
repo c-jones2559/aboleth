@@ -429,6 +429,81 @@ function moodSplit(ratings) {
   return box;
 }
 
+// The share of a normal curve below a point, that many standard deviations from the average.
+function normalBelow(z) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const tail = (Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI))
+    * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - tail : tail;
+}
+
+// How many days got each rating next to a normal curve with the same average and spread.
+// `counted` is [[rating, days]]. Halves are put with the rating above.
+function spreadOf(counted) {
+  const total = counted.reduce((sum, [, n]) => sum + n, 0);
+  const middle = counted.reduce((sum, [rating, n]) => sum + rating * n, 0) / total;
+  const wide = Math.sqrt(counted.reduce((sum, [rating, n]) => sum + n * (rating - middle) ** 2, 0) / total);
+  const lowest = Math.min(1, ...counted.map(([rating]) => Math.round(rating)));
+  const bars = [];
+  for (let rating = lowest; rating <= 10; rating += 1) {
+    // Nothing can be rated past the ends, so what the curve has out there goes to the last bars.
+    const below = rating === lowest ? 0 : normalBelow((rating - 0.5 - middle) / wide);
+    const above = rating === 10 ? 1 : normalBelow((rating + 0.5 - middle) / wide);
+    bars.push({ rating, days: counted.reduce((sum, [n, days]) => sum + (Math.round(n) === rating ? days : 0), 0), expected: total * (above - below) });
+  }
+  // The share of days that would have to move to fit the curve, less what luck alone would leave.
+  const off = bars.reduce((sum, { days, expected }) => sum + Math.abs(days - expected), 0) / 2 / total;
+  const luck = bars.reduce((sum, { expected }) => sum + Math.sqrt((expected / total) * (1 - expected / total)), 0) * 0.4 / Math.sqrt(total);
+  return { total, middle, wide, bars, off, beyondLuck: off - luck };
+}
+
+function spreadCard(counted) {
+  const { total, middle, wide, bars, off, beyondLuck } = spreadOf(counted);
+  if (total < 30 || !wide) return null;
+  const card = statCard("🔔 How your ratings are spread");
+  let fit = "Not much like a normal curve";
+  if (beyondLuck < 0.07) fit = beyondLuck < 0.03 ? "Very close to a normal curve" : "Fairly close to a normal curve";
+  // With this few, even ratings spread evenly from 1 to 10 can look close.
+  if (beyondLuck < 0.07 && total < 300) fit = `Could be a normal curve, but ${count(total, "day")} is too few to be sure`;
+  card.append(make("p", "answer", `${fit}: ${Math.round(100 * (1 - off))}% of days are where it would put them.`),
+    make("p", "hint", `The line is a normal curve with your average, ${oneDecimal(middle)}, and your spread, ${oneDecimal(wide)} either side.`));
+  const height = (rating) => (total / (wide * Math.sqrt(2 * Math.PI))) * Math.exp(-(((rating - middle) / wide) ** 2) / 2);
+  const scale = scaleFor("days", Math.max(...bars.map(({ days }) => days), height(middle)));
+  const box = make("div", "chart");
+  const plot = make("div", "plot");
+  for (const value of scale.lines) {
+    const line = make("span", "gridline");
+    line.style.bottom = `${(100 * value) / scale.top}%`;
+    line.append(make("span", "", scale.label(value)));
+    plot.append(line);
+  }
+  const columns = make("div", "columns of-few");
+  const ticks = make("div", "ticks of-few");
+  const readout = makeReadout("Tap a bar to see the numbers.");
+  for (const { rating, days, expected } of bars) {
+    const column = make("button", `column ${moodClass(rating)}`);
+    const text = `Rated ${rating}: ${count(days, "day")}, ${Math.round((100 * days) / total)}%. The curve would have ${inWhole(expected)}.`;
+    column.setAttribute("aria-label", text);
+    if (days) {
+      const fill = make("span", "bar");
+      fill.style.height = `${(100 * days) / scale.top}%`;
+      column.append(fill);
+    }
+    column.onclick = () => readout.show(column, {}, text);
+    column.onfocus = column.onclick;
+    column.onpointerenter = (event) => event.pointerType === "mouse" && column.onclick();
+    columns.append(column);
+    ticks.append(make("span", "", String(rating)));
+  }
+  const svg = svgNode("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" }, "bell");
+  const points = Array.from({ length: 101 }, (_, x) => `${x} ${100 - (100 * height(bars[0].rating - 0.5 + (x * bars.length) / 100)) / scale.top}`);
+  svg.append(svgNode("path", { d: `M${points.join("L")}` }));
+  plot.append(columns, svg);
+  box.append(plot, ticks, readout);
+  card.append(box);
+  return card;
+}
+
 // The best and hardest days, when there are enough to choose from.
 function extremes(data) {
   const rated = data.series.rating.map((rating, i) => ({ rating, day: shift(data.from, i) })).filter(({ rating }) => rating !== null);
@@ -668,6 +743,7 @@ function renderOverview(trouble = "") {
       summaryCard(data.summary),
       moodCard(data),
       extremes(data),
+      data.span === "year" ? spreadCard(data.series.rating.filter((n) => n !== null).map((n) => [n, 1])) : null,
       tiles(data),
       mapCard(data),
       goalsCard(data),

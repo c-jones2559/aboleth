@@ -19,7 +19,7 @@ FEWEST = 15  # days something needs to have happened on before it's worth compar
 SMALLEST_BAR = 10  # days behind each bar of a chart
 LUCK = 0.02  # the share of what's shown that may still be luck
 SMALLEST_GAP = 0.2  # a difference in rating too small to care about
-SHAPE = 2  # goes up when the answer changes, so phones drop the old one they kept
+SHAPE = 3  # goes up when the answer changes, so phones drop the old one they kept
 MOST_ROWS = 12
 MOST_OF_A_KIND = 100  # how many artists, chats and so on to compare
 MOST_PAIRS = 12
@@ -357,9 +357,12 @@ class Log:
             self.began = None
         elif RANGES[span]:
             self.began = max(self.began, today - timedelta(days=RANGES[span] - 1))
+        self.spread = Counter()  # how many days got each rating, whether or not anything was ticked
         settle = settler(stats.diary.groups())
         for day in days_between(self.began, today) if self.began else ():
             facts = stats.day(day)
+            if facts.get("rating") is not None:
+                self.spread[facts["rating"]] += 1
             ticked = settle({k: v for k, v in facts.get("ticked", {}).items() if k in settle.keys})
             # A day with nothing ticked says nothing about what was or wasn't done.
             if any(ticked.values()):
@@ -569,6 +572,7 @@ def trends(stats, span, today):
     return {
         "shape": SHAPE, "range": span, "from": log.began.isoformat(), "rated": len(ratings),
         "average": sum(ratings) / len(ratings) if ratings else None,
+        "spread": sorted(log.spread.items()),
         "timeline": timeline([log.days[i] for i in log.rated], ratings, span == "season"),
         "topics": topics,
         "after": [row for row in results if row["when"] == "after"][:MOST_ROWS],

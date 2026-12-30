@@ -569,6 +569,10 @@ class TrendsTest(unittest.TestCase):
         lines = "".join(f"- 12:31 to 14:02 {name}: {sent} messages\n" for name, sent in chats)
         return {"discord": f"---\nmessages: {sum(sent for _, sent in chats)}\n---\n\n{lines}"}
 
+    def test_how_ratings_are_spread(self):
+        found = self.trends(lambda chance, n: (3 + n % 3, set(), ("clear", 10)), days=100)
+        self.assertEqual(found["spread"], [(3, 34), (4, 33), (5, 33)])
+
     def test_each_topic_is_compared(self):
         def day(chance, n):
             rating, ticks, weather = self.noise(chance, n)
