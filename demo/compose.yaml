@@ -1,0 +1,22 @@
+# The public demo. It's given no keys, no folders and no .env values: everything it has is in the image,
+# and everything it writes is in memory, so it's all gone when it restarts, which it does every night.
+name: aboleth-demo
+services:
+  demo:
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+    restart: unless-stopped # this is also what brings it back after the nightly reset
+    user: "65534:65534"
+    ports:
+      - "8722:8721"
+    read_only: true
+    tmpfs:
+      - /data:size=400m,mode=0700,uid=65534,gid=65534
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 200
+    logging:
+      options: {max-size: "5m", max-file: "2"}
