@@ -50,6 +50,9 @@ let additions = recall("additions", []); // list additions made offline
 let sleeps = recall("sleeps", {}); // {date: {slept, at}} not sent yet
 let noteChanges = recall("annotations", []); // [{day, source, item, was, text}] not sent yet
 let joined = recall("joined", []); // days where two versions were joined, until it's been seen
+let edits = { day: "", steps: [], redo: [] }; // what can be undone on the day on screen, see undo.js
+let device = recall("device", ""); // tells this device's edits from others' on the server
+if (!device) remember("device", device = Math.random().toString(36).slice(2));
 const folded = new Set(recall("folded", [])); // places folded away
 
 let now = null; // which day it is, see today()
@@ -247,7 +250,7 @@ async function sendDraft(draft) {
     draft.tried = [...tried.filter((t) => t !== content(sent)), content(sent)].slice(-5);
     storeDraft(draft);
     try {
-      const saved = await api("/api/entry", sent);
+      const saved = await api("/api/entry", { ...sent, by: device });
       if (server?.from && saved.day < server.from) oldDaySent = true;
       storeCopy(saved);
       draft.version = saved.version;
@@ -326,6 +329,54 @@ function showStatus() {
   setStatus([text, others].filter(Boolean).join(" · "));
 }
 
+// ---------- undo ----------
+
+function dropOldEdits() {
+  for (const [day, kept] of recallDays("edits-")) {
+    tidyHistory(kept, Date.now());
+    if (!kept.steps.length) remember(`edits-${day}`, undefined);
+  }
+}
+
+function openEdits(day) {
+  if (edits.day !== day) edits = { day, ...recall(`edits-${day}`, { steps: [], redo: [] }) };
+  edits.burst = null;
+  tidyHistory(edits, Date.now());
+}
+
+function storeEdits() {
+  tidyHistory(edits, Date.now());
+  // With no room here, the server's copy is all there is. A new name next time makes it send this device's edits too.
+  if (!remember(`edits-${edits.day}`, { steps: edits.steps, redo: edits.redo })) remember("device", undefined);
+}
+
+// Edits made on another device in the last day.
+async function fetchEdits(day) {
+  const found = await api(`/api/edits?day=${day}&by=${device}`).catch(() => []);
+  if (!found.length || day !== edits.day || !addSteps(edits, found, entry.text)) return;
+  storeEdits();
+  renderUndo();
+}
+
+function renderUndo() {
+  $("text-undo").disabled = !canUndo(edits, entry.text);
+  $("text-redo").disabled = !edits.redo.length;
+}
+
+function editText(text) {
+  entry.text = text;
+  if ($("text").value !== text) $("text").value = text;
+  $("text").parentNode.dataset.text = text;
+  renderUndo();
+  changed();
+}
+
+function goTo(text) {
+  if (text === null) return;
+  storeEdits();
+  editText(text);
+}
+
 // ---------- opening a day ----------
 
 async function open(day) {
@@ -337,6 +388,7 @@ async function open(day) {
   if (here) show(here);
   else $("main").inert = $("day").inert = true;
   fetchFacts(day);
+  fetchEdits(day);
   let loaded = null;
   try {
     loaded = await getEntry(day);
@@ -358,6 +410,7 @@ async function open(day) {
 
 function show(next, couldNotFetch = false) {
   entry = next;
+  openEdits(next.day);
   entry.activities = settle(entry.activities, groups);
   unknown = couldNotFetch;
   render();
@@ -418,6 +471,7 @@ async function refresh() {
   else if (listsChanged && adding === null && !document.querySelector("dialog[open]")) render();
   updateStreaks();
   renderMemories();
+  fetchEdits(entry.day);
   showStatus();
   if (overviewing()) fetchOverview();
   if (trending()) fetchTrends();
@@ -539,6 +593,7 @@ function render() {
   renderHead();
   $("text").value = entry.text;
   $("text").parentNode.dataset.text = entry.text;
+  renderUndo();
   $("song").value = entry.song;
   renderRating();
   renderTime();
@@ -1132,10 +1187,13 @@ for (let n = 1; n <= 10; n += 1) {
   $("rating").append(button);
 }
 $("text").oninput = () => {
-  entry.text = $("text").value;
-  $("text").parentNode.dataset.text = entry.text;
-  changed();
+  if (recordEdit(edits, entry.text, $("text").value, Date.now())) storeEdits();
+  editText($("text").value);
 };
+$("text-undo").onclick = () => goTo(stepBack(edits, entry.text));
+$("text-redo").onclick = () => goTo(stepForward(edits, entry.text, Date.now()));
+// Keeps the cursor in the box, so a phone's keyboard stays up.
+for (const id of ["text-undo", "text-redo"]) $(id).onmousedown = (event) => event.preventDefault();
 $("written").onchange = () => {
   if (!$("written").value) return renderTime();
   entry.written = $("written").value.slice(0, 16).replace("T", " ");
@@ -1203,7 +1261,7 @@ document.addEventListener("visibilitychange", () => {
   const { tried = [], ...sent } = draft;
   draft.tried = [...tried, content(sent)].slice(-5);
   storeDraft(draft);
-  api("/api/entry", sent, true).catch(() => {});
+  api("/api/entry", { ...sent, by: device }, true).catch(() => {});
 });
 window.addEventListener("online", refresh);
 
@@ -1220,6 +1278,7 @@ navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when sp
 
 setUpTimeline();
 setUpNotes();
+dropOldEdits();
 recallFacts();
 recallOverviews();
 recallTrends();

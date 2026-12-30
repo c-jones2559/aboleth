@@ -35,6 +35,7 @@ FILES = {
     "/login": ("login.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/merge.js": ("merge.js", "text/javascript; charset=utf-8"),
+    "/undo.js": ("undo.js", "text/javascript; charset=utf-8"),
     "/rules.js": ("rules.js", "text/javascript; charset=utf-8"),
     "/facts.js": ("facts.js", "text/javascript; charset=utf-8"),
     "/pixel.woff2": ("pixel.woff2", "font/woff2"),
@@ -63,7 +64,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/map.js", "/swipe.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/undo.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/map.js", "/swipe.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -187,7 +188,7 @@ def clean_entry(data):
     strings = [data[key] for key in ("version", "rating", "song", "text")]
     if not isinstance(activities, dict) or not all(isinstance(s, str) for s in strings):
         raise ValueError("That entry isn't in the right shape.")
-    if not isinstance(data.get("written", ""), str):
+    if not all(isinstance(data.get(key, ""), str) for key in ("written", "by")):
         raise ValueError("That entry isn't in the right shape.")
     for values in activities.values():
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
@@ -347,6 +348,8 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                     return self.reply(200, achievements(stats, today))
                 if url.path == "/api/entry":
                     return self.reply(200, diary.read(parse_day(query["day"])))
+                if url.path == "/api/edits":
+                    return self.reply(200, diary.edits(parse_day(query["day"]), query.get("by", ""), time.time()))
             self.reply(404, {"error": "Not found."})
 
         def post_from_phone(self):

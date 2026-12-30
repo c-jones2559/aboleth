@@ -48,6 +48,7 @@ class Conflict(Exception):
 
 
 NOTE_LENGTH = 5_000  # letters in one note on something that was collected
+KEEP_EDITS = 24 * 60 * 60  # seconds that the words an edit replaced are kept for
 
 
 # ---------- front matter ----------
@@ -909,6 +910,57 @@ class Diary:
                 found.append({"day": entry["day"], "rating": entry["rating"], "text": text[:MEMORY_LENGTH]})
         return found
 
+    # what the words were before each edit, for a day: .aboleth/edits/2026-12-25.jsonl
+
+    def _edits(self, day, now):
+        """[{at, by, text}] of a day, oldest first. `at` is when the text was replaced, and `by` the device that did it."""
+        found = []
+        try:
+            lines = (self.root / ".aboleth" / "edits" / f"{day}.jsonl").read_text(encoding="utf-8").split("\n")
+        except FileNotFoundError:
+            return found
+        for line in lines:
+            try:
+                edit = json.loads(line)
+            except ValueError:
+                continue  # a blank line, or one cut short by a crash
+            if now - edit["at"] < KEEP_EDITS:
+                found.append(edit)
+        return found
+
+    def _keep_edit(self, day, text, by, now):
+        folder = self.root / ".aboleth" / "edits"
+        folder.mkdir(parents=True, exist_ok=True)
+        for path in folder.glob("*.jsonl"):
+            if now - path.stat().st_mtime >= KEEP_EDITS:  # nothing added for a day, so it's all too old
+                path.unlink(missing_ok=True)
+        path = folder / f"{day}.jsonl"
+        try:
+            with path.open(encoding="utf-8") as handle:
+                first = json.loads(handle.readline())["at"]
+            if now - first >= KEEP_EDITS:
+                self._write(path, "".join(json.dumps(edit, ensure_ascii=False) + "\n" for edit in self._edits(day, now)))
+        except (FileNotFoundError, ValueError):
+            pass
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"at": now, "by": by, "text": text}, ensure_ascii=False) + "\n")
+
+    def edits(self, day, device, now):
+        """What other devices replaced in the last day: [{at, text}], with `at` in milliseconds.
+
+        The device keeps its own edits. The page saves after every few words, so a version whose
+        words are all in the one before or after it is left out."""
+        kept, found = "", self._edits(day, now)
+        following = [edit["text"] for edit in found[1:]] + [self.read(day)["text"]]
+        steps = []
+        for edit, after in zip(found, following):
+            if edit["text"] in after or edit["text"] in kept:
+                continue
+            kept = edit["text"]
+            if edit["by"] != device:
+                steps.append({"at": round(edit["at"] * 1000), "text": kept})
+        return steps
+
     def save(self, day, entry, moment):
         path = self.folder(day) / "entry.md"
         current = self.read(day)
@@ -944,5 +996,7 @@ class Diary:
         for key, raw in old.items():
             if key not in RESERVED and key not in settle.keys:
                 out += raw
+        if current["text"] != body:
+            self._keep_edit(day, current["text"], entry.get("by", ""), moment.timestamp())
         self._write(path, "---\n" + "\n".join(out) + "\n---\n\n" + body + "\n")
         return self.read(day)
