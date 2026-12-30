@@ -109,7 +109,7 @@ class StandInsTest(unittest.TestCase):
         Summariser(self.diary, ask, say=lambda text: None).night(TODAY, old=5)
         self.nothing_real_in(*self.sent)
 
-    def test_discord_arriving_late_changes_nothing(self):
+    def test_discord_arriving_late_is_new_data(self):
         self.put("entry", "---\nrating: 7\n---\n\nA quiet day.\n", TODAY - timedelta(days=2))
         asked = []
 
@@ -120,7 +120,8 @@ class StandInsTest(unittest.TestCase):
         Summariser(self.diary, ask, say=lambda text: None).night(TODAY)
         self.put("discord", PAGE, TODAY - timedelta(days=2))
         Summariser(self.diary, ask, say=lambda text: None).night(TODAY)
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(len(asked), 2)
+        self.nothing_real_in(asked[1])
 
     def answer(self, question, reply, *rounds, earlier=()):
         self.sent.clear()
