@@ -19,6 +19,12 @@ Then open `http://<your server>:8721`. On an iPhone, use Share > Add to Home Scr
 This serves plain HTTP. Keep it on your home network or a VPN such as Tailscale, or put it
 behind a reverse proxy with HTTPS. Don't open the port to the internet as it is.
 
+## The demo is separate
+
+The `demo` folder is for showing aboleth to people, at https://aboleth-demo.cjones.cymru. It runs on its own, with a
+made-up diary, and never touches a real one. You don't need it to run aboleth: nothing here uses that folder, and you can
+delete it. Everything else in this README is about aboleth itself. The demo has [its own README](demo/README.md).
+
 ## Where things are saved
 
     diary/
