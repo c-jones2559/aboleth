@@ -1115,7 +1115,7 @@ class Collector:
         return datetime(day.year, day.month, day.day, tzinfo=self.zone).timestamp()
 
     def day_start(self, day):
-        """When the day began: when Chris slept if that's known, otherwise dawn."""
+        """When the day began: when you slept if that's known, otherwise dawn."""
         try:
             text = (self.diary.folder(day) / "day.md").read_text(encoding="utf-8")
             raw = split_document(text)[0]["started"][0].split(":", 1)[1]

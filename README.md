@@ -649,3 +649,8 @@ been tried with aboleth yet. If one gets error 413, raise `client_max_body_size`
 
     python3 -m unittest discover tests
     node --test tests/*.js
+
+## Licence
+
+MIT, in `LICENSE`. Two things in `static` have their own: the pixel font (`pixel-font-license.txt`) and the
+town names in `world.json`, from [GeoNames](https://www.geonames.org) (CC BY 4.0).

@@ -761,7 +761,7 @@ travel: "driving 10.0 km, walking 4.2 km"
 
     def old_weather(self, first="2026/06/01", **env):
         """Set up a diary that began then, with a made-up Open-Meteo. Returns the collector and what it was asked."""
-        self.diary.location = (52.48, -1.9)
+        self.diary.location = (51.48, -0.12)
         folder = self.root / first
         folder.mkdir(parents=True)
         (folder / "entry.md").write_text("---\n---\n")
@@ -794,11 +794,11 @@ travel: "driving 10.0 km, walking 4.2 km"
         (self.root / "2026/06/10/weather.md").write_text("my own")
         self.unknown = "2026-06-20"
         self.assertEqual(collector.run()["Old weather"], "working")
-        self.assertEqual(asked, [("archive-api", 52.5, -1.9, "2026-06-01", "2026-07-06"),
-                                 ("api", 52.5, -1.9, "2026-07-07", "2026-07-12")])
-        self.assertIn("weather: overcast\nhigh_c: 52.5\n", (self.root / "2026/06/01/weather.md").read_text())
-        self.assertEqual(self.asked_new, [("api", 52.5, -1.9, "2026-07-13", "2026-07-16")])
-        self.assertIn("high_c: 52.5\n", self.file(16, "weather"))
+        self.assertEqual(asked, [("archive-api", 51.5, -0.1, "2026-06-01", "2026-07-06"),
+                                 ("api", 51.5, -0.1, "2026-07-07", "2026-07-12")])
+        self.assertIn("weather: overcast\nhigh_c: 51.5\n", (self.root / "2026/06/01/weather.md").read_text())
+        self.assertEqual(self.asked_new, [("api", 51.5, -0.1, "2026-07-13", "2026-07-16")])
+        self.assertIn("high_c: 51.5\n", self.file(16, "weather"))
         self.assertEqual((self.root / "2026/06/10/weather.md").read_text(), "my own")
         self.assertFalse((self.root / "2026/06/20/weather.md").exists())
         self.assertFalse((self.root / "2026/05/31").exists())
@@ -808,7 +808,7 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.now += 86400
         self.unknown = None
         collector.run()
-        self.assertEqual(asked[2:], [("archive-api", 52.5, -1.9, "2026-06-20", "2026-06-20")])
+        self.assertEqual(asked[2:], [("archive-api", 51.5, -0.1, "2026-06-20", "2026-06-20")])
         self.assertTrue((self.root / "2026/06/20/weather.md").exists())
 
     def test_old_weather_goes_back_a_year_at_a_time(self):
@@ -843,9 +843,9 @@ travel: "driving 10.0 km, walking 4.2 km"
         self.assertEqual(collector.run()["Old weather"], "working")
         highs = {day: re.search("high_c: (.*)", (self.root / f"2026/06/0{day}/weather.md").read_text())[1]
                  for day in range(1, 7)}
-        self.assertEqual(highs, {1: "52.5", 2: "10.1", 3: "30.1", 4: "52.5", 5: "60.8", 6: "52.5"})
+        self.assertEqual(highs, {1: "51.5", 2: "10.1", 3: "30.1", 4: "51.5", 5: "60.8", 6: "51.5"})
         # Nothing more exact than that leaves the server, or is kept on it.
-        self.assertEqual({a[1:3] for a in asked}, {(52.5, -1.9), (10.1, 20.1), (30.1, 40.1), (60.8, 50.7)})
+        self.assertEqual({a[1:3] for a in asked}, {(51.5, -0.1), (10.1, 20.1), (30.1, 40.1), (60.8, 50.7)})
         kept = (self.root / ".aboleth/collected.db").read_bytes()
         self.assertNotIn(b"30.123456", kept)
 
@@ -861,28 +861,28 @@ travel: "driving 10.0 km, walking 4.2 km"
             self.assertEqual(collector.run()["Weather"], "working")
             return [re.search("high_c: (.*)", self.file(day, "weather"))[1] for day in range(13, 17)]
 
-        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "52.5"])
-        self.assertEqual({a[1:3] for a in self.asked_new}, {(52.5, -1.9), (10.1, 20.1)})
+        self.assertEqual(highs(), ["51.5", "10.1", "10.1", "51.5"])
+        self.assertEqual({a[1:3] for a in self.asked_new}, {(51.5, -0.1), (10.1, 20.1)})
         entries.append(stay(2, "2026-07-16T08:00:00Z", "2026-07-16T10:00:00Z", 30.123456, 40.123456))
-        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
+        self.assertEqual(highs(), ["51.5", "10.1", "10.1", "30.1"])
         # Without an answer from Dawarich, what's there stays, and a new day gets the usual place.
         collector.env["DAWARICH_KEY"] = "wrong"
-        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
+        self.assertEqual(highs(), ["51.5", "10.1", "10.1", "30.1"])
         self.now += 86400
-        self.assertEqual(highs(), ["52.5", "10.1", "10.1", "30.1"])
-        self.assertIn("high_c: 52.5\n", self.file(17, "weather"))
+        self.assertEqual(highs(), ["51.5", "10.1", "10.1", "30.1"])
+        self.assertIn("high_c: 51.5\n", self.file(17, "weather"))
 
     def test_old_weather_at_old_homes(self):
         collector, asked = self.old_weather("2026/06/01")
         collector.run()
         high = lambda day: float(re.search("high_c: (.*)", (self.root / f"2026/{day}/weather.md").read_text())[1])
-        self.assertEqual(high("06/01"), 52.5)
+        self.assertEqual(high("06/01"), 51.5)
         asked.clear()
         collector.env["ABOLETH_OLD_HOMES"] = "20.04,3 before 2026-06-20;10.04,3 before 2026-06-10"
         self.assertEqual(collector.run()["Old weather"], "working")  # without waiting for the next day
         self.assertEqual([a[1:] for a in asked], [(10.0, 3.0, "2026-06-01", "2026-06-09"),
                                                   (20.0, 3.0, "2026-06-10", "2026-06-19")])
-        self.assertEqual([high(d) for d in ("06/09", "06/10", "06/19", "06/20")], [10, 20, 20, 52.5])
+        self.assertEqual([high(d) for d in ("06/09", "06/10", "06/19", "06/20")], [10, 20, 20, 51.5])
         collector.env["ABOLETH_OLD_HOMES"] = "somewhere"
         report = collector.run()
         self.assertEqual(report["Weather"], "working")
@@ -910,14 +910,14 @@ travel: "driving 10.0 km, walking 4.2 km"
         collector, asked = self.old_weather("2026/06/01", DAWARICH_KEY="d")
         collector.run()
         high = lambda day: re.search("high_c: (.*)", (self.root / f"2026/06/{day}/weather.md").read_text())[1]
-        self.assertEqual([high(d) for d in ("03", "05")], ["30.1", "52.5"])
+        self.assertEqual([high(d) for d in ("03", "05")], ["30.1", "51.5"])
         asked.clear()
         entries.append(stay(2, "2026-06-05T09:00:00Z", "2026-06-05T18:00:00Z", 11.123456, 12.123456))
         self.now += 86400  # when all the months are gone through again
         unchanged = (self.root / "2026/06/03/weather.md").stat().st_mtime_ns
         for _ in range(3):
             self.assertEqual(collector.run()["Old weather"], "working")
-        self.assertEqual([high(d) for d in ("03", "05", "06")], ["30.1", "11.1", "52.5"])
+        self.assertEqual([high(d) for d in ("03", "05", "06")], ["30.1", "11.1", "51.5"])
         self.assertEqual([a[1:4] for a in asked if a[3] < "2026-07"], [(11.1, 12.1, "2026-06-05")])
         self.assertEqual((self.root / "2026/06/03/weather.md").stat().st_mtime_ns, unchanged)
 

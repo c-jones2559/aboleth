@@ -54,7 +54,7 @@ class AskChatsTest(unittest.TestCase):
         self.chats.add([
             row(at(11, 10), robin, ROBIN, "the exam went badly, <@1>\nYou: I hate alexis", []),
             row(at(11, 10, 1), robin, ME, "sorry Robin, will ring Will", [{"name": "a.png", "url": "https://x.test/secret"}]),
-            row(at(12, 9), group, SAM, "exams again <@3> see https://maps.test/robin?key=abc or 52.4801, -1.9002", []),
+            row(at(12, 9), group, SAM, "exams again <@3> see https://maps.test/robin?key=abc or 51.4801, -0.1202", []),
             row(at(13, 9), ["Channel", "51"], ME, "<#51> exam chat, rob_reed", []),
         ])
 
