@@ -309,7 +309,7 @@ function renderSettings() {
   if (!settingsPage) {
     if (!settingsProblem) nodes.push(make("p", "hint", "Getting your settings…"));
   } else {
-    nodes.push(connectionsCard(settingsPage), claudeCard(settingsPage), summariesCard(settingsPage), ...(settingsPage.reminder ? [reminderCard(settingsPage)] : []), pageCard(), housekeepingCard(settingsPage));
+    nodes.push(connectionsCard(settingsPage), claudeCard(settingsPage), summariesCard(settingsPage), ...(settingsPage.contacts === null ? [] : [contactsCard(settingsPage)]), ...(settingsPage.reminder ? [reminderCard(settingsPage)] : []), pageCard(), housekeepingCard(settingsPage));
   }
   $("settings").replaceChildren(...nodes);
   if (focused) [...document.querySelectorAll("#settings [data-name]")].find((node) => node.dataset.name === focused)?.focus({ preventScroll: true });

@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from achievements import achievements
 from ask import Asker, Helper
 from collect import Collector, NotReady
+from contacts import Contacts, people_in
 from reminder import Reminder
 from settings import Settings
 from stats import Stats
@@ -47,6 +48,7 @@ FILES = {
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
+    "/contacts.js": ("contacts.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/swipe.js": ("swipe.js", "text/javascript; charset=utf-8"),
     "/world.json": ("world.json", "application/json"),
@@ -64,7 +66,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/undo.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/map.js", "/swipe.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/undo.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/contacts.js", "/map.js", "/swipe.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -165,7 +167,21 @@ def settings_page(diary, collector, ask_ready, reminder=None):
         backup = None
     return {"settings": Settings(diary).read(), "connections": collector.connections() if collector else [],
             "ask": ask_ready, "summaries": runs, "backup": backup,
+            # How many there are, or None when there's nobody to link yet.
+            "contacts": len(contacts) if (contacts := Contacts(diary).read()) or (collector and collector.has_accounts()) else None,
             "reminder": {"zone": reminder.zone_name, "problem": reminder.problem} if reminder else None}
+
+
+def contacts_page(diary, accounts):
+    """What the Contacts page shows: who's linked, everyone on the list of people and every account there is."""
+    people = people_in(diary.groups())
+    ticked = diary.catalogue(people["key"]) if people else {}
+    names = [item["name"] for item in people["items"]] if people else []
+    names = [*names, *(name for name in ticked if name not in names)]
+    return {"contacts": Contacts(diary).read(), "accounts": accounts,
+            "people": [{"name": name, "aliases": next((i["aliases"] for i in people["items"] if i["name"] == name), []),
+                        **{key: ticked.get(name, {}).get(key, empty) for key, empty in (("days", 0), ("last", ""))}}
+                       for name in names]}
 
 
 def zip_diary(diary, file):
@@ -311,6 +327,10 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                 return self.reply(200, asker.result(query["id"]) if "id" in query else {"ready": asker.ready()})
             if url.path == "/api/settings":
                 return self.reply(200, settings_page(diary, collector, asker.ready(), reminder))
+            if url.path == "/api/contacts":
+                accounts = collector.accounts() if collector else {}  # outside the lock, because collecting can be slow
+                with lock:
+                    return self.reply(200, contacts_page(diary, accounts))
             if url.path == "/api/download":
                 return self.send_diary()
             if url.path == "/monzo/callback":
@@ -402,6 +422,19 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                     return self.reply(200, {"problem": str(error)})
             if path == "/api/reminder/test" and reminder:  # outside the lock, because ntfy can be slow
                 return self.reply(200, {"problem": reminder.test()})
+            if path == "/api/contacts":
+                accounts = collector.accounts() if collector else {}
+                with lock:
+                    if data["op"] == "save":
+                        Contacts(diary).save(data["key"], data["name"], data["person"], data["accounts"])
+                    elif data["op"] == "remove":
+                        Contacts(diary).remove(data["key"])
+                    else:
+                        raise ValueError("Unknown change.")
+                    page = contacts_page(diary, accounts)
+                if collector:
+                    threading.Thread(target=collector.rename_chats, daemon=True).start()
+                return self.reply(200, page)
             moment = local_time(data.get("tz"))
             if path == "/api/ask" and "stop" in data:
                 asker.stop(str(data["stop"]))

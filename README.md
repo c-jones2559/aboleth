@@ -30,6 +30,7 @@ delete it. Everything else in this README is about aboleth itself. The demo has 
     diary/
       activities.md            the things you can tap
       timeline.md              where you lived and what you were doing
+      contacts.md              which accounts belong to who, if you link any
       2026/01/15/entry.md      what you wrote
       2026/01/16/day.md        when the day started, if you slept before dawn
       2026/01/15/summary.md    what Claude wrote about the day, if you set that up
@@ -142,12 +143,34 @@ runs outside the container too. Everything but the reminder starts switched on. 
 - **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
   in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
   experimental, so if it stops working the page shows tokens.
+- **Contacts** says which Discord account is who. See [below](#contacts). It's there once there's someone to link.
 - **Reminder** sends a notification through [ntfy](https://ntfy.sh) at a time you pick, if the day has nothing in it yet.
   See [below](#reminder).
 - **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
 - **Housekeeping** shows the last backup and has a button to download the diary as a zip, without
   `.aboleth` or the saved Discord chats. The backup is your own script. To have its time show up, end it with
   `touch ~/aboleth/diary/.aboleth/last-backup` when it has worked.
+
+## Contacts
+
+A contact links one of your people to their Discord account, or to several, so that chats show the name you know
+them by. Someone who isn't on your list of people can have a nickname instead. Make one in Settings, or open a chat on the
+Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
+
+    ## Robin
+    - person: Robin
+    - discord: 1234567890 (pixelfox)
+
+- Linking or messaging someone never ticks them on a day. That stays for people you tick yourself.
+- Nobody is linked for you, however alike the names are.
+- Every day there is gets the new name within a minute or so, in the Day tab, Overview and Trends. Two accounts of one person
+  become one chat. Taking a link off puts the names from Discord back. Summaries that are already written keep the
+  name they were written with.
+- If you rename someone on your list of people, their chats follow.
+- Someone else who uses a contact's name on Discord is shown with their username after it.
+- For Claude a contact is still only a stand-in such as Friend-1, the same one for all their accounts. The name you
+  chose, its other names from `activities.md` and the ones on Discord are all taken out of chats.
+  `contacts.md` is never sent.
 
 ## Reminder
 

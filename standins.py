@@ -92,6 +92,35 @@ class Register:
         return label(self.known, stand_in) if stand_in else UNKNOWN
 
 
+def link(known, contacts):
+    """What a register knows, with the names that were chosen on the Contacts page in place of the ones on Discord.
+
+    `contacts` is what Contacts.read() gives. The accounts of one person go by one stand-in, "same" says which
+    stand-ins those were, and every name they went by is still looked for in what's sent to Claude."""
+    found = {key: dict(value) for key, value in known.items()}
+    found["same"], chosen = {}, {}
+    for contact in contacts:
+        name = " ".join(contact["name"].replace(",", " ").split())  # a comma would make it two people in a call
+        ids = [account["id"] for accounts in contact["accounts"].values() for account in accounts]
+        theirs = {s for number in ids if (s := known["ids"].get(f"Friend {number}"))} - chosen.keys()
+        if not theirs or not name:
+            continue
+        first = min(theirs, key=lambda s: int(s.partition("-")[2]))
+        chosen.update(dict.fromkeys(theirs, name))
+        found["same"].update(dict.fromkeys(theirs, first))
+        names = [name, *contact["aliases"], *(n for s in sorted(theirs) for n in (known["names"][s], *known["also"].get(s, ())))]
+        found["also"][first] = [n for n in dict.fromkeys(names) if n not in (name, UNKNOWN)]
+    taken = {name.casefold() for name in chosen.values()}
+    for stand_in, name in known["names"].items():
+        if stand_in in chosen:
+            found["names"][stand_in] = chosen[stand_in]
+        elif name.casefold() in taken and stand_in.startswith(("Friend", "Group")):  # someone else, who can't look like them
+            other = next((n for n in known["also"].get(stand_in, ()) if n.casefold() != name.casefold() and "," not in n), None)
+            found["names"][stand_in] = f"{name} ({other or 'someone else'})"
+    found["ids"] = {key: found["same"].get(s, s) for key, s in known["ids"].items()}
+    return found
+
+
 def label(known, stand_in):
     server = known["servers"].get(stand_in)
     return known["names"][stand_in] + (f" in {known['names'][server]}" if server else "")
@@ -107,6 +136,7 @@ class StandIns:
             known = empty()
         self.names, self.ids, self.servers = known["names"], known["ids"], known["servers"]
         self.also = known.get("also", {})  # stand-in: the other names it goes by
+        self.same = known.get("same", {})  # stand-in: the one that's used for all of that person's accounts
         self.labels = {label(known, s): self._whole(s) for s in reversed(self.names)}  # the first of a name wins
         self.me = None  # their own id, which has no stand-in
         self._said = None  # what to take out of messages, worked out when it's first needed
@@ -126,10 +156,14 @@ class StandIns:
     def find(self, name, pattern=None):
         """The stand-ins for a name: itself, any of the names it goes by or, for a person, the start of one."""
         if match := STAND_IN.match(name):
-            return [match[0]] if match[0] in self.names else []
+            return self._merged([match[0]] if match[0] in self.names else [])
         same = [s for s in self.names if any(n.casefold() == name.casefold() for n in self.called(s))]
-        return same or [s for s in self.names if s.startswith("Friend") and pattern
-                        and any(pattern.match(n.replace("’", "'")) for n in self.called(s))]
+        return self._merged(same or [s for s in self.names if s.startswith("Friend") and pattern
+                                     and any(pattern.match(n.replace("’", "'")) for n in self.called(s))])
+
+    def _merged(self, found):
+        """With one stand-in for each person, however many accounts they have."""
+        return list(dict.fromkeys(self.same.get(s, s) for s in found))
 
     def label(self, name):
         return self.labels.get(name, UNKNOWN)
@@ -154,10 +188,18 @@ class StandIns:
         """Put real names back."""
         return STAND_IN.sub(lambda match: names.get(match[0], match[0]), text)
 
-    def hide(self, text, names=None):
-        """Take real names out of something they were put back into. Every name there is, unless told which."""
-        return swap(text, {name: stand_in for stand_in, name in (self.names if names is None else names).items()
-                           if not self._just_a_word(name)})
+    def hide(self, text, names=None, leave=(), channels=True):
+        """Take real names out of something they were put back into. Every name there is, unless told which.
+
+        `leave` has names to leave in, and without `channels` theirs are left too, since they're ordinary words."""
+        pairs = self.every_name() if names is None else {name: stand_in for stand_in, name in names.items()}
+        return swap(text, {name: stand_in for name, stand_in in pairs.items() if not self._just_a_word(name)
+                           and name not in leave and (channels or not stand_in.startswith("Channel"))})
+
+    def every_name(self):
+        """{name: stand-in}, with the other names of anyone who's a contact, since what was written before can have those."""
+        others = {name: s for s in set(self.same.values()) for name in self.also.get(s, ())}
+        return {**others, **{name: self.same.get(s, s) for s, name in self.names.items()}}
 
     @staticmethod
     def _just_a_word(name):
@@ -172,13 +214,14 @@ class StandIns:
         for stand_in in self.names:
             if stand_in.startswith("Channel"):
                 continue  # these are ordinary words, and the ones that are linked to have a code
+            one = self.same.get(stand_in, stand_in)
             for name in self.called(stand_in):
                 if name.casefold() in NAMELESS or len(name) < 2 or self._just_a_word(name):
                     continue
-                whole.setdefault(name, set()).add(stand_in)
+                whole.setdefault(name, set()).add(one)
                 part = re.match(r"[^\W\d_]{3,}", name)
                 if stand_in.startswith("Friend") and part and part[0] != name and part[0].casefold() not in ORDINARY:
-                    first.setdefault(part[0], set()).add(stand_in)
+                    first.setdefault(part[0], set()).add(one)
         found_in = {}
         for names in (first, whole):  # so that a whole name wins
             for name, found in names.items():
