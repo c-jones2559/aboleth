@@ -91,7 +91,7 @@ def words(message):
         return "", "calls"
     if _REACTED.fullmatch(text):
         return "", "reactions"
-    if re.fullmatch(rf"(?:You|A member|{re.escape(sender)}) {_DONE}", text, re.S):
+    if re.fullmatch(rf"(?:You|A contact|{re.escape(sender)}) {_DONE}", text, re.S):
         return "", "notices"
     parts = []
     for key, one, many in (("photos", "photo", "photos"), ("videos", "video", "videos"), ("audio_files", "voice message", "voice messages"),
