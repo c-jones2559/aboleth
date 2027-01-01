@@ -29,11 +29,12 @@ from zoneinfo import ZoneInfo
 
 import standins
 from chats import Chats, readable
+from contacts import Contacts
 from discord_history import LOST, Closed, Discord
 from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
-from whatsapp import WhatsApp, person, title
+from whatsapp import GROUP, WhatsApp, person, title
 
 EVERY = 600  # seconds between checks
 LOOK = 5  # seconds between looks for a request to collect now
@@ -1036,7 +1037,7 @@ def collect_now(diary, since, until=None, patience=1800, notice=60):
 
 class Collector:
     def __init__(self, diary, env):
-        self.diary = diary
+        self.diary, self.contacts = diary, Contacts(diary)
         self.env = {k: v.strip() for k, v in env.items()}
         self.zone_name, self.zone = self._zone("ABOLETH_TZ", "UTC")
         _, self.jellyfin_zone = self._zone("JELLYFIN_TZ", self.zone_name)
@@ -1333,6 +1334,7 @@ class Collector:
             if self._note(db, "not spending") != NOT_SPENDING:  # write every day again from our own copy
                 db.execute("DELETE FROM notes WHERE name = 'from spending'")
                 self._set_note(db, "not spending", NOT_SPENDING)
+            self._notice_contacts(db)
             db.commit()
             for name, collect in (("sleep", self._sleep), ("health", self._health), ("heart", self._heart),
                                   ("music", self._music), ("watching", self._watching),
@@ -1619,6 +1621,55 @@ class Collector:
                 first = self.local(min(row[2] for row in rows)).date() - timedelta(days=1)
                 self._redo(db, first, ("discord",))
 
+    def _names(self, db):
+        """The register of who's who on Discord, with the names from the Contacts page."""
+        return standins.Register(standins.link(standins.Register(self._note(db, "discord names")).known, self.contacts.read()))
+
+    def _notice_contacts(self, db):
+        """Have every day written again if a name was changed on the Contacts page, in its file or on the list of people."""
+        before, names = standins.Register(self._note(db, "discord names")).known, self._names(db).known
+        changed = {s: [name, names["same"].get(s)] for s, name in names["names"].items() if s in names["same"] or name != before["names"][s]}
+        if self._note(db, "discord contacts", {}) != changed:
+            db.execute("DELETE FROM notes WHERE name = 'from discord'")
+            self._set_note(db, "discord contacts", changed)
+
+    def rename_chats(self):
+        """Put names that were just changed on the Contacts page into the days there are, without waiting for a round."""
+        try:
+            with self.lock, closing(self._open()) as db, db:
+                self._notice_contacts(db)
+                if self._note(db, "from discord") is None:
+                    self._fill(db, "discord", self._discord)
+                if self.whatsapp.path.is_file():
+                    self._look_at_whatsapp(db)
+                    if self._note(db, "from whatsapp") is None:
+                        self._fill(db, "whatsapp", self._whatsapp)
+        except Exception as error:  # the next round tries again
+            print(f"Renaming chats: not working: {type(error).__name__}", flush=True)
+
+    def has_accounts(self):
+        """Whether there's anyone to link to a contact. Quick, and doesn't wait for a round of collecting."""
+        return (self.diary.root / ".aboleth" / standins.FILE).exists() or self.whatsapp.path.is_file()
+
+    def accounts(self):
+        """{kind: [{id, name, also, messages}]} of everyone who could be linked to a contact, by how much was sent to them."""
+        with self.lock, closing(self._open()) as db:
+            known = standins.Register(self._note(db, "discord names")).known
+            sent = Counter()
+            for data, n in db.execute("SELECT data, count(*) FROM events WHERE kind = 'discord message' GROUP BY data"):
+                kind, number = json.loads(data)["to"]
+                sent[f"{kind} {number}"] += n
+        found = [{"id": key.partition(" ")[2], "name": known["names"][s], "also": known["also"].get(s, []), "messages": sent[key]}
+                 for key, s in known["ids"].items() if key.startswith("Friend ")]
+        def busiest(account):
+            return -account["messages"], account["name"].casefold()
+
+        try:
+            people = self.whatsapp.people()
+        except sqlite3.Error:
+            people = []
+        return {"discord": sorted(found, key=busiest), "whatsapp": sorted(people, key=busiest)}
+
     def known_chats(self):
         """({person's id: the direct chat with them}, the ids of the groups)"""
         with self.lock, closing(self._open()) as db:
@@ -1628,39 +1679,83 @@ class Collector:
 
     def _look_at_whatsapp(self, db):
         """Find out which days have to be written again, since the phone sends old messages too, and names change."""
-        seen = self._note(db, "whatsapp", {"newest": 0, "renamed": ""})
+        seen = self._note(db, "whatsapp", {"newest": 0})
         newest, oldest = self.whatsapp.news(seen["newest"])
-        renamed = self.whatsapp.renamed
-        if renamed != seen["renamed"]:
+        called = {"renamed": self.whatsapp.renamed, "contacts": self._whatsapp_contacts()}
+        if any(seen.get(key) != value for key, value in called.items()):
             db.execute("DELETE FROM notes WHERE name = 'from whatsapp'")
         elif oldest is not None:
             self._redo(db, self.local(oldest).date() - timedelta(days=1), ("whatsapp",))
-        self._set_note(db, "whatsapp", {"newest": newest, "renamed": renamed})
+        self._set_note(db, "whatsapp", {"newest": newest, **called})
+
+    def _whatsapp_contacts(self):
+        """{WhatsApp's id: the name from the Contacts page}"""
+        return {account["id"]: contact["name"] for contact in self.contacts.read() for account in contact["accounts"]["whatsapp"]}
+
+    def _whatsapp_names(self):
+        """{WhatsApp's id: name}, as on the Contacts page if they're there. Someone else with the same name gets their number with it."""
+        linked = self._whatsapp_contacts()
+        taken = {name.casefold() for name in linked.values()}
+        return {**{who: f"{name} ({person({}, who)})" if name.casefold() in taken and not who.endswith(GROUP) else name
+                   for who, name in self.whatsapp.names().items()}, **linked}
 
     def whatsapp_talk(self, day, name, after=0):
         """What was said in one of a day's WhatsApp chats. `after` is how many messages the page has already."""
         start, end = self.day_start(day), self.day_start(day + timedelta(days=1))
-        names = self.whatsapp.names()
-        same = {chat for at, chat in self.whatsapp.sent(start) if at < end and title(names, chat) == name}
+        chats = {chat for at, chat in self.whatsapp.sent(start) if at < end}
+        names = self._whatsapp_names()
+        # By the name on WhatsApp too, for a moment after a contact was linked.
+        same = next(filter(None, ({chat for chat in chats if title(called, chat) == name} for called in (names, self.whatsapp.names()))), None)
         if not same:
             raise ValueError("There's no chat by that name on this day.")
+        people = sorted(chat for chat in same if not chat.endswith(GROUP))
+        same = people or same
         found = self.whatsapp.messages(start, end, sorted(same), after, TALK + 1)
         return {"messages": [{"at": self.clock(m.at), "who": "" if m.mine else person(names, m.author),
                               "mine": bool(m.mine), "text": m.text, "files": []} for m in found[:TALK]],
-                "more": after + TALK if len(found) > TALK else None, "note": "", "problem": ""}
+                "more": after + TALK if len(found) > TALK else None, "note": "", "problem": "",
+                "account": {"kind": "whatsapp", "id": people[0], "linked": people[0] in self._whatsapp_contacts()} if people else None}
 
     def conversation(self, day, name, after=0):
         """What was said in one of a day's chats. Discord is only asked about what hasn't been read yet."""
         start, end = self.day_start(day), self.day_start(day + timedelta(days=1))
         with self.lock, closing(self._open()) as db:
-            register = standins.Register(self._note(db, "discord names"))
+            plain, register = standins.Register(self._note(db, "discord names")), self._names(db)
             places = Counter(tuple(json.loads(row[0])["to"]) for row in db.execute(
                 "SELECT data FROM events WHERE kind = 'discord message' AND start >= ? AND start < ?", (start, end)))
             chats = self._note(db, "discord chats", {})
-        same = [place for place, _ in places.most_common() if register.name(*place) == name]
+        # By the name on Discord too, for a moment after a contact was linked.
+        same = next(filter(None, ([place for place, _ in places.most_common() if names.name(*place) == name]
+                                  for names in (register, plain))), None)
         if not same:
             raise ValueError("There's no chat by that name on this day.")
-        kind, number = to = same[0]
+        if same[0][0] == "Friend":  # someone can have more than one account
+            same = [place for place in same if place[0] == "Friend"]
+        else:
+            same = same[:1]
+        parts = [self._chat_part(place, register, chats, start, end, after) for place in same]
+        if not any(part["found"] for part in parts) and (problem := next((part["problem"] for part in parts if part["problem"]), "")):
+            raise NotReady(problem)
+        # Each part is only complete up to where it stopped, so show no further than the first of those.
+        more = min((part["more"] for part in parts if part["more"]), default=None)
+        found = sorted((m for part in parts for m in part["found"] if not more or m.id <= more), key=lambda m: m.id)
+        if len(found) > TALK:
+            found = found[:TALK]
+            more = found[-1].id
+
+        def called(kind, number):
+            return "you" if number == self.chats.me else register.name(kind, number)
+
+        return {"messages": [{"at": self.clock(m.at), "who": "" if m.mine else register.name("Friend", m.by), "mine": m.mine,
+                              "text": readable(m.text, called), "files": m.files} for m in found],
+                "more": more, "note": next((part["note"] for part in parts if part["note"]), ""),
+                "problem": next((part["problem"] for part in parts if part["problem"]), ""),
+                "account": {"kind": "discord", "id": same[0][1], "linked": bool(self.contacts.name("discord", same[0][1]))}
+                if same[0][0] == "Friend" else None}
+
+    def _chat_part(self, to, register, chats, start, end, after):
+        """What's kept of one chat between two times, after asking Discord for what isn't."""
+        kind, number = to
         servers = {stand_in: key.partition(" ")[2] for key, stand_in in register.known["ids"].items()}
         server = servers.get(register.known["servers"].get(register.known["ids"].get(f"Channel {number}")))
         chat = {"Friend": chats.get(number), "Group": number, "Channel": server}.get(kind)
@@ -1678,17 +1773,9 @@ class Collector:
                 break
             found.append(message)
         more = more or last
-        if not found and problem:
-            raise NotReady(problem)
-
-        def called(kind, number):
-            return "you" if number == self.chats.me else register.name(kind, number)
-
         note = "Only your own messages are kept from servers." if kind in ("Channel", "Server") else \
             "Discord doesn't show this chat any more, so this is only your side." if shut == LOST else ""
-        return {"messages": [{"at": self.clock(m.at), "who": "" if m.mine else register.name("Friend", m.by), "mine": m.mine,
-                              "text": readable(m.text, called), "files": m.files} for m in found],
-                "more": more, "note": note, "problem": problem}
+        return {"found": found, "more": more, "note": note, "problem": problem}
 
     def _fetch_chat(self, to, where, start, end, after):
         """Get a part of a conversation that hasn't been read yet. Returns (what went wrong, the last id if there's more)."""
@@ -1954,7 +2041,11 @@ class Collector:
             db.execute("DELETE FROM files WHERE path = ?", (key,))
         else:
             if current != page:
+                before = path.stat().st_mtime_ns if current is not None and name in ("discord", "whatsapp") \
+                    and split_document(current)[0] == split_document(page)[0] else None
                 self.diary._write(path, page)
+                if before:  # only a name changed, which is no reason to write the day's summary again
+                    os.utime(path, ns=(before + 1_000_000,) * 2)  # but what's remembered about the file is out of date
             db.execute("INSERT INTO files VALUES (?, ?) ON CONFLICT (path) DO UPDATE "
                        "SET hash = excluded.hash WHERE hash <> excluded.hash",
                        (key, hashlib.sha256(page.encode()).hexdigest()))
@@ -2042,7 +2133,7 @@ class Collector:
 
     def _whatsapp(self, db, since):
         """Who was written to, with a line for each chat. The messages are in the chats folder, not in `db`."""
-        days, day_of, names = {}, self._quick_day_of(), self.whatsapp.names()
+        days, day_of, names = {}, self._quick_day_of(), self._whatsapp_names()
         for at, chat in self.whatsapp.sent(since):
             chats, name = days.setdefault(day_of(at), {}), title(names, chat)
             first, _, n = chats.get(name, (at, at, 0))
@@ -2056,7 +2147,7 @@ class Collector:
         for kind in ("discord message", "discord call"):
             for start, end, data in self._events(db, kind, since):
                 days.setdefault(day_of(start), {}).setdefault(kind, []).append((start, end, data))
-        register = standins.Register(self._note(db, "discord names"))
+        register = self._names(db)
         if days:  # for what's sent to Claude, which reads the files and not these notes
             path = self.diary.root / ".aboleth" / standins.FILE
             text = json.dumps(register.known, ensure_ascii=False, indent=0) + "\n"

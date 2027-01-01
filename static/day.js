@@ -158,8 +158,15 @@ function outLink(address, text) {
 }
 
 function talkBox(day, source, name) {
-  const { messages = [], more, note, problem, waiting: busy } = talks.get(`${day}/${source}/${name}`) || {};
+  const { messages = [], more, note, problem, account, waiting: busy } = talks.get(`${day}/${source}/${name}`) || {};
   const box = make("div", "talk");
+  if (account) {
+    const button = plainButton(account.linked ? "Change who this is" : "Who is this?", async () => {
+      const trouble = await openContactFor(account);
+      if (trouble) button.replaceWith(make("p", "hint", trouble));
+    });
+    box.append(button);
+  }
   if (note && messages.length) box.append(make("p", "hint", note));
   let last = null;
   for (const { at, who, mine, text, files } of messages) {

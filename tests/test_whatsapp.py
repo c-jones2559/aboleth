@@ -100,6 +100,25 @@ class WhatsAppTest(unittest.TestCase):
         rest = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club", found["more"])
         self.assertEqual((len(found["messages"]), [m["text"] for m in rest["messages"]], rest["more"]), (TALK, ["197", "198", "199"], None))
 
+    def test_names_from_contacts(self):
+        other = "447700900004@s.whatsapp.net"
+        self.save(("2026-07-15T12:31", ROBIN, None, "hello"), ("2026-07-15T13:00", other, None, "hi"), ("2026-07-15T14:00", CLUB, ROBIN, "hey"),
+                  ("2026-07-15T14:01", CLUB, None, "yo"), names={ROBIN: "pixelfox", other: "Robin", CLUB: "Book Club"})
+        self.collector.run()
+        before = (self.root / "2026/07/15/whatsapp.md").stat().st_mtime_ns
+        self.assertEqual([(a["id"], a["name"], a["also"], a["messages"]) for a in self.collector.accounts()["whatsapp"]],
+                         [(ROBIN, "pixelfox", ["+447700900002"], 1), (other, "Robin", ["+447700900004"], 1)])
+        found = self.collector.whatsapp_talk(date(2026, 7, 15), "pixelfox")
+        self.assertEqual(found["account"], {"kind": "whatsapp", "id": ROBIN, "linked": False})
+        self.collector.contacts.save("", "Robin", "", {"whatsapp": [{"id": ROBIN, "name": "pixelfox"}]})
+        self.assertEqual(len(self.collector.whatsapp_talk(date(2026, 7, 15), "pixelfox")["messages"]), 1)  # the page has the old name still
+        self.collector.rename_chats()
+        self.assertIn("- 12:31 Robin: 1 message\n- 13:00 Robin (+447700900004): 1 message", self.page(15))
+        self.assertLess((self.root / "2026/07/15/whatsapp.md").stat().st_mtime_ns - before, 10**7)  # so no summary is written again
+        self.assertTrue(self.collector.whatsapp_talk(date(2026, 7, 15), "Robin")["account"]["linked"])
+        club = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club")
+        self.assertEqual((club["messages"][0]["who"], club["account"]), ("Robin", None))
+
     def test_the_page_asks_for_it(self):
         self.save(("2026-07-15T12:31", ROBIN, None, "hello"), names={ROBIN: "Robin"})
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Diary(self.root), "", self.collector))

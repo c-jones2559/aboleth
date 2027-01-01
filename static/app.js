@@ -1277,6 +1277,7 @@ if (navigator.serviceWorker) {
 navigator.storage?.persist?.().catch(() => {}); // ask not to be cleared when space runs low
 
 setUpTimeline();
+setUpContacts();
 setUpNotes();
 dropOldEdits();
 recallFacts();

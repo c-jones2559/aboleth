@@ -82,6 +82,12 @@ class WhatsApp:
         """[(when, chat)] for their own messages, oldest first."""
         return self._rows("SELECT at, chat FROM messages WHERE mine AND at >= ? ORDER BY at, rowid", (since,))
 
+    def people(self):
+        """[{id, name, also, messages}] for everyone with a name or a chat, with how much was sent to them."""
+        names, sent = self.names(), dict(self._rows("SELECT chat, sum(mine) FROM messages GROUP BY chat"))
+        return [{"id": who, "name": person(names, who), "also": [person({}, who)] if who in names and who.endswith(PERSON) else [],
+                 "messages": sent.get(who) or 0} for who in names.keys() | sent.keys() if not who.endswith(GROUP)]
+
     def messages(self, start, end, chats, skip=0, most=-1):
         """What everyone said in some chats between two times, oldest first."""
         marks = ", ".join("?" * len(chats))
