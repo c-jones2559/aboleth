@@ -32,6 +32,7 @@ function setUpSwipes() {
       const topic = topics[topics.indexOf(trendTopic) + by];
       return topic === undefined ? null : () => openTopic(topic);
     }
+    if (contacting()) return by < 0 ? closePerson : null;
     const day = shift(entry.day, by);
     return by > 0 && day > now.day ? null : () => open(day);
   }
@@ -74,7 +75,7 @@ function setUpSwipes() {
       // A day that has to be fetched first can take a while, so the old one comes back until then.
       leaving.timer = setTimeout(() => arrive(false), 600);
       go();
-      if (overviewing() || trending()) arrive();
+      if (overviewing() || trending() || contacting()) arrive();
     };
   }
 
@@ -93,11 +94,11 @@ function setUpSwipes() {
   document.addEventListener("touchstart", (event) => {
     if (swipe) return putBack(); // a second finger
     const { clientX: x, clientY: y } = event.touches[0];
-    if (event.touches.length > 1 || leaving || !entry || !now || asking() || achieving() || settling() || placing || swallow) return;
+    if (event.touches.length > 1 || leaving || !entry || !now || asking() || achieving() || (contacting() && !contactOn) || settling() || placing || swallow) return;
     if (x < EDGE || x > innerWidth - EDGE || visualViewport?.scale > 1.01) return;
     if (document.querySelector("dialog[open]") || !getSelection().isCollapsed) return;
     if (event.target.closest("#tabs, #menu") || taken(event.target)) return;
-    const view = ["main", "day", "overview", "trends"].map($).find((node) => !node.hidden);
+    const view = ["main", "day", "overview", "trends", "contacts"].map($).find((node) => !node.hidden);
     swipe = { x, y, view, sideways: false, moved: 0, places: [] };
   }, { passive: true });
 

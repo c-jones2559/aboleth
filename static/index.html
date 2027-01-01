@@ -70,10 +70,12 @@
   <button data-page="overview">Overview</button>
   <button data-page="trends">Trends</button>
   <button data-page="achievements">Achievements</button>
+  <button data-page="contacts">Contacts</button>
 </nav>
 <div id="overview" hidden></div>
 <div id="trends" hidden></div>
 <div id="achievements" hidden><div id="achieved"></div></div>
+<div id="contacts" hidden></div>
 <div id="settings" hidden></div>
 <div id="ask" hidden>
   <div id="answers"></div>
@@ -125,11 +127,6 @@
     <div class="ends"><button id="period-remove" type="button" class="plain">Remove</button>
       <button type="button" class="plain" data-close>Cancel</button><button class="main-button">Save</button></div>
   </form>
-</dialog>
-<dialog id="contacts" aria-labelledby="contacts-title">
-  <div class="head"><h2 id="contacts-title">Contacts</h2><button class="plain" data-close>Done</button></div>
-  <div id="contact-list"></div>
-  <button id="contact-add" class="main-button">Add a contact</button>
 </dialog>
 <dialog id="contact-editor" aria-labelledby="contact-title">
   <form id="contact-form" class="form">
