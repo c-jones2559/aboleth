@@ -321,7 +321,7 @@ are written from their days, and years from their months.
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
 you wrote, and what was collected, spending and health included. The people, groups, channels and servers
-in what comes from [Discord](#discord) and [WhatsApp](#whatsapp) go as stand-ins, and for new days a little of what was said there is sent too. On your own plan, whether it can be
+in what comes from [Discord](#discord) and [WhatsApp](#whatsapp) go as stand-ins, and a little of what was said there is sent too. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
 
@@ -350,9 +350,10 @@ night and carries on from there. Each run ends by printing how much it used.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
-- A new day's summary has a short line on who you talked to on Discord and what about, if there's something to say, and the same for WhatsApp.
-  That uses at most 6,000 letters of the five chats you wrote most in, or 3,000 from each if there are both, once that day's messages are all in. If that comes later, the summary is
-  written again. A day that's over a week old when it's first written doesn't get this. `--no-chats` turns it off.
+- A day's summary has a short line on who you talked to on Discord and what about, if there's something to say, and the same for WhatsApp.
+  That uses at most 6,000 letters of the five chats you wrote most in, or 3,000 from each if there are both, once that day's messages are all in. If that comes later, or older
+  messages are imported, the summary is written again. For days over a week old, that's only if you wrote to a person or a group, and after every old
+  day has a summary. `--no-chats` turns it off.
 
 Older days whose weather or places changed are the exception, because importing old locations can change years of them, more than
 once. They wait until you say the import is finished:
@@ -610,7 +611,7 @@ What's sent to Claude for summaries has stand-ins such as Friend-1 and Server-2 
 Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
 never sent, and the real names are put back into the summary. This only covers what comes from Discord:
 a name you wrote in an entry is sent as you wrote it. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
-Summaries of new days use a little of the messages themselves, with the names that aboleth knows from Discord swapped too,
+Summaries use a little of the messages themselves, with the names that aboleth knows from Discord swapped too,
 including the first word of a longer one. It can't catch nicknames, misspellings or names that aren't on Discord.
 Ordinary words that are also names, such as "will", are only swapped when written like the name.
 Ask can read all the messages, and gets the real names. [Its section](#ask) says what's taken out first.
@@ -687,9 +688,9 @@ An iPhone backup can still be added later without getting the same messages twic
 
 #### What's done with it
 
-- **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
+- **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and a little of what was said. People and
   groups go as stand-ins from the same list, so a contact is the same Friend-1 in both. Their phone numbers and your notes on chats
-  aren't sent, but a number that someone typed in a message can be. Linking your phone doesn't get old summaries written again.
+  aren't sent, but a number that someone typed in a message can be. Linking your phone gets old summaries written again where there are chats to add, a few each night.
 - **Ask** can read all of it, with real names, like Discord. Someone without a name goes by the last digits of their number,
   and so does the number of anyone aboleth knows from WhatsApp, if it's written with its country code.
 - A switch under **What Claude sees** on the Settings page turns this off. If you had Discord off there, WhatsApp starts off too.

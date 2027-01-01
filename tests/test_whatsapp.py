@@ -260,7 +260,7 @@ class WhatsAppTest(unittest.TestCase):
         self.assertIn("sesame", self.summarise()[0])
         self.assertEqual(self.summarise()[0], "")
 
-    def test_old_days_are_not_written_again_for_it(self):
+    def test_old_days_are_written_again_for_it(self):
         folder = self.root / "2026/07/02"
         folder.mkdir(parents=True)
         (folder / "entry.md").write_text("---\nday: 2026-07-02\n---\n\nAn old day.\n")
@@ -270,6 +270,26 @@ class WhatsAppTest(unittest.TestCase):
         self.collector.run()
         later = Summariser(self.collector.diary, None, calendar=self.collector, whatsapp=self.collector.whatsapp)
         self.assertEqual(later.new_data(date(2026, 7, 2)), ["whatsapp"])
+        self.assertTrue(later.needs("day", date(2026, 7, 2), date(2026, 7, 20)))
+
+        # One that had WhatsApp is written again if an import brings more of it, but not for a photo.
+        later.ask = lambda *_: ({"title": "a", "text": "b"}, "made-up", {})
+        later.say = lambda *_: None
+        later.write("day", date(2026, 7, 2), date(2026, 7, 20))
+        self.assertFalse(later.needs("day", date(2026, 7, 2), date(2026, 7, 20)))
+        self.save(("2026-07-02T12:10", ALEX, None, "older"), names={ALEX: "Alex"}, seen=f"{at('2026-07-20T11:00')}")
+        self.collector.run()
+        self.assertTrue(later.needs("day", date(2026, 7, 2), date(2026, 7, 20)))
+
+    def test_old_days_with_only_photos_are_left_alone(self):
+        folder = self.root / "2026/07/02"
+        folder.mkdir(parents=True)
+        (folder / "entry.md").write_text("---\nday: 2026-07-02\n---\n\nAn old day.\n")
+        summariser = Summariser(self.collector.diary, lambda *_: ({"title": "a", "text": "b"}, "made-up", {}), say=lambda *_: None)
+        summariser.write("day", date(2026, 7, 2), date(2026, 7, 20))
+        self.save(("2026-07-02T12:31", ROBIN, None, "[photo]"), names={ROBIN: "Robin"}, seen=f"{at('2026-07-20T11:00')}")
+        self.collector.run()
+        later = Summariser(self.collector.diary, None, calendar=self.collector, whatsapp=self.collector.whatsapp)
         self.assertFalse(later.needs("day", date(2026, 7, 2), date(2026, 7, 20)))
 
     def test_one_person_on_both_apps(self):
