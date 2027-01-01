@@ -99,6 +99,11 @@ class WhatsApp:
         """Changes when a name does."""
         return self._note("renamed")
 
+    @property
+    def cleared(self):
+        """Changes when messages were taken out."""
+        return self._note("cleared")
+
     def news(self, after):
         """(the number of the newest message, when the oldest one with a number above `after` was)"""
         found = self._rows("SELECT (SELECT max(rowid) FROM messages), min(at) FROM messages WHERE rowid > ?", (after,))

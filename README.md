@@ -721,7 +721,7 @@ This comes from a file that Instagram makes for you, so aboleth never signs in t
 
        python3 instagram.py import --look
 
-Only what isn't there yet is added, so running it again adds nothing, and a newer export adds only what's new. It reads the messages in the
+Only what isn't there yet is added, so running it again adds nothing, and a newer export adds only what's new. A notice that an older version of aboleth saved as a message is taken out. It reads the messages in the
 zip and nothing else in it. They go in `chats/instagram.db`, apart from the diary, and only the user aboleth runs as can open it.
 `--names` shows which chats they are, and `--me` takes your own name, for when it can't be told from the export.
 
