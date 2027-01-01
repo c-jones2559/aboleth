@@ -65,7 +65,7 @@ then sleep, weather, calendar, places, spending, music, films, games and anythin
 Tap anything collected on the Day tab to add a note to it, such as what a payment was for. Notes are kept in
 `annotations.md` in the day's folder, under the line they were put on, and work without a signal. A line can
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
-note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord lines.
+note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord or WhatsApp lines.
 
 **Stats** has three pages: Overview, Trends and [Achievements](#achievements). Tapping it goes back to the last one you had open.
 
@@ -77,7 +77,7 @@ the files each time, so days you fill in later count. "Out of" counts start from
 leave out today until you've written something.
 
 **Trends** looks for what goes with better and worse days, what turns up together, and what changes with
-the weather. It has a page for each kind of data: what you do, weather, sleep, health, Discord, music,
+the weather. It has a page for each kind of data: what you do, weather, sleep, health, Discord, WhatsApp, music,
 films and TV, Steam, places, spending, plans, code and files, and the time of week or year. Each one asks a
 question, such as "Are days better when you talk to people?", and says when there's no clear answer or not
 enough days yet. A day without a file only counts as a day with none of it if that source has a file
@@ -136,10 +136,10 @@ The choices are kept in `.aboleth/settings.json` in the diary folder, so they co
 runs outside the container too. Everything but the reminder starts switched on. Keys and passwords stay in `.env`, and the page never shows them.
 
 - **Connections** shows what's working, what isn't and when each last updated.
-- **What Claude sees** has switches for spending, health, Discord and your notes on collected things. They cover Ask
+- **What Claude sees** has switches for spending, health, Discord, WhatsApp and your notes on collected things. They cover Ask
   and the summaries. A question or a night's run that's under way stops when you switch something off, and earlier answers that could have used it
   aren't sent along any more. What you wrote and ticked always goes, and so do summaries that were written
-  before, which can still mention it. If the settings file can't be read, all four count as off and no summaries are written.
+  before, which can still mention it. If the settings file can't be read, all five count as off and no summaries are written.
 - **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
   in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
   experimental, so if it stops working the page shows tokens.
@@ -148,7 +148,7 @@ runs outside the container too. Everything but the reminder starts switched on. 
   See [below](#reminder).
 - **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
 - **Housekeeping** shows the last backup and has a button to download the diary as a zip, without
-  `.aboleth` or the saved Discord chats. The backup is your own script. To have its time show up, end it with
+  `.aboleth` or the saved Discord and WhatsApp chats. The backup is your own script. To have its time show up, end it with
   `touch ~/aboleth/diary/.aboleth/last-backup` when it has worked.
 
 ## Contacts
@@ -307,7 +307,7 @@ are written from their days, and years from their months.
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
 you wrote, and what was collected, spending and health included. The people, groups, channels and servers
-in what comes from [Discord](#discord) go as stand-ins, and for new days a little of what was said there is sent too. On your own plan, whether it can be
+in what comes from [Discord](#discord) and [WhatsApp](#whatsapp) go as stand-ins, and for new days a little of what was said there is sent too. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
 
@@ -336,8 +336,8 @@ night and carries on from there. Each run ends by printing how much it used.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
-- A new day's summary has a short line on who you talked to on Discord and what about, if there's something to say. That uses at most 6,000 letters of
-  the five chats you wrote most in, once that day has been read from Discord. If that comes later, the summary is
+- A new day's summary has a short line on who you talked to on Discord and what about, if there's something to say, and the same for WhatsApp.
+  That uses at most 6,000 letters of the five chats you wrote most in, or 3,000 from each if there are both, once that day's messages are all in. If that comes later, the summary is
   written again. A day that's over a week old when it's first written doesn't get this. `--no-chats` turns it off.
 
 Older days whose weather or places changed are the exception, because importing old locations can change years of them, more than
@@ -627,7 +627,11 @@ The diary gets when you wrote, the name of the person or group, and how many mes
 sides, are in `chats/whatsapp.db`, apart from the diary. It isn't encrypted, but only the user aboleth runs as can open it.
 Tap a chat on the Day tab to read what was said that day. Days without a message from you don't list the chat.
 
-- **Nothing from WhatsApp is sent to Claude**, for summaries or for Ask: not the messages, who they're with or your notes on them.
+- **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
+  groups go as stand-ins from the same list, so a contact is the same Friend-1 in both. Their phone numbers and your notes on chats
+  aren't sent, but a number that someone typed in a message can be. Linking your phone doesn't get old summaries written again.
+- **Ask** doesn't get anything from WhatsApp yet.
+- A switch under **What Claude sees** on the Settings page turns this off. If you had Discord off there, WhatsApp starts off too.
 - Of a disappearing message it only keeps that there was one, not what it said.
 - A message stays in the file if it's deleted on WhatsApp later. If it's edited, the newer words replace the old ones.
 - Photos, voice messages and files aren't downloaded. They show as `[photo]`, with the caption if there is one.

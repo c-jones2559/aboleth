@@ -4,7 +4,7 @@
 
 const SPANS = ["week", "month", "year"];
 const TOP = 5;
-const SHAPE = 5; // the same number as in stats.py: answers kept from before a change don't fit any more
+const SHAPE = 6; // the same number as in stats.py: answers kept from before a change don't fit any more
 const BUBBLES = 9;
 
 // What's being looked at. `day` is any day in it, and `since` is the diary day it was opened from.
@@ -755,6 +755,7 @@ function renderOverview(trouble = "") {
       rankedCard("games", "🎮 Time in games", inHours(data.games.total), data.games.top, { say: inHours }),
       rankedCard("watching", "🍿 Films and TV", inHours(data.watching.total), data.watching.top, { say: inHours }),
       rankedCard("discord", "💬 Discord", [count(data.discord.total, "message"), data.called && `${inHours(data.called)} in calls`].filter(Boolean).join(", "), data.discord.top),
+      rankedCard("whatsapp", "💬 WhatsApp", count(data.whatsapp.total, "message"), data.whatsapp.top),
       data.github.top.length > 1 ? rankedCard("github", "💻 GitHub", count(data.github.total, "commit"), data.github.top) : null,
       data.workouts.top.length > 1 ? rankedCard("workouts", "🏋️ Workouts", "", data.workouts.top) : null,
     ].filter(Boolean);

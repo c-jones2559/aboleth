@@ -32,6 +32,7 @@ KINDS = {
     "@events": ("events", lambda facts: set(facts["events"])),
     "@repos": ("github", lambda facts: set(facts["github"])),
     "@chats": ("discord", lambda facts: {*facts["discord"], *facts["calls"]}),
+    "@whatsapp": ("whatsapp", lambda facts: set(facts["whatsapp"])),
 }
 
 # How much of something there was: {name: (the fact it's from, how much, how to say it)}.
@@ -51,6 +52,8 @@ AMOUNTS = {
     "messages": ("discord", lambda facts: sum(facts["discord"].values()), "{}"),
     "chats": ("discord", lambda facts: len(facts["discord"]), "{}"),
     "calls": ("calls", lambda facts: sum(facts["calls"].values()), "minutes"),
+    "whatsapp_messages": ("whatsapp", lambda facts: sum(facts["whatsapp"].values()), "{}"),
+    "whatsapp_chats": ("whatsapp", lambda facts: len(facts["whatsapp"]), "{}"),
 }
 # On a day with no file, these are unknown and not nothing.
 MEASURED = {"heart", "distance", "places"}
@@ -67,13 +70,14 @@ TOPICS = {
     "places": ((), ("distance", "visited"), ("@places",)),
     "spending": ((), ("spent",), ("@kinds", "@shops")),
     "discord": ((), ("messages", "chats", "calls"), ("@chats",)),
+    "whatsapp": ((), ("whatsapp_messages", "whatsapp_chats"), ("@whatsapp",)),
     "plans": ((), ("events", "reminders"), ("@events",)),
     "work": ((), ("commits", "files"), ("@repos",)),
 }
 # The facts that show a topic has something collected.
 FACTS = {"weather": ("sky", "high"), "sleep": ("sleep",), "body": ("steps", "heart", "workouts"), "music": ("music",),
          "watching": ("watching",), "games": ("games",), "places": ("places", "distance"), "spending": ("shops",),
-         "discord": ("discord",), "plans": ("calendar", "reminders"), "work": ("github", "files")}
+         "discord": ("discord",), "whatsapp": ("whatsapp",), "plans": ("calendar", "reminders"), "work": ("github", "files")}
 
 
 def covered(days, found, fact):

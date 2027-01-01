@@ -17,9 +17,9 @@ SEEN = {
     "spending": ("spending",),
     "health": ("sleep", "health", "heart"),
     "discord": ("discord",),
+    "whatsapp": ("whatsapp",),
     "notes": ("annotations",),
 }
-NEVER_SEEN = ("whatsapp",)  # what Claude doesn't get at all. There's no switch for it
 # The parts of the Day tab that can be put away. Files added by hand always show.
 SECTIONS = ("status", "summary", "sleep", "weather", "health", "heart", "calendar", "reminders", "places", "spending",
             "watching", "music", "games", "github", "files", "discord", "whatsapp")
@@ -86,6 +86,8 @@ class Settings:
             saved = {"claude": None, "summaries": None}
         for section, usual in found.items():
             part = saved.get(section, {})
+            if section == "claude" and isinstance(part, dict) and "discord" in part and "whatsapp" not in part:
+                part = {**part, "whatsapp": part["discord"]}  # chosen before WhatsApp had a switch of its own
             for name in usual:
                 value = part.get(name, usual[name]) if isinstance(part, dict) else None
                 if _fits(section, name, value) and isinstance(part, dict):
@@ -138,5 +140,5 @@ class Settings:
 
 def for_claude(diary, stats, kept_back):
     """(diary, stats) with nothing in them that's kept from Claude, so that whatever is worked out from them has none."""
-    diary = diary.without({*NEVER_SEEN, *(file for name in kept_back for file in SEEN[name])})
+    diary = diary.without({file for name in kept_back for file in SEEN[name]})
     return diary, (stats or Stats(diary)).of(diary)

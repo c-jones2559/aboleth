@@ -28,7 +28,7 @@ TODAY = date(2026, 3, 20)
 DAY = date(2026, 3, 18)
 # What each switch keeps back, as words that are only in the made-up files below.
 MARKS = {"spending": ["Marrow Cafe", "eating out", "£7"], "health": ["7h 11m", "9,321", "9321", "Fell Run", "83 bpm", "83"],
-         "discord": ["Robin", "Friend-", "41 messages", "Discord messages"], "notes": ["lunch with nobody", "a wet one", "slept badly"]}
+         "discord": ["Robin", "Friend-", "41 messages", "Discord messages"], "whatsapp": ["whatsapp", "WhatsApp", "52 messages"], "notes": ["lunch with nobody", "a wet one", "slept badly"]}
 
 
 class SettingsTest(unittest.TestCase):
@@ -46,6 +46,7 @@ class SettingsTest(unittest.TestCase):
         self.put("health", "---\nsteps: 9321\nresting_heart_rate: 83\n---\n\n- 15:00 Fell Run (1h 10m)\n")
         self.put("heart", "---\naverage: 83\n---\n\n- 10:00 83 bpm\n")
         self.put("discord", "---\nmessages: 41\n---\n\n- 12:31 to 14:02 Robin: 41 messages\n")
+        self.put("whatsapp", "---\nmessages: 52\n---\n\n- 12:31 to 14:02 Alexis: 52 messages\n")
         self.put("weather", "---\nweather: rain\n---\n")
         self.put("music", "---\nplays: 1\n---\n\n- 14:02 One by Al\n")
         for source, item, text in (("spending", "12:31 £7.00 Marrow Cafe (eating out)", "lunch with nobody"),
@@ -97,7 +98,7 @@ class SettingsTest(unittest.TestCase):
             return summariser.day_material(DAY, TODAY) + summariser.period_material("week", DAY, TODAY)
 
         full = material()
-        for mark in ("Marrow Cafe", "eating out", "7h 11m", "Fell Run", "Friend-" if "Friend-" in full else "41", "a wet one", "lunch with nobody"):
+        for mark in ("Marrow Cafe", "eating out", "7h 11m", "Fell Run", "Friend-" if "Friend-" in full else "41", "52 messages", "a wet one", "lunch with nobody"):
             self.assertIn(mark, full)
         for name in SEEN:
             sent = material(name)

@@ -577,6 +577,10 @@ class TrendsTest(unittest.TestCase):
         def day(chance, n):
             rating, ticks, weather = self.noise(chance, n)
             return rating - 1.5 * (n >= 100 and n % 3 == 0), ticks, weather
+        found = self.trends(day, files=lambda n: {"whatsapp": text for text in self.discord(n).values()})["topics"]
+        self.assertEqual([row["name"] for row in found["whatsapp"]["worse"]], ["Friend A"])
+        self.assertTrue(found["whatsapp"]["charts"]["whatsapp_messages"]["clear"])
+        self.assertIsNone(found["discord"]["from"])
         found = self.trends(day, files=self.discord)["topics"]
         self.assertEqual([row["name"] for row in found["discord"]["worse"]], ["Friend A"])
         self.assertEqual(found["discord"]["better"], [])

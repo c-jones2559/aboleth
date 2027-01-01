@@ -6,6 +6,7 @@ const FOR_CLAUDE = [
   ["spending", "Spending", "What you paid and where"],
   ["health", "Health", "Sleep, steps, heart rate and workouts"],
   ["discord", "Discord", "Who you messaged, calls and what was said"],
+  ["whatsapp", "WhatsApp", "Who you messaged and what was said"],
   ["notes", "Notes on collected things", "What you added to a payment, a song and so on"],
 ];
 const SECTION_NAMES = {
@@ -132,7 +133,7 @@ function claudeCard({ settings }) {
   for (const [key, name, detail] of FOR_CLAUDE) {
     card.append(switchRow(name, detail, settings.claude[key], (on) => changeSetting(() => ({ claude: { [key]: on } }))));
   }
-  card.append(make("p", "hint", "This is for what Claude gets from now on. Summaries it wrote before can still mention something you turn off, and it can still read those. WhatsApp never goes to Claude."));
+  card.append(make("p", "hint", "This is for what Claude gets from now on. Summaries it wrote before can still mention something you turn off, and it can still read those."));
   return card;
 }
 
@@ -297,7 +298,7 @@ function housekeepingCard({ backup }) {
   const download = make("a", "main-button", "Download your diary");
   download.href = "/api/download";
   download.setAttribute("download", "");
-  card.append(download, make("p", "hint", "A zip of everything in the diary folder as plain files: your entries, collected data and summaries. Saved Discord chats aren't in it."));
+  card.append(download, make("p", "hint", "A zip of everything in the diary folder as plain files: your entries, collected data and summaries. Saved Discord and WhatsApp chats aren't in it."));
   return card;
 }
 

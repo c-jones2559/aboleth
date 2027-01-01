@@ -18,6 +18,7 @@ from ask import Lookups, tidy_lookup  # noqa: E402
 from collect import TALK, Collector  # noqa: E402
 from server import make_handler  # noqa: E402
 from settings import for_claude  # noqa: E402
+from standins import StandIns  # noqa: E402
 from stats import Stats  # noqa: E402
 from store import Diary  # noqa: E402
 from summarise import Summariser, collected  # noqa: E402
@@ -145,34 +146,117 @@ class WhatsAppTest(unittest.TestCase):
         self.assertEqual(state(), ("it was unlinked", "problem"))
         self.assertIn("1 messages from you", self.collector.check()["WhatsApp"])
 
-    def test_claude_gets_none_of_it(self):
+    def entry(self):
+        (self.root / "2026/07/15/entry.md").write_text("---\nday: 2026-07-15\n---\n\nPlain words.\n")
+
+    def test_ask_gets_none_of_it_yet(self):
         self.save(("2026-07-15T12:31", ROBIN, None, "sesame"), names={ROBIN: "Robin"})
         self.collector.run()
-        whole, day = self.collector.diary, date(2026, 7, 15)
-        (self.root / "2026/07/15/entry.md").write_text("---\nday: 2026-07-15\n---\n\nPlain words.\n")
-        whole.annotate(day, "whatsapp", "12:31 Robin: 1 message", "", "about the cake")
-        diary, stats = for_claude(whole, None, ())
-        self.assertIn("Robin", collected(whole, Stats(whole), day))
-        sent = [collected(diary, stats, day)]
-        look = Lookups(whole, Stats(whole), {}, date(2026, 7, 20))
-        for asked in ({"what": "days", "from": "2026-07-15", "to": "2026-07-15", "sources": ["all"]},
-                      {"what": "search", "words": ["Robin", "cake", "sesame", "Plain"], "sources": ["all"]}):
-            sent.append(look.run(tidy_lookup(asked)))
-        self.assertIn("Plain words", sent[1])
-        prompts = []
+        self.entry()
+        whole = self.collector.diary
+        whole.annotate(date(2026, 7, 15), "whatsapp", "12:31 Robin: 1 message", "", "about the cake")
+        sent = Lookups(whole, Stats(whole), {}, date(2026, 7, 20)).run(tidy_lookup(
+            {"what": "days", "from": "2026-07-15", "to": "2026-07-15", "sources": ["all"]}))
+        self.assertIn("Plain words", sent)
+        for secret in ("Robin", "cake", "sesame", "WhatsApp", "whatsapp", "4477"):
+            self.assertNotIn(secret, sent)
 
-        def ask(*args):
-            prompts.append("\n".join(map(str, args)))
-            raise RuntimeError("that's enough")
+    def summarise(self, day=15, off=(), **options):
+        """What's sent for a day, and the points on the page."""
+        sent = []
 
-        with self.assertRaises(RuntimeError):
-            Summariser(diary, ask, say=lambda *_: None).write("day", day, date(2026, 7, 20))
-        for secret in ("Robin", "cake", "sesame"):  # the search says which words it found nothing for
-            self.assertIn(f'"{secret}" in entries: never', sent[2])
-        sent[2] = sent[2].split("Days 1 to 1")[1]
-        for text in (*sent, *prompts):
-            for secret in ("Robin", "cake", "sesame", "WhatsApp", "whatsapp", "4477"):
-                self.assertNotIn(secret, text)
+        def ask(instructions, material, shape, model):
+            sent.append(f"{instructions}\n{material}")
+            answer = {key: "" for key in shape["properties"]}
+            return {**answer, "title": "A day", "text": "You did things.", **({"whatsapp": "You told Friend-1 about sesame."} if "whatsapp" in answer else {})}, "made-up", {}
+
+        diary, _ = for_claude(self.collector.diary, None, off)
+        Summariser(diary, ask, say=lambda *_: None, calendar=self.collector, whatsapp=self.collector.whatsapp, **options).night(date(2026, 7, 20))
+        found = diary.summary("day", date(2026, 7, day))
+        return "\n".join(sent), found and found["points"]
+
+    def chat(self):
+        self.save(("2026-07-15T12:31", ROBIN, None, "the sesame is for Alex, not @447700900003"), ("2026-07-15T12:32", ROBIN, ROBIN, "ok"),
+                  ("2026-07-15T12:33", ROBIN, None, "[photo]"), ("2026-07-15T13:00", CLUB, ALEX, "hi Robin, I'm on +447700900004"),
+                  ("2026-07-15T13:01", CLUB, None, "see you there"), ("2026-07-15T13:02", "447700900004@s.whatsapp.net", None, "hello"),
+                  ("2026-07-15T13:03", ALEX, ALEX, "nobody answered"),
+                  names={ROBIN: "Robin", ALEX: "Alex Reed", CLUB: "Book Club"}, seen=f"{at('2026-07-20T11:00')}")
+        self.collector.run()
+        self.entry()
+
+    def test_summaries_get_it_without_names_or_numbers(self):
+        self.chat()
+        self.collector.diary.annotate(date(2026, 7, 15), "whatsapp", "12:31 to 12:33 Robin: 2 messages", "", "about the cake")
+        sent, points = self.summarise()
+        self.assertIn("From WhatsApp chats:", sent)
+        self.assertIn("You: the sesame is for Friend-", sent)
+        self.assertIn("whatsapp: messages 4", sent)
+        self.assertIn('The "whatsapp" field is one short sentence', sent)
+        for secret in ("Robin", "Alex", "Reed", "Book Club", "4477", "g.us", "cake", "[photo]", "nobody answered", "Discord"):
+            self.assertNotIn(secret, sent)
+        self.assertIn("WhatsApp", dict(points))
+        self.assertEqual(self.summarise()[0], "")  # it's done
+
+    def test_the_switch(self):
+        self.chat()
+        diary, stats = for_claude(self.collector.diary, None, ("whatsapp",))
+        self.assertNotIn("whatsapp", collected(diary, stats, date(2026, 7, 15)))
+        self.assertNotIn("whatsapp", stats.day(date(2026, 7, 15)))
+
+    def test_it_waits_until_the_day_has_all_come_in(self):
+        self.chat()
+        self.save(seen=f"{at('2026-07-15T20:00')}")
+        self.assertNotIn("sesame", self.summarise()[0])
+        self.save(seen=f"{at('2026-07-20T11:00')}")
+        self.assertIn("sesame", self.summarise()[0])
+        self.assertEqual(self.summarise()[0], "")
+
+    def test_old_days_are_not_written_again_for_it(self):
+        folder = self.root / "2026/07/02"
+        folder.mkdir(parents=True)
+        (folder / "entry.md").write_text("---\nday: 2026-07-02\n---\n\nAn old day.\n")
+        summariser = Summariser(self.collector.diary, lambda *_: ({"title": "a", "text": "b"}, "made-up", {}), say=lambda *_: None)
+        summariser.write("day", date(2026, 7, 2), date(2026, 7, 20))
+        self.save(("2026-07-02T12:31", ROBIN, None, "sesame"), names={ROBIN: "Robin"}, seen=f"{at('2026-07-20T11:00')}")
+        self.collector.run()
+        later = Summariser(self.collector.diary, None, calendar=self.collector, whatsapp=self.collector.whatsapp)
+        self.assertEqual(later.new_data(date(2026, 7, 2)), ["whatsapp"])
+        self.assertFalse(later.needs("day", date(2026, 7, 2), date(2026, 7, 20)))
+
+    def test_one_person_on_both_apps(self):
+        other = "447700900004@s.whatsapp.net"
+        now = self.now - 5 * 86400
+        self.collector._save_discord([("discord message", "1", now, now, {"to": ["Friend", "2"]})], None,
+                                     [("Friend", "2", "pixelfox", None, None), ("Group", "9", "Chess", None, None)])
+        self.save(("2026-07-15T12:31", ROBIN, None, "hello"), ("2026-07-15T12:40", other, None, "hi"), names={ROBIN: "Rob", other: "pixelfox"})
+        self.collector.contacts.save("", "Robin", "", {"discord": [{"id": "2", "name": ""}], "whatsapp": [{"id": ROBIN, "name": ""}]})
+        self.collector.run()
+        names = StandIns(self.root)
+        self.assertEqual(names.place("Friend", "2"), names.place("Friend", ROBIN))
+        self.assertEqual(names.lines(["12:31 Robin: 1 message", "12:40 pixelfox: 1 message"], "whatsapp"),
+                         ["12:31 Friend-1: 1 message", f"12:40 {names.place('Friend', other)}: 1 message"])
+        self.assertNotEqual(names.place("Friend", other), "Friend-1")
+        self.assertEqual([a["id"] for a in self.collector.accounts()["discord"]], ["2"])
+        self.assertEqual(self.collector.known_chats()[1], ["9"])
+
+    def test_going_through_the_messages(self):
+        self.save(*((f"2026-07-15T12:{n:02}", CLUB, None if n % 2 else ROBIN, f"Number {n}") for n in range(9)), ("2026-07-15T11:00", ALEX, None, "late to come in"))
+        with mock.patch("whatsapp.CHUNK", 2):
+            def texts(**how):
+                return [m.text for m in self.collector.whatsapp.messages(at("2026-07-15T10:00"), at("2026-07-15T12:08"), **how)]
+
+            self.assertEqual(texts(), ["late to come in", *(f"Number {n}" for n in range(8))])
+            self.assertEqual(texts(newest=True), texts()[::-1])
+            self.assertEqual(texts(words=["number 3", "LATE"]), ["late to come in", "Number 3"])
+            self.assertEqual(texts(to=("Friend", ALEX)), ["late to come in"])
+        first = next(self.collector.whatsapp.messages(0, self.now, ("Group", CLUB)))
+        self.assertEqual((first.to, first.by, first.mine, first.files), (["Group", CLUB], ROBIN, False, []))
+
+    def test_numbers_and_trends(self):
+        self.chat()
+        stats = Stats(self.collector.diary)
+        self.assertEqual(stats.overview("week", date(2026, 7, 15), date(2026, 7, 20))["whatsapp"],
+                         {"total": 4, "top": [["Robin", 2], ["Book Club", 1], ["+447700900004", 1]]})
 
 
 if __name__ == "__main__":
