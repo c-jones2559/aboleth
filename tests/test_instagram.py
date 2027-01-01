@@ -131,6 +131,8 @@ class InstagramTest(unittest.TestCase):
                 ("hello", {}, "hello"),
                 ("Reacted ❤️ to your message ", {}, ""), ("Liked a message", {}, ""), ("Liked your hat", {}, "Liked your hat"),
                 (None, {}, ""), ("Sam Example named the group Book Club.", {}, ""), ("Sam Example left the group.", {}, ""),
+                ("A member added you and Robin Ünal to the group.", {}, ""), ("A member added Robin Ünal and Alex to the group.", {}, ""),
+                ("A member of the club left early", {}, "A member of the club left early"),
                 ("You left the group early, what happened", {}, "You left the group early, what happened"),
                 ("Sam Example sent an attachment.", {}, "[attachment]"),
                 ("Sam Example sent an attachment.", {"share": {"link": link, "share_text": "A [nice] cake", "original_content_owner": "cakes"}},
@@ -140,6 +142,24 @@ class InstagramTest(unittest.TestCase):
                 (None, {"photos": [{}, {}], "videos": []}, "[2 photos]"), (None, {"audio_files": [{}]}, "[voice message]"),
                 ("Sam Example started an audio call", {"call_duration": 60}, "")):
             self.assertEqual(words(broken(said("2026-07-15T12:00", SAM, content, **more)))[0], found)
+
+    def test_notices_that_were_saved_are_taken_out(self):
+        chats = self.usual()
+        chats["message_requests/club_333"]["messages"].insert(0, said("2026-07-15T14:05", SAM, "A member added you to the group."))
+        chats["inbox/robin_111"]["messages"].insert(0, said("2026-07-16T12:00", ME, "You named the group Chess."))
+        with mock.patch("instagram._DONE", "nothing"):
+            self.assertEqual(len([row for *_, rows in self.add(chats)[0] for row in rows]), 8)
+        self.collector.run()
+        page = self.root / "2026/07/16/instagram.md"
+        self.assertIn("messages: 2", page.read_text())
+        before = self.saved()
+        self.assertEqual(self.add(chats, look=True)[2], 2)
+        self.assertEqual(self.saved(), before)
+        self.assertEqual(self.add(chats)[2], 2)
+        self.assertEqual(self.saved(), [row for row in before if "group" not in row[2]])
+        self.assertEqual(self.add(chats)[2], 0)
+        self.collector.run()
+        self.assertIn("messages: 1", page.read_text())
 
     def test_who_is_me(self):
         package = exports([self.export({"inbox/a_1": chat(SAM, said("2026-07-15T12:00", ME, "a"))})])

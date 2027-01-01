@@ -1783,7 +1783,7 @@ class Collector:
             for who in store.met():
                 register.give(chat_kind(who), who, title(names, who), also=person({}, who) if who.endswith(PERSON) else None)
             self._set_note(db, "discord names", register.known)
-        called = hashlib.sha256(json.dumps(sorted(self._saved_names(app, db).items())).encode()).hexdigest()
+        called = hashlib.sha256(json.dumps([*sorted(self._saved_names(app, db).items()), *filter(None, [store.cleared])]).encode()).hexdigest()
         if seen.get("called") != called:
             db.execute("DELETE FROM notes WHERE name = ?", (f"from {app}",))
         elif oldest is not None:

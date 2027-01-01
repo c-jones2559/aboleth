@@ -48,7 +48,7 @@ _DONE = (r"(?:(?:created|left|joined) the (?:group|chat|call)\.?|named the group
          r"(?:started|missed) an? (?:audio|video|voice) (?:call|chat)\.?|made .+ an admin\.?)")
 _CALL = re.compile(r"(?:(?:Audio|Video|Voice) (?:call|chat) ended|Missed (?:audio|video|voice) (?:call|chat))\.?")
 
-Chat = namedtuple("Chat", "id name group messages")  # messages are (id, when, whether it's their own, who wrote it, text)
+Chat = namedtuple("Chat", "id name group messages out")  # messages are (id, when, whether it's their own, who wrote it, text). `out` is the ids left out
 
 
 class Instagram(WhatsApp):
@@ -91,7 +91,7 @@ def words(message):
         return "", "calls"
     if _REACTED.fullmatch(text):
         return "", "reactions"
-    if re.fullmatch(rf"(?:You|{re.escape(sender)}) {_DONE}", text, re.S):
+    if re.fullmatch(rf"(?:You|A member|{re.escape(sender)}) {_DONE}", text, re.S):
         return "", "notices"
     parts = []
     for key, one, many in (("photos", "photo", "photos"), ("videos", "video", "videos"), ("audio_files", "voice message", "voice messages"),
@@ -145,7 +145,7 @@ def read(chats, me=None):
         group = len(people) > 1 or any("joinable_mode" in file for file in files)
         chat = number + (INSTAGRAM_GROUP if group else PERSON)
         name = one_line(files[0].get("title")) or next(iter(people), "")
-        rows, same = [], Counter()
+        rows, out, same = [], set(), Counter()
         for message in reversed([message for file in files for message in file.get("messages") or ()]):
             at, sender = message.get("timestamp_ms"), one_line(message.get("sender_name"))
             if type(at) is not int or at <= 0:
@@ -155,11 +155,12 @@ def read(chats, me=None):
             text, instead = words(message)
             if not text:
                 left_out[instead] += 1
+                out.add(f"{at}-{same[at]}")
                 continue
             author = "" if sender == me else member(number, sender) if group else chat
             rows.append(((f"{at}-{same[at]}", at / 1000, int(sender == me), author, text), sender))
         found.append(Chat(chat, name, {author: sender for (_, _, _, author, _), sender in rows if author} if group else {},
-                          [row for row, _ in rows]))
+                          [row for row, _ in rows], out))
     return found, left_out
 
 
@@ -169,7 +170,8 @@ def member(number, name):
 
 
 def add(path, packages, me=None, look=False, now=None):
-    """Save what's missing from some exports, all of it or nothing. Returns ([(the chat, its new rows)], what was left out)."""
+    """Save what's missing from some exports, all of it or nothing. Returns ([(the chat, its name, its new rows)], what was left out,
+    how many saved ones it took out, because they turn out not to be messages)."""
     now = now or time.time()
     if look and not path.is_file():
         place = ":memory:"
@@ -177,7 +179,7 @@ def add(path, packages, me=None, look=False, now=None):
         place = f"{path.resolve().as_uri()}?mode={'ro' if look else 'rwc'}"
         if not look:
             os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))  # so it's private from the start
-    added, left_out = {}, Counter()
+    added, left_out, wrong = {}, Counter(), set()
     with closing(sqlite3.connect(place, uri=True, timeout=PATIENCE, isolation_level=None)) as db:
         if not look or place == ":memory:":
             db.executescript(TABLES)
@@ -197,6 +199,7 @@ def add(path, packages, me=None, look=False, now=None):
                     who = kinds.setdefault(number, chat.id)  # a group that everyone left is still a group
                     rows = [(who, key, at, mine, author and (who if author == chat.id else author), text)
                             for key, at, mine, author, text in chat.messages if (who, key) not in had]
+                    wrong |= {(who, key) for key in chat.out} & had  # saved before it was known not to be a message
                     had.update(row[:2] for row in rows)
                     added.setdefault(who, []).extend(rows)
                     gone = chat.name.casefold() == DELETED
@@ -211,15 +214,18 @@ def add(path, packages, me=None, look=False, now=None):
                 names[who] = f"{name} ({who.partition('@')[0][-4:]})" if shares[who.endswith(PERSON), name.casefold()] > 1 else name
             if not look:
                 db.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)", [row for rows in added.values() for row in rows])
+                db.executemany("DELETE FROM messages WHERE chat = ? AND id = ?", wrong)  # after adding, so that no row's number is used twice
                 db.executemany("INSERT OR REPLACE INTO names VALUES (?, ?)", names.items())
                 db.execute("INSERT OR REPLACE INTO notes VALUES ('seen', ?)", (str(done),))
+                if wrong:
+                    db.execute("INSERT OR REPLACE INTO notes VALUES ('cleared', ?)", (str(time.time_ns()),))
                 if names != before:
                     db.execute("INSERT OR REPLACE INTO notes VALUES ('renamed', ?)", (str(time.time_ns()),))
             db.execute("ROLLBACK" if look else "COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
             raise
-    return [(who, names.get(who, UNKNOWN), rows) for who, rows in added.items()], left_out
+    return [(who, names.get(who, UNKNOWN), rows) for who, rows in added.items()], left_out, len(wrong)
 
 
 def main():
@@ -236,7 +242,7 @@ def main():
         packages = exports(wanted.files)
         if not packages:
             raise ValueError("there's no export from Instagram there with messages in it")
-        chats, left_out = add(Instagram(wanted.chats).path, packages, wanted.me, wanted.look)
+        chats, left_out, wrong = add(Instagram(wanted.chats).path, packages, wanted.me, wanted.look)
     except (OSError, ValueError, KeyError, sqlite3.Error, zipfile.BadZipFile) as error:
         sys.exit(f"Nothing was added: {error}")
 
@@ -250,6 +256,8 @@ def main():
     print(f"{len(new):,} messages {verb} added: " + (", ".join(f"{n:,} in {year}" for year, n in sorted(years.items())) or "nothing new"))
     if left_out:
         print("Not messages, so left out: " + ", ".join(f"{n:,} {what}" for what, n in left_out.most_common()))
+    if wrong:
+        print(f"Saved before, but not messages: {wrong:,}, which {verb} taken out")
     if new and not wanted.look:
         print("They show up in the diary within about ten minutes.")
 
