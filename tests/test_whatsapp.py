@@ -288,6 +288,12 @@ class WhatsAppTest(unittest.TestCase):
         self.assertEqual([a["id"] for a in self.collector.accounts()["discord"]], ["2"])
         self.assertEqual(self.collector.known_chats()[1], ["9"])
 
+    def test_someone_who_never_got_a_reply_can_be_linked(self):
+        other = "447700900004@s.whatsapp.net"
+        self.save(("2026-07-15T12:00", ROBIN, ROBIN, "hello?"), ("2026-07-15T12:30", ALEX, None, "hi"), names={other: "Only in the phone"})
+        self.assertEqual([(a["id"], a["messages"], a["wrote"]) for a in self.collector.accounts()["whatsapp"]],
+                         [(ALEX, 1, True), (ROBIN, 0, True), (other, 0, False)])
+
     def test_going_through_the_messages(self):
         self.save(*((f"2026-07-15T12:{n:02}", CLUB, None if n % 2 else ROBIN, f"Number {n}") for n in range(9)), ("2026-07-15T11:00", ALEX, None, "late to come in"))
         with mock.patch("whatsapp.CHUNK", 2):

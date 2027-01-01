@@ -108,10 +108,10 @@ class WhatsApp:
         return self._rows("SELECT at, chat FROM messages WHERE mine AND at >= ? ORDER BY at, rowid", (since,))
 
     def people(self):
-        """[{id, name, also, messages}] for everyone with a name or a chat, with how much was sent to them."""
+        """[{id, name, also, messages, wrote}] for everyone with a name or a chat: how much was sent to them, and whether there's a chat."""
         names, sent = self.names(), dict(self._rows("SELECT chat, sum(mine) FROM messages GROUP BY chat"))
         return [{"id": who, "name": person(names, who), "also": [person({}, who)] if who in names and who.endswith(PERSON) else [],
-                 "messages": sent.get(who) or 0} for who in names.keys() | sent.keys() if not who.endswith(GROUP)]
+                 "messages": sent.get(who) or 0, "wrote": who in sent} for who in names.keys() | sent.keys() if not who.endswith(GROUP)]
 
     def between(self, chat):
         """(how many messages from them, how many from others, the first time, the last) in one chat, or None if there are none."""
