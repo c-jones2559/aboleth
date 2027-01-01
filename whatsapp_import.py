@@ -28,6 +28,7 @@ NAMES = ("ChatStorage.sqlite", "7c7fba66680ef796b916b067077cc246adacf01d")
 # Messages that are set to disappear are gone after 90 days at most. aboleth doesn't keep their words, and can't tell them
 # apart in this file, so the last months are left to the linked device.
 DISAPPEARING = 90 * 86400
+EXPORTED = "export "  # how the ids start of messages that came from an exported chat (whatsapp_exports.py)
 # WhatsApp's numbers for kinds of message. Ones that aren't known are kept if there are words with them.
 NOTICES = (6, 10, 14, 66)  # someone joined, a security notice, a message that was deleted, a vote in a poll
 KINDS = {1: "photo", 2: "video", 3: "voice message", 4: "contact", 5: "location", 8: "file", 11: "GIF", 15: "sticker", 46: "poll"}
@@ -105,9 +106,11 @@ def read(path):
 
 def missing(rows, db):
     """(the rows that aren't in aboleth's file yet, {an id without a number: the one with it}, how many were too new to say)"""
-    saved = {}
-    for chat, number, author in db.execute("SELECT chat, id, author FROM messages"):
+    saved, exported = {}, {}
+    for chat, number, author, at, mine, text in db.execute("SELECT chat, id, author, at, mine, text FROM messages"):
         saved.setdefault(number, {})[chat] = author
+        if number.startswith(EXPORTED):  # that has an id of its own, so go by when it was
+            exported.setdefault((chat, int(at // 60), mine), []).append((int(at), text))
     # Someone can go by two ids. Messages that are in both files say which ones belong together.
     same, new = {}, []
     for chat, number, _, _, author, _ in rows:
@@ -125,6 +128,10 @@ def missing(rows, db):
             continue
         if at > until:
             recent += 1
+            continue
+        there = exported.get((chat, int(at // 60), mine), [])
+        if match := next((one for one in there if one[0] == int(at)), None) or next((one for one in there if one[1] == text), None):
+            there.remove(match)
             continue
         had.add((chat, number))
         new.append((chat, number, at, mine, same.get(author, author), text))

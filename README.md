@@ -673,6 +673,18 @@ isn't there isn't in a backup either. On Windows, with the Apple Devices app or 
 It only adds what's missing and never changes what's there, so it can be run again. Messages from the 90 days before the backup are left to
 the linked device, because the file doesn't say which ones are set to disappear. Chats or messages deleted from the phone aren't in a backup.
 
+#### Or from chats you export
+
+Without a cable, WhatsApp can export one chat at a time: open it, tap the name at the top, then Export Chat > Without Media. Put the zips
+in `import` on the server, then run this in aboleth's folder. It says what would be added, and the same without `--look` adds it:
+
+    python3 whatsapp_exports.py import --look
+
+An export doesn't say who's who, so each chat is found by the messages in it that aboleth has already, or else by its name.
+Only messages from before those are added, and running it again adds nothing. A file that could be more than one chat is left out, and so
+are messages from the last 90 days that aboleth doesn't have. Someone in a group that it can't place is kept under the name in the export.
+An iPhone backup can still be added later without getting the same messages twice.
+
 #### What's done with it
 
 - **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
