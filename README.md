@@ -133,9 +133,11 @@ gets a line of its own. Something with one date is a one-off, and shows only on 
 ## Settings
 
 The choices are kept in `.aboleth/settings.json` in the diary folder, so they count on every device and for what
-runs outside the container too. Everything but the reminder starts switched on. Keys and passwords stay in `.env`, and the page never shows them.
+runs outside the container too. Everything but the reminder starts switched on. Keys and passwords stay on the server, and the page never shows them.
 
 - **Connections** shows what's working, what isn't and when each last updated.
+- **Link accounts** links your WhatsApp and takes a new Discord token, since those are the two that stop working now and then.
+  It asks for your password again, and isn't there if `ABOLETH_PASSWORD` is empty. Every other key is only in `.env`.
 - **What Claude sees** has switches for spending, health, Discord, WhatsApp and your notes on collected things. They cover Ask
   and the summaries. A question or a night's run that's under way stops when you switch something off, and earlier answers that could have used it
   aren't sent along any more. What you wrote and ticked always goes, and so do summaries that were written
@@ -553,8 +555,9 @@ remove it: it only reads, waits at least two seconds between requests, keeps to 
 more each time Discord asks (which it remembers after a restart), doesn't pretend to be the
 Discord app, and stops as soon as Discord objects.
 
-**Whoever has the token can use your account**: read everything and write as you. Keep it in `.env` and
-nowhere else. Don't paste it into a chat, and keep `.env` out of backups you don't encrypt.
+**Whoever has the token can use your account**: read everything and write as you. Don't paste
+it into a chat. aboleth keeps the one from its Settings page in `keys/discord.json`, which only the user it runs as can open. Keep
+the `keys` folder and `.env` out of backups you don't encrypt.
 
 Discord's own data package has all the messages you've sent, so use that for the history and the token only for
 what's missing: the other side of your chats, and anything newer. Ask for it in Discord under Settings > Data & Privacy (it can take
@@ -568,13 +571,15 @@ much more than aboleth reads.
 Then turn on the token, which reads nothing until a package has been imported. If you don't have one, put
 the date to start from in `DISCORD_FROM`, or `everything`.
 
-1. In `.env`, put the token on this line, with no quotes: `DISCORD_TOKEN=`
-2. Run `docker compose up -d --build`
-3. `docker compose exec aboleth python collect.py` says how it's going. If it stops, `docker compose logs aboleth`
+1. On the Settings page, under Link accounts, paste the token. aboleth asks Discord who it's for, and doesn't save one that
+   Discord refuses or that's for a different account than before. It counts straight away.
+2. `docker compose exec aboleth python collect.py` says how it's going. If it stops, `docker compose logs aboleth`
    says why.
 
+Or put it in `.env` as `DISCORD_TOKEN=`, with no quotes, and run `docker compose up -d`. The one from the page wins if there are both.
+
 To cancel the token, change your Discord password. That signs you out everywhere and makes a new token. To turn
-this off, empty the line in `.env` and run `docker compose up -d`.
+this off, press "Delete the saved token" on the Settings page, and if there's one in `.env`, empty that line and run `docker compose up -d`.
 
 The first run can take hours if there is a lot to read, because it gets every direct and group chat from the start. If it's interrupted it carries on from where it was. After that
 it looks for new messages when a [summary](#summaries) is about to be written, or at 10:00 if none has asked since 04:00.
@@ -613,17 +618,23 @@ than its own**, so there's some risk of your number being banned. It uses [whats
 and keeps the risk down by only reading: it never sends a message, marks anything as read or shows you as online, it calls
 itself aboleth in your list of linked devices, and it stops if WhatsApp objects. That doesn't remove the risk.
 
-To link it, on the server, in aboleth's folder:
+To link it:
 
-1. Run `docker compose run --rm --build whatsapp link`. It shows a QR code.
-2. On your phone, open WhatsApp > Settings > Linked devices > Link a device, and scan it. Keep WhatsApp open on your phone
+1. On the server, put `COMPOSE_PROFILES=whatsapp` in `.env`, then run `docker compose up -d --build` in aboleth's folder. This starts
+   the part that reads WhatsApp. It doesn't connect to anything until you link it.
+2. Open aboleth's Settings page on a computer, and under Link accounts press Link next to WhatsApp. It shows a QR code.
+3. On your phone, open WhatsApp > Settings > Linked devices > Link a device, and scan it. Keep WhatsApp open on your phone
    until the count of messages stops. Your phone decides how far back the history goes, and only sends it once.
-3. In `.env`, put `COMPOSE_PROFILES=whatsapp`, then run `docker compose up -d --build`
+
+The code only goes to the page that asked for it. It isn't saved or logged.
+
+It can also be done in a terminal on the server: `docker compose stop whatsapp`, then `docker compose run --rm --build whatsapp link`,
+then `docker compose up -d`.
 
 `docker compose exec aboleth python collect.py` says how it's going. WhatsApp unlinks devices if your phone is offline for
-about two weeks. If that happens, or WhatsApp objects, the Settings page says so. To link it again, run
-`docker compose stop whatsapp`, do steps 1 and 2, then `docker compose up -d`. WhatsApp turns away old versions after a while,
-so if it wants a newer one, update aboleth and run step 3 again.
+about two weeks. If that happens, or WhatsApp objects, the Settings page says so. To link it again, do steps
+2 and 3. A link that works is never replaced. WhatsApp turns away old versions after a while,
+so if it wants a newer one, update aboleth and run `docker compose up -d --build`.
 
 To turn it off, remove aboleth under Linked devices on your phone, and empty the line in `.env`.
 

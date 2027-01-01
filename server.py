@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -29,6 +30,7 @@ from status import Status
 from store import Conflict, Diary, is_list
 from timeline import Timeline
 from trends import trends, trends_of
+from whatsapp import Door
 
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -48,6 +50,7 @@ FILES = {
     "/trends.js": ("trends.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
+    "/link.js": ("link.js", "text/javascript; charset=utf-8"),
     "/contacts.js": ("contacts.js", "text/javascript; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/swipe.js": ("swipe.js", "text/javascript; charset=utf-8"),
@@ -66,7 +69,7 @@ MAX_BODY = 5_000_000
 OFFLINE_DAYS = 30  # how much of the diary a phone keeps for when it has no signal
 MEMORY_DAYS = 7  # how many days ahead it has "on this day" for
 # The page is public so a phone can fetch a new version of it while signed out. What's written isn't.
-PUBLIC |= {"/", "/app.js", "/merge.js", "/undo.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/contacts.js", "/map.js", "/swipe.js", "/achievements.js",
+PUBLIC |= {"/", "/app.js", "/merge.js", "/undo.js", "/rules.js", "/arrange.js", "/day.js", "/annotate.js", "/timeline.js", "/overview.js", "/trends.js", "/ask.js", "/settings.js", "/link.js", "/contacts.js", "/map.js", "/swipe.js", "/achievements.js",
            "/sw.js", "/worker"}
 PUBLIC |= {"/monzo", "/monzo.js", "/monzo/callback"}  # Monzo's email can open in a browser that isn't signed in
 
@@ -154,7 +157,7 @@ def offline_copy(diary, moment, collector, status):
             "sources": collector.connected() if collector else {}, "settings": Settings(diary).read()}
 
 
-def settings_page(diary, collector, ask_ready, reminder=None):
+def settings_page(diary, collector, ask_ready, reminder=None, linking=None):
     """What the Settings page shows. Keys and passwords stay in .env, and nothing here says what they are."""
     folder = diary.root / ".aboleth"
     try:
@@ -166,10 +169,54 @@ def settings_page(diary, collector, ask_ready, reminder=None):
     except FileNotFoundError:
         backup = None
     return {"settings": Settings(diary).read(), "connections": collector.connections() if collector else [],
-            "ask": ask_ready, "summaries": runs, "backup": backup,
+            "linking": linking, "ask": ask_ready, "summaries": runs, "backup": backup,
             # How many there are, or None when there's nobody to link yet.
             "contacts": len(contacts) if (contacts := Contacts(diary).read()) or (collector and collector.has_accounts()) else None,
             "reminder": {"zone": reminder.zone_name, "problem": reminder.problem} if reminder else None}
+
+
+class NotAllowed(Exception):
+    """The password was wrong, or was typed too long ago."""
+
+
+class Linking:
+    """Linking WhatsApp and Discord from the Settings page. Both need the password again, so without one there's no linking.
+
+    The QR code only goes to whoever typed it, who gets a ticket to follow how the link is going."""
+
+    LASTS = 900  # seconds that a ticket counts for
+
+    def __init__(self, collector, door, right):
+        self.collector, self.door, self.right = collector, door, right
+        self.ticket, self.until = "", 0
+
+    def state(self):
+        """What the page may know without the password."""
+        found = self.door.say("look")
+        if found:
+            whatsapp = {"state": found["state"], "problem": found["problem"]}
+        else:  # the reader could be too old to have a door, and linked all the same
+            whatsapp = {"state": "linked" if self.collector.whatsapp_state()[0] == "on" else "off", "problem": ""}
+        return {"whatsapp": whatsapp, "discord": {"on": bool(self.collector.discord), "here": bool(self.collector.discord_token.read())}}
+
+    def act(self, data):
+        op = data["op"]
+        if op in ("whatsapp", "discord") and not self.right(data["password"]):
+            raise NotAllowed("Wrong password.")
+        if op == "discord":
+            return {"unsure": self.collector.link_discord(data["token"]), "linking": self.state()}
+        if op == "forget discord":
+            self.collector.forget_discord()
+            return {"linking": self.state()}
+        if op == "whatsapp":
+            self.ticket, self.until = secrets.token_urlsafe(24), time.monotonic() + self.LASTS
+            return {"ticket": self.ticket, **(self.door.say("link") or {"state": "off"})}
+        if op in ("look", "stop"):
+            if time.monotonic() > self.until or not hmac.compare_digest(str(data["ticket"]).encode(), self.ticket.encode()):
+                raise NotAllowed("That took too long. Start again.")
+            self.until = time.monotonic() + self.LASTS  # the history can take longer than that to arrive
+            return self.door.say(op) or {"state": "off"}
+        raise ValueError("Unknown change.")
 
 
 def contacts_page(diary, accounts):
@@ -233,6 +280,15 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
     timeline = Timeline(diary.root)
     asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector, collector and collector.whatsapp)
     login_lock = threading.Lock()
+
+    def right(typed):
+        with login_lock:  # one guess at a time, one second each
+            if hmac.compare_digest(str(typed).encode(), password.encode()):
+                return True
+            time.sleep(1)
+            return False
+
+    linking = Linking(collector, Door(), right) if password and collector else None
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 
     class Handler(BaseHTTPRequestHandler):
@@ -326,7 +382,7 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
             if url.path == "/api/ask":  # also outside the lock, because Asker holds it while it searches
                 return self.reply(200, asker.result(query["id"]) if "id" in query else {"ready": asker.ready()})
             if url.path == "/api/settings":
-                return self.reply(200, settings_page(diary, collector, asker.ready(), reminder))
+                return self.reply(200, settings_page(diary, collector, asker.ready(), reminder, linking and linking.state()))
             if url.path == "/api/contacts":
                 accounts = collector.accounts() if collector else {}  # outside the lock, because collecting can be slow
                 with lock:
@@ -397,10 +453,8 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
             path = urlsplit(self.path).path
 
             if path == "/api/login":
-                with login_lock:  # one guess at a time, one second each
-                    if not hmac.compare_digest(str(data["password"]).encode(), password.encode()):
-                        time.sleep(1)
-                        return self.reply(401, {"error": "Wrong password."})
+                if not right(data["password"]):
+                    return self.reply(401, {"error": "Wrong password."})
                 cookie = f"aboleth={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
                 if self.headers.get("X-Forwarded-Proto") == "https":
                     cookie += "; Secure"
@@ -421,6 +475,11 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                     return self.reply(200, read(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
+            if path == "/api/link" and linking:  # outside the lock, because Discord can be slow
+                try:
+                    return self.reply(200, linking.act(data))
+                except NotAllowed as error:
+                    return self.reply(403, {"error": str(error)})
             if path == "/api/reminder/test" and reminder:  # outside the lock, because ntfy can be slow
                 return self.reply(200, {"problem": reminder.test()})
             if path == "/api/contact":  # a name isn't put in the address either

@@ -34,7 +34,7 @@ REFRESH = 300  # seconds between adding what today would have collected by now
 MOST = 24  # visitors with changes of their own at once. After that, whoever has been quiet longest goes back to the start
 IDLE = 3 * 3600  # seconds until a quiet visitor's changes go
 SECRET = hashlib.sha256(f"aboleth-demo {socket.gethostname()}".encode()).digest()  # the same after a restart, so cookies still count
-CLOSED = {"/api/phone", "/api/login", "/api/conversation", "/api/reminder/test", "/monzo", "/monzo.js", "/monzo/callback", "/api/monzo",
+CLOSED = {"/api/phone", "/api/login", "/api/link", "/api/conversation", "/api/reminder/test", "/monzo", "/monzo.js", "/monzo/callback", "/api/monzo",
           "/api/monzo/connect", "/api/monzo/disconnect"}
 BANNER = '<p class="notice" id="demo">This is a demo with a made-up diary. Try anything: only you see your changes, and they reset every night.</p>\n'
 

@@ -8,6 +8,8 @@ link/*
 !link/.gitkeep
 whatsapp/session/*
 !whatsapp/session/.gitkeep
+whatsapp/door/*
+!whatsapp/door/.gitkeep
 __pycache__/
 compose.override.yaml
 import/

@@ -111,9 +111,9 @@ class ServerError extends Error {
   }
 }
 
-async function api(path, body, keepalive = false) {
+async function api(path, body, keepalive = false, patience = 15000) {
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 15000); // a weak signal can hang for minutes
+  const timer = setTimeout(() => stop.abort(), patience); // a weak signal can hang for minutes
   try {
     const response = await fetch(path, {
       signal: stop.signal,

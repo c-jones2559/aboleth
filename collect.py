@@ -31,6 +31,9 @@ import standins
 from chats import Chats, readable
 from contacts import Contacts
 from discord_history import LOST, Closed, Discord
+from discord_history import Refused as DiscordRefused
+from discord_history import Stopped as DiscordStopped
+from discord_history import Token as DiscordToken
 from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
@@ -1052,15 +1055,16 @@ class Collector:
         self.heard = None  # when the last of those was asked
         self.said = {}
         self.worked = None  # {source: when it last worked}, read when it's first needed
+        keys = self.env.get("ABOLETH_KEYS") or Path(__file__).parent / "keys"
         self.monzo = Monzo(self.env.get("MONZO_CLIENT_ID", ""), self.env.get("MONZO_CLIENT_SECRET", ""),
-                           self.env.get("ABOLETH_KEYS") or Path(__file__).parent / "keys",
+                           keys,
                            self._save_spending, self.wake.set)
         self.locked_out = 0  # when Nextcloud last refused the password
-        token = self.env.get("DISCORD_TOKEN", "").strip("\"'")
         self.chats = Chats(self.env.get("ABOLETH_CHATS"))
         self.whatsapp = WhatsApp(self.env.get("ABOLETH_CHATS"))
-        self.discord = Discord(token, self.chats, self._discord_notes, self._save_discord, self.known_chats,
-                               self.zone, self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
+        self.discord_token = DiscordToken(keys)
+        self.linking = threading.Lock()
+        self.discord = self._discord_reader()
 
     def _zone(self, setting, fallback):
         name = self.env.get(setting) or fallback
@@ -1069,6 +1073,49 @@ class Collector:
         except (KeyError, ValueError, OSError):
             print(f"{setting}: there's no timezone called {name!r}, using {fallback}", flush=True)
             return fallback, ZoneInfo(fallback)
+
+    def _discord_reader(self, token=""):
+        """For a token, which is the one from the Settings page if there is one, and otherwise the one in .env."""
+        token = token or self.discord_token.read() or self.env.get("DISCORD_TOKEN", "").strip("\"'")
+        return Discord(token, self.chats, self._discord_notes, self._save_discord, self.known_chats,
+                       self.zone, self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
+
+    def link_discord(self, token):
+        """Use a new token from now on, unless Discord won't have it. Returns why it couldn't be checked, or ""."""
+        token, unsure = DiscordToken.tidy(token), ""
+        with self.linking:
+            reader = self._discord_reader(token)
+            if self.discord:
+                reader.follow(self.discord)
+            try:
+                reader.check()
+            except DiscordRefused:
+                raise ValueError("Not saved, because Discord didn't accept that token.") from None
+            except DiscordStopped as error:
+                raise ValueError(f"Not saved: {error}.") from None
+            except DiscordTrouble as error:
+                unsure = str(error)
+            try:
+                self.discord_token.save(token)
+            except OSError:
+                raise ValueError("Not saved, because aboleth can't write to its keys folder.") from None
+            self._swap_discord(reader)
+        return unsure
+
+    def forget_discord(self):
+        """Delete the token from the Settings page. If there's one in .env, that counts again."""
+        with self.linking:
+            self.discord_token.forget()
+            self._swap_discord(self._discord_reader())
+
+    def _swap_discord(self, reader):
+        old, self.discord = self.discord, reader
+        if old:
+            old.end()
+        self.said.pop("Discord", None)
+        if reader:
+            reader.start()
+        self.wake.set()
 
     # our own notes: things that can't be asked for again, kept out of the way in .aboleth
 
@@ -1225,8 +1272,8 @@ class Collector:
         self._answer(asked)
         with self.lock, closing(self._open()) as db, db:
             self._redo(db, since)
-        if self.discord and until is not None:
-            self.discord.catch_up(until)
+        if (discord := self.discord) and until is not None:
+            discord.catch_up(until)
         self.request = {"asked": asked, "until": until}
         self.wake.set()
 
@@ -1236,7 +1283,7 @@ class Collector:
 
     def _ready(self):
         """The request that the next round will complete, which is none while Discord is still being read."""
-        return None if self.discord and self.discord.wanted is not None else self.request
+        return None if (discord := self.discord) and discord.wanted is not None else self.request
 
     def _answer_with(self, request, report):
         missing = [source for source, state in report.items() if state.startswith("not working")]
@@ -1326,8 +1373,8 @@ class Collector:
                 report["Monzo"] = f"not working: {error}"
             except Exception as error:
                 report["Monzo"] = f"not working: {type(error).__name__}: {error}"
-        if self.discord:
-            report["Discord"] = self.discord.status
+        if discord := self.discord:  # which can be swapped for another at any time
+            report["Discord"] = discord.status
         with self.lock, closing(self._open()) as db, db:
             if steam is not None:
                 self._save_steam(db, steam)
@@ -1803,11 +1850,12 @@ class Collector:
     def _fetch_chat(self, to, where, start, end, after):
         """Get a part of a conversation that hasn't been read yet. Returns (what went wrong, the last id if there's more)."""
         me = self.chats.me
-        if not self.discord or not me:
+        discord = self.discord
+        if not discord or not me:
             return "Discord isn't connected", None
         try:
-            page, last = self.discord.conversation(to[0], where, me, start, end, after)
-            self._save_discord([], None, self.discord.said_by(page, me))
+            page, last = discord.conversation(to[0], where, me, start, end, after)
+            self._save_discord([], None, discord.said_by(page, me))
             self.chats.add_page([(m, to) for m in page])
             return "", last
         except Closed:
@@ -2421,7 +2469,7 @@ class Collector:
 
     # running
 
-    def _whatsapp_state(self):
+    def whatsapp_state(self):
         try:
             return self.whatsapp.state(time.time())
         except (sqlite3.Error, ValueError) as error:
@@ -2434,7 +2482,7 @@ class Collector:
             return said.removeprefix("not working: ") if ready and said.startswith("not working") \
                 else "on" if ready else "off"
 
-        linked, problem = self._whatsapp_state()
+        linked, problem = self.whatsapp_state()
         kinds = set()
         try:
             with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
@@ -2516,7 +2564,7 @@ class Collector:
         add("Discord", "Discord", bool(self.discord))
         if self.discord:
             rows[-1]["at"] = self.chats.done or None  # it only reads once or twice a day
-        linked, problem = self._whatsapp_state()
+        linked, problem = self.whatsapp_state()
         rows.append({"name": "WhatsApp", "state": linked, "at": self.whatsapp.seen if linked == "on" else None, "problem": problem})
         add("Dawarich", "Dawarich", bool(self.env.get("DAWARICH_KEY")))
         add("Nextcloud calendars", "Nextcloud", bool(self._nextcloud()))
@@ -2595,8 +2643,8 @@ class Collector:
                 when += f", {pace:.1f} seconds between requests"
             report["Discord"] = f"{when}, {total:,} messages from you, {kept:,} kept from everyone"
         else:
-            report["Discord"] = "off: no DISCORD_TOKEN in .env"
-        linked, problem = self._whatsapp_state()
+            report["Discord"] = "off: no token, which goes in on the Settings page or as DISCORD_TOKEN in .env"
+        linked, problem = self.whatsapp_state()
         if linked == "off":
             report["WhatsApp"] = "off: it isn't linked"
         else:
