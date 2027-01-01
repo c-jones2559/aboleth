@@ -21,7 +21,7 @@ from stats import Stats, days_between, period
 from settings import SEEN, Settings, for_claude
 from standins import Names
 from status import Status, listed
-from store import GOALS, listed, resolver, settler, split_document, summary_key
+from store import GOALS, resolver, settler, split_document, summary_key
 from summarise import MOST_LINES, Declined, Limit, Trouble, annotated, collected, honest_quotes, in_hours, long_day, said
 from timeline import Timeline
 from trends import RANGES, trends, trends_of
