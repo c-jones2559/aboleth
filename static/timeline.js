@@ -6,7 +6,7 @@ const KINDS = ["Living", "Doing", "With", "Milestone"]; // offered to start with
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
   "October", "November", "December"];
 
-let timeline = null; // the server's answer: {born, unread: [line], periods: [{line, from, to, kind, text}]}
+let timeline = null; // the server's answer: {born, unread: [line], asks: [{line, text, end, day}], periods: [{line, from, to, kind, text, auto, day}]}
 let changing = null; // the period in the form, or null for a new one
 
 // "2023-09" -> "September 2023"
@@ -38,9 +38,29 @@ function statusCard(rows) {
 
 // ---------- the list ----------
 
+// One of your own lines looks over. It's only changed if you say so.
+function endedCard({ line, text, end, day }) {
+  const card = make("div", "ended");
+  const words = make("p", "", `Did “${text}” end in ${dateWords(end.slice(0, 7))}?`);
+  if (day) words.append(make("span", "small", `Your entry on ${dateWords(day)} sounds like it.`));
+  const answers = make("p", "answers");
+  for (const [name, ended] of [["Yes, it ended", true], ["No", false]]) {
+    answers.append(plainButton(name, async () => {
+      try {
+        await editTimeline({ op: "ended", line, ended });
+      } catch (error) {
+        renderTimeline(error.status ? error.message : "Not saved, because the server can't be reached.");
+      }
+    }));
+  }
+  card.append(words, answers);
+  return card;
+}
+
 function periodRow(period) {
   const row = make("button", "period");
   row.append(make("span", "", period.text), make("span", "small", spanWords(period)));
+  if (period.auto) row.append(make("span", "small", `Added automatically, from ${period.day ? `your entry on ${dateWords(period.day)}` : "your old summaries"}`));
   row.setAttribute("aria-label", `${period.kind}: ${period.text}, ${spanWords(period)}. Change it.`);
   row.onclick = () => openPeriod(period);
   return row;
@@ -51,9 +71,10 @@ function renderTimeline(trouble = "") {
   if (trouble) parts.push(make("p", "hint", trouble));
   $("born").disabled = $("period-add").disabled = !timeline;
   if (timeline) {
+    parts.push(...timeline.asks.map(endedCard));
     $("born").value = timeline.born;
     if (!timeline.periods.length) {
-      parts.push(make("p", "hint", "Add a line for each place you've lived and each thing you were doing, such as school, a course or a job. Rough dates are fine."));
+      parts.push(make("p", "hint", "Add a line for each place you've lived and each thing you were doing, such as school, a course or a job. Rough dates are fine. Big changes you write about in new entries get added by themselves."));
     }
     const kinds = new Map(["living", "doing"].map((kind) => [kind, []]));
     for (const period of timeline.periods) {

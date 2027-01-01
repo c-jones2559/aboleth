@@ -121,8 +121,8 @@ It's worked out from the files each time, for old days too, and leaves out anyth
 "Around then" and "Into" cover the four weeks around the day. "Next up" skips calendar events that
 had also been in the 60 days before, because those are routine.
 
-aboleth can't work out where you lived or what you were doing, so those come from the life timeline.
-Tap "Timeline" there to fill it in. It's kept in `diary/timeline.md`, which you can edit by hand too:
+Where you lived and what you were doing come from the life timeline. Tap "Timeline" there to see it and
+fill it in. It's kept in `diary/timeline.md`, which you can edit by hand too:
 
     Born: 2000-01-31
 
@@ -132,6 +132,16 @@ Tap "Timeline" there to fill it in. It's kept in `diary/timeline.md`, which you 
 
 Dates can be a year, a month or a day. The word before the second colon can be anything, and
 gets a line of its own. Something with one date is a one-off, and shows only on that day, month or year.
+
+If you have [summaries](#summaries) on, the timeline also updates itself. When an entry from the last week says that
+you moved, started or left a job, a course or a school, began or ended a relationship, or reached a milestone such as
+graduating, that night's run adds it. Only what you wrote yourself counts, not your chats or plans. Once every old day has a summary, it
+also looks through the monthly ones a single time to fill in the years before. Something that was already going on
+when your diary began gets the diary's first month as its start.
+
+- These lines end in `(added automatically)`, and the page says which entry each came from. Change or remove them like
+  any other. One you remove isn't added again.
+- Lines you wrote are never changed. If one of them sounds over, the Timeline page asks you whether it ended.
 
 ## Settings
 
