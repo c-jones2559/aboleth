@@ -476,6 +476,8 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                     return self.reply(200, read(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
+            if path == "/api/messages" and collector:
+                return self.reply(200, collector.latest(str(data["kind"]), str(data["id"]), int(data.get("skip") or 0)))
             if path == "/api/link" and linking:  # outside the lock, because Discord can be slow
                 try:
                     return self.reply(200, linking.act(data))

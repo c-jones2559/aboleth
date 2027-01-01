@@ -214,6 +214,19 @@ class ContactsTest(unittest.TestCase):
         self.assertEqual([about(self.diary, stats, "Tea", today)[key] for key in ("person", "days", "rating")], [False, 0, None])
         self.assertIsNone(about(self.diary, stats, "Nobody", today))
 
+    def test_the_latest_messages(self):
+        start = datetime.fromisoformat("2026-03-11T22:00")
+        self.fill(*((f"{start + timedelta(minutes=10 * n):%Y-%m-%dT%H:%M:%S}", "Friend", "2") for n in range(45)), ("2026-03-14T10:00", "Friend", "3"))
+        self.collector.chats.add([(id_at(datetime(2026, 3, 13).timestamp()), "Friend", "2", "2", "it's <@5>", "[]")])
+        said, skip = [], 0
+        while skip is not None:
+            page = self.collector.latest("discord", "2", skip)
+            said, skip = [m["text"] for m in page["messages"]] + said, page["more"]
+        self.assertEqual(said, [f"hello {n}" for n in range(45)] + ["it's @Robin"])
+        last = self.collector.latest("discord", "2")["messages"][-1]
+        self.assertEqual((last["day"], last["at"], last["who"], last["mine"]), ("2026-03-13", "00:00", "pixelfox", False))
+        self.assertEqual(self.collector.latest("discord", "99"), {"messages": [], "more": None})
+
     def test_the_page(self):
         self.fill(("2026-03-11T10:00", "Friend", "2"), ("2026-03-11T10:01", "Friend", "2"), ("2026-03-11T12:00", "Group", "9"))
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.diary, "pass", self.collector))
@@ -228,11 +241,12 @@ class ContactsTest(unittest.TestCase):
                 return json.load(reply), reply.headers
 
         change = {"op": "save", "key": "", "name": "", "person": "Robin", "accounts": {"discord": [account("2", "pixelfox")]}}
-        for body in (None, change):
+        for path, body in (("/api/contacts", None), ("/api/contacts", change), ("/api/messages", {"kind": "discord", "id": "2"})):
             with self.assertRaises(urllib.error.HTTPError) as caught:
-                ask("/api/contacts", body)
+                ask(path, body)
             self.assertEqual(caught.exception.code, 401)
         cookie = ask("/api/login", {"password": "pass"})[1]["Set-Cookie"].split(";")[0]
+        self.assertEqual(len(ask("/api/messages", {"kind": "discord", "id": "2"})[0]["messages"]), 2)
         found = ask("/api/contacts")[0]
         self.assertEqual([p["name"] for p in found["people"]], ["Robin", "Robyn"])
         self.assertEqual(found["accounts"]["discord"][0], {"id": "2", "name": "pixelfox", "also": ["pixel.fox"], "messages": 2})

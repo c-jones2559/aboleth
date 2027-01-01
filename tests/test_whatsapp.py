@@ -129,6 +129,15 @@ class WhatsAppTest(unittest.TestCase):
             "name": "Robin", "also": ["+447700900002"], "mine": 1, "theirs": 1, "first": "2026-07-15", "last": "2026-07-15"})
         self.assertEqual(self.collector.about_account("whatsapp", ALEX), {"name": "+447700900003", "also": []})
 
+    def test_the_latest_messages(self):
+        self.save(*((f"2026-07-15T12:{n:02}", ROBIN, ROBIN if n % 2 else None, f"{n}") for n in range(25)), ("2026-07-16T12:00", CLUB, None, "no"),
+                  names={ROBIN: "Robin"})
+        first = self.collector.latest("whatsapp", ROBIN)
+        self.assertEqual([m["text"] for m in first["messages"]], [f"{n}" for n in range(5, 25)])
+        self.assertEqual((first["messages"][0]["who"], first["messages"][0]["day"], first["messages"][1]["mine"]), ("Robin", "2026-07-15", True))
+        then = self.collector.latest("whatsapp", ROBIN, first["more"])
+        self.assertEqual(([m["text"] for m in then["messages"]], then["more"]), (["0", "1", "2", "3", "4"], None))
+
     def test_the_page_asks_for_it(self):
         self.save(("2026-07-15T12:31", ROBIN, None, "hello"), names={ROBIN: "Robin"})
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Diary(self.root), "", self.collector))

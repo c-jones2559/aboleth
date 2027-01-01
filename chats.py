@@ -151,6 +151,13 @@ class Chats:
         mine, n, first, last = found[0] if found else (0, 0, None, None)
         return (mine, n - mine, sent(first), sent(last)) if n else None
 
+    def latest(self, to, skip, most):
+        """The last messages in one place but for the newest `skip`, oldest first."""
+        rows = self._rows("SELECT id, author, text, files FROM messages WHERE kind = ? AND place = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+                          (*to, most, skip))
+        me = self.me
+        return [Message(n, sent(n), list(to), author, author == me, text, json.loads(files)) for n, author, text, files in reversed(rows)]
+
     def count(self):
         found = self._rows("SELECT count(*) FROM messages")
         return found[0][0] if found else 0

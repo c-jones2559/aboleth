@@ -157,6 +157,28 @@ function outLink(address, text) {
   return link;
 }
 
+// What was said, as bubbles. Messages with a day on them get a line above each new day.
+function bubbles(messages) {
+  const rows = [];
+  let last = null;
+  let on = null;
+  for (const { day, at, who, mine, text, files } of messages) {
+    if (day && day !== on) {
+      rows.push(make("p", "hint said-on", format(day, { day: "numeric", month: "long", year: "numeric" })));
+      last = null;
+    }
+    on = day;
+    const row = make("div", mine ? "message mine" : "message");
+    const speaker = mine ? "You" : who;
+    if (speaker !== last) row.append(make("span", "small", `${speaker}, ${at}`));
+    last = speaker;
+    if (text) row.append(saidText(text));
+    for (const file of files) row.append(outLink(file.url, file.name));
+    rows.push(row);
+  }
+  return rows;
+}
+
 function talkBox(day, source, name) {
   const { messages = [], more, note, problem, account, waiting: busy } = talks.get(`${day}/${source}/${name}`) || {};
   const box = make("div", "talk");
@@ -168,16 +190,7 @@ function talkBox(day, source, name) {
     box.append(button);
   }
   if (note && messages.length) box.append(make("p", "hint", note));
-  let last = null;
-  for (const { at, who, mine, text, files } of messages) {
-    const row = make("div", mine ? "message mine" : "message");
-    const speaker = mine ? "You" : who;
-    if (speaker !== last) row.append(make("span", "small", `${speaker}, ${at}`));
-    last = speaker;
-    if (text) row.append(saidText(text));
-    for (const file of files) row.append(outLink(file.url, file.name));
-    box.append(row);
-  }
+  box.append(...bubbles(messages));
   if (busy) box.append(make("p", "hint", "Getting it…"));
   else if (problem && !messages.length) box.append(make("p", "hint", `Can't show this: ${problem}.`), plainButton("Try again", () => fetchTalk(day, source, name)));
   else if (problem) box.append(make("p", "hint", `There could be more, but ${problem}.`));

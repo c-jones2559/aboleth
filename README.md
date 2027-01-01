@@ -163,6 +163,9 @@ jump, or search by any name they go by. Tap someone for a page about them: how o
 together, how you rated those days, who else was there, and their messages on Discord and WhatsApp once those are linked.
 Messages are only counted in your own chat with them, not in groups.
 
+"Accounts to link" lists whoever you message most and haven't linked. Tap one to read your latest messages with them,
+if you don't know who it is from the name. The same is on the page of anyone who's linked.
+
 A contact links one of your people to their Discord and WhatsApp accounts, so that chats show the name you know
 them by. Someone who isn't on your list of people can have a nickname instead. Start from their page, or open a chat on the
 Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
