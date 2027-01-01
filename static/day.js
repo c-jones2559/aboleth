@@ -237,6 +237,7 @@ function factCard(day, { name, fields, lines }) {
       card.append(facts);
     }
   }
+  if (name === "places" && lines.length) card.append(dayMap(day, lines, entry.rating) || "");
   const reader = name === "spending" ? readSpent : readLine;
   const read = lines.map(reader);
   const place = `${day}/${name}`;

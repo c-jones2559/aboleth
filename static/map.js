@@ -1,5 +1,5 @@
 "use strict";
-// The map on the Overview tab: journeys and stops from Dawarich, in the colours of their days.
+// The maps on the Overview and Day tabs: journeys and stops from Dawarich, in the colours of their days.
 // The land and the names of towns come from world.json on this server, so no map company is told
 // where you've been. Coordinates are kept in this page's memory only, until it's closed.
 // Loaded before app.js, whose helpers these functions use.
@@ -57,11 +57,11 @@ function moodShade(rating) {
 }
 
 // Asks for a month at a time, and calls `news` after each so the map fills in as they arrive.
-async function loadMap(key, { from, to }, news) {
+async function loadMap(key, { from, to, places }, news) {
   let found = maps.get(key);
   if (found?.loading) return found.watchers.add(news);
   if (!found || found.problem) {
-    found = { lines: [], stops: [], next: from, problem: "", watchers: new Set() };
+    found = { lines: [], stops: [], next: from, places, problem: "", watchers: new Set() };
     maps.set(key, found);
   }
   found.watchers.add(news);
@@ -137,7 +137,9 @@ class MapDrawing {
     if (!corners.length) return { x: mapX(-3), y: mapY(54.5), scale: height * 28 };
     const [left, top, right, bottom] = boxOf(corners);
     const scale = Math.min((width - 2 * this.side) / Math.max(right - left, 1e-9), (height - 70) / Math.max(bottom - top, 1e-9));
-    return { x: (left + right) / 2, y: (top + bottom) / 2, scale: Math.min(scale, 12e6) };
+    // A whole day in one place is shown from further out, with the towns around it.
+    const closest = Math.max(right - left, bottom - top) < 1e-6 ? 15e5 : 12e6;
+    return { x: (left + right) / 2, y: (top + bottom) / 2, scale: Math.min(scale, closest) };
   }
 
   zoom(by, x = this.canvas.clientWidth / 2, y = this.canvas.clientHeight / 2) {
@@ -243,8 +245,10 @@ class MapDrawing {
       return true;
     };
 
-    const most = this.places[0]?.days.size || 1;
-    this.spots = this.places.map((place) => ({ place, x: toX(place.x), y: toY(place.y), r: 4 + 9 * Math.sqrt(place.days.size / most) }))
+    // The more days somewhere was visited, the bigger its dot. In a single day, it's the time spent.
+    const weight = this.places.some(({ days }) => days.size > 1) ? ({ days }) => days.size : ({ minutes }) => minutes;
+    const most = Math.max(1, ...this.places.map(weight));
+    this.spots = this.places.map((place) => ({ place, x: toX(place.x), y: toY(place.y), r: 4 + 9 * Math.sqrt(weight(place) / most) }))
       .filter(({ x, y }) => x > -20 && x < width + 20 && y > -20 && y < height + 20);
     for (const { place, x, y, r } of [...this.spots].reverse()) {
       pen.beginPath();
@@ -280,15 +284,30 @@ class MapDrawing {
 function mapStatus(found) {
   if (found.problem) return found.problem;
   if (!found.done) return found.lines.length || found.stops.length ? "Getting more…" : "Getting the map…";
-  return found.lines.length || found.stops.length ? "" : "Dawarich has nothing for these days.";
+  return found.lines.length || found.stops.length ? "" : "Dawarich has nothing to draw here.";
 }
 
 function mapCard(data) {
   const state = server?.sources?.places;
   if (!state || state === "off") return null;
-  const key = `${data.span}/${data.from}`;
   const ratingOf = (day) => data.series.rating[Math.round((asDate(day) - asDate(data.from)) / 86400000)] ?? null;
   const card = statCard("🗺️ Where you've been");
+  card.append(mapPreview(data, ratingOf, () => !isCurrent(data))); // today isn't over
+  return card;
+}
+
+// A day's map, for its places card. It's asked for again only when that day's places have changed,
+// because the Day tab is drawn again after every small thing.
+function dayMap(day, lines, rating) {
+  const state = server?.sources?.places;
+  if (!state || state === "off") return null;
+  const data = { span: "day", from: day, to: day, places: lines.join("\n") };
+  return mapPreview(data, () => Number(rating) || null, (found) => found.places === data.places);
+}
+
+// A small map that opens the big one. `stillGood` says whether one from earlier can be shown again.
+function mapPreview(data, ratingOf, stillGood) {
+  const key = `${data.span}/${data.from}`;
   const preview = make("button", "map-preview");
   preview.setAttribute("aria-label", "Open the map");
   const note = make("span", "map-note");
@@ -304,28 +323,31 @@ function mapCard(data) {
     note.textContent = mapStatus(found) || "Tap to look around";
   };
   preview.onclick = () => openMap(data, key, ratingOf);
-  card.append(preview);
+  const before = maps.get(key);
+  if (before?.loading || (before?.done && stillGood(before))) { // straight away, so it doesn't flicker
+    news();
+    if (before.loading) before.watchers.add(news);
+    return preview;
+  }
   // Dawarich is only asked once the map comes into sight.
   new IntersectionObserver((entries, watcher) => {
     if (!entries.some((e) => e.isIntersecting)) return;
     watcher.disconnect();
-    if (maps.get(key)?.done && !isCurrent(data)) news();
-    else {
-      if (maps.get(key)?.done) maps.delete(key); // today isn't over
-      loadMap(key, data, news);
-    }
+    if (maps.get(key)?.done) maps.delete(key);
+    loadMap(key, data, news);
   }).observe(preview);
-  return card;
+  return preview;
 }
 
 function openMap(data, key, ratingOf) {
   if (!maps.has(key)) return;
   const box = $("map-view");
-  $("map-title").textContent = periodTitle(data);
+  const oneDay = data.span === "day";
+  $("map-title").textContent = oneDay ? format(data.from, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : periodTitle(data);
   const foot = make("div", "map-foot");
   const hint = "Tap a dot to see the place.";
   let readout = makeReadout(hint);
-  foot.append(readout, colourKey("Hard days", "Good days"),
+  foot.append(readout, ...(oneDay ? [] : [colourKey("Hard days", "Good days")]),
     make("p", "map-credit", "Land from Natural Earth, town names from GeoNames, places from your Dawarich"));
   box.replaceChildren();
   const drawing = new MapDrawing(box, maps.get(key), ratingOf, 70); // clear of the buttons
@@ -355,6 +377,7 @@ function openMap(data, key, ratingOf) {
     readout.replaceWith(fresh);
     readout = fresh;
     if (!place) return say();
+    if (oneDay) return fresh.replaceChildren(make("span", "", `${place.name || "Unnamed place"}: ${inHours(place.minutes)}`));
     const last = [...place.days].sort().at(-1);
     const rated = place.rating === null ? "" : `, rated ${oneDecimal(place.rating)}`;
     const text = `${place.name || "Unnamed place"}: ${count(place.days.size, "day")}, ${inHours(place.minutes)}${rated}`;
