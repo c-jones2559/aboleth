@@ -678,10 +678,10 @@ the linked device, because the file doesn't say which ones are set to disappear.
 Without a cable, WhatsApp can export one chat at a time: open it, tap the name at the top, then Export Chat > Without Media. Put the zips
 in `import` on the server, then run this in aboleth's folder. It says what would be added, and the same without `--look` adds it:
 
-    python3 whatsapp_exports.py import --look
+    python3 whatsapp_exports.py import --look --names
 
 An export doesn't say who's who, so each chat is found by the messages in it that aboleth has already, or else by its name.
-Only messages from before those are added, and running it again adds nothing. A file that could be more than one chat is left out, and so
+Only messages from before those are added, and running it again adds nothing. A file that could be more than one chat is left out unless you say which with `--chat`, and so
 are messages from the last 90 days that aboleth doesn't have. Someone in a group that it can't place is kept under the name in the export.
 An iPhone backup can still be added later without getting the same messages twice.
 

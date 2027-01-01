@@ -129,9 +129,10 @@ def missing(rows, db):
         if at > until:
             recent += 1
             continue
-        there = exported.get((chat, int(at // 60), mine), [])
-        if match := next((one for one in there if one[0] == int(at)), None) or next((one for one in there if one[1] == text), None):
-            there.remove(match)
+        # An export has whole seconds, or only minutes, and can be a second late.
+        near = [(there, one) for when in dict.fromkeys((int(at // 60), int((at + 1) // 60))) for there in [exported.get((chat, when, mine), [])] for one in there]
+        if match := next((pair for pair in near if pair[1][0] - int(at) in (0, 1)), None) or next((pair for pair in near if pair[1][1] == text), None):
+            match[0].remove(match[1])
             continue
         had.add((chat, number))
         new.append((chat, number, at, mine, same.get(author, author), text))

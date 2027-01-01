@@ -28,7 +28,7 @@ OLD = [("04/05/2021, 09:08:07", "Robin", MARK + "Messages and calls are end-to-e
 
 
 def page(lines):
-    return "\r\n".join(f"{MARK if said.startswith(MARK) else ''}[{when}] {who}: {said}" for when, who, said in lines)
+    return "".join(f"{MARK if said.startswith(MARK) else ''}[{when}] {who}: {said}\r\n" for when, who, said in lines)
 
 
 def at(when):
@@ -97,6 +97,32 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([bool(about["problem"]) for about in said], [False, True, False])
         self.assertEqual((said[2]["rows"][0][0], len(said[2]["rows"]), said[2]["recent"]), (ALEX, 1, 1))
 
+    def late(self, lines):
+        """As an export that has each time a second late."""
+        return [(datetime.fromtimestamp(at(when) + 1, ZONE).strftime("%d/%m/%Y, %H:%M:%S"), who, said) for when, who, said in lines]
+
+    def test_a_second_late(self):
+        album = [("04/05/2021, 09:10:00", "Robin", MARK + "image omitted")] * 3
+        self.export("Robin", OLD[:4] + album + self.late([OLD[-1], *SAID]))
+        self.run_it()
+        self.assertEqual([row[4] for row in self.rows()][3:], ["[photo]"] * 3)
+
+    def test_one_message_is_enough_if_it_is_all_there_is(self):
+        old = [(f"04/05/2021, 09:00:{n:02}", "Jo", f"something {n}") for n in range(30)] + [("05/05/2021, 09:00:00", "Sam", "where did we park")]
+        JO = "447700900005@s.whatsapp.net"
+        with closing(sqlite3.connect(self.saved)) as db, db:
+            db.execute("INSERT INTO messages VALUES (?, 'J1', ?, 1, '', 'where did we park')", (JO, at("05/05/2021, 09:00:00")))
+            db.execute("INSERT INTO names VALUES (?, 'Joanna')", (JO,))
+        self.export("Jo", old)
+        self.export("Robin", OLD + SAID)
+        about = self.run_it(look=True)[1][0]
+        self.assertEqual((about["problem"], len(about["rows"]), about["names"]), ("", 30, ("Jo", "Joanna")))
+        with closing(sqlite3.connect(self.saved)) as db, db:
+            db.execute("INSERT INTO messages VALUES (?, 'J2', ?, 1, '', 'not in the export')", (JO, at("04/05/2021, 09:00:40")))
+        self.assertIn("not clear", self.run_it(look=True)[1][0]["problem"])
+        self.assertEqual(len(self.run_it(look=True, chosen={1: JO})[1][0]["rows"]), 30)
+        self.assertEqual(self.rows(), [])
+
     def test_other_ways_to_write_it(self):
         lines, seconds = parse("12/31/21, 9:05\u202fPM - Robin: hi\n1/2/22, 12:05 AM - Robin changed the subject\n1/2/22, 12:06 AM - Robin: <Media omitted>", ZONE)
         self.assertEqual(([line.text for line in lines], seconds), (["hi", "[photo or file]"], False))
@@ -119,11 +145,13 @@ class ExportTest(unittest.TestCase):
             return subprocess.run([sys.executable, ROOT / "whatsapp_exports.py", self.out, "--chats", self.folder, *more], capture_output=True, text=True)
 
         found = run("--look")
-        self.assertIn("File 1: direct, 28 messages from 2021-05-04 to 2024-07-20, 21 the same as in aboleth, 7 to add up to 2021-05-05.", found.stdout)
+        self.assertIn("File 1: direct, 28 messages from 2021-05-04 to 2024-07-20, 7 to add up to 2021-05-05. Matched because 21 messages are the same.", found.stdout)
         self.assertIn("7 would be added: 7 in 2021", found.stdout)
         for secret in ("Robin", "Sam", "hello", "4477"):
             self.assertNotIn(secret, found.stdout + found.stderr)
         self.assertEqual(self.rows(), [])
+        self.assertIn("Robin is Robin Reed.", run("--look", "--names").stdout)
+        self.assertIn("--chat takes", run("--chat", "5=x").stderr)
         self.assertIn("7 were added", run().stdout)
         self.assertIn("0 were added: nothing", run().stdout)
 
