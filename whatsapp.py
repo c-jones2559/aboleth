@@ -16,7 +16,10 @@ PERSON, GROUP = "@s.whatsapp.net", "@g.us"  # how the ids end
 UNKNOWN = "Someone"
 SILENT = 3600  # seconds without a sign of life from the linked device until the page mentions it
 
+CHUNK = 2000  # how many messages to read at a time
+
 Message = namedtuple("Message", "chat at mine author text")
+Said = namedtuple("Said", "id at to by mine text files")  # the same as a message in chats.py
 
 
 class WhatsApp:
@@ -94,12 +97,45 @@ class WhatsApp:
                                 or [(0, 0, None, None)])[0]
         return (mine, n - mine, first, last) if n else None
 
-    def messages(self, start, end, chats, skip=0, most=-1):
+    def met(self):
+        """Everyone who wrote something, and every chat. Not everyone in the phone's list of contacts."""
+        return sorted({who for row in self._rows("SELECT DISTINCT chat, author FROM messages") for who in row if who})
+
+    @property
+    def me(self):
+        """Nobody's id: their own messages are marked, and have no author."""
+        return None
+
+    @property
+    def done(self):
+        """The time up to which everything is here. What was sent while it wasn't connected comes when it is again."""
+        return self.seen or 0
+
+    def messages(self, start, end, to=None, words=(), newest=False, after=None):
+        """The messages between two times, as Chats.messages() gives them. `to` is ("Friend" or "Group", id)."""
+        words = [word.casefold() for word in words if word]
+        low, high = after or (start, -1), (end, -1)
+        where, order = "(at, rowid) > (?, ?) AND (at, rowid) < (?, ?)" + (" AND chat = ?" if to else ""), "DESC" if newest else "ASC"
+        while True:
+            rows = self._rows(f"SELECT at, rowid, chat, mine, author, text FROM messages WHERE {where} "
+                              f"ORDER BY at {order}, rowid {order} LIMIT {CHUNK}", (*low, *high, *(to[1:] if to else ())))
+            for at, number, chat, mine, author, text in rows:
+                if not words or any(word in text.casefold() for word in words):
+                    yield Said((at, number), at, [kind(chat), chat], author, bool(mine), text, [])
+            if len(rows) < CHUNK:
+                return
+            low, high = (low, rows[-1][:2]) if newest else (rows[-1][:2], high)
+
+    def talk(self, start, end, chats, skip=0, most=-1):
         """What everyone said in some chats between two times, oldest first."""
         marks = ", ".join("?" * len(chats))
         return [Message(*row) for row in self._rows(
             f"SELECT chat, at, mine, author, text FROM messages WHERE at >= ? AND at < ? AND chat IN ({marks}) "
             "ORDER BY at, rowid LIMIT ? OFFSET ?", (start, end, *chats, most, skip))]
+
+
+def kind(who):
+    return "Group" if who.endswith(GROUP) else "Friend"
 
 
 def person(names, who):
@@ -110,3 +146,8 @@ def person(names, who):
 def title(names, chat):
     """What a chat is called in whatsapp.md."""
     return names.get(chat) or ("Group chat" if chat.endswith(GROUP) else person(names, chat))
+
+
+def mentions(names, text):
+    """With names for the numbers of people who are mentioned, where there's one."""
+    return re.sub(r"(?<![\w.])@(\d{6,})\b", lambda match: f"@{names.get(match[1] + PERSON, match[1])}", text)

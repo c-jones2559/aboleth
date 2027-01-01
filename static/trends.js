@@ -3,7 +3,7 @@
 // decides what stands out from luck. Loaded before app.js, whose helpers these functions use.
 
 const RANGES = { all: "All time", year: "Past year", season: "3 months" };
-const TRENDS_SHAPE = 3; // the same number as in trends.py: answers kept from before a change don't fit any more
+const TRENDS_SHAPE = 4; // the same number as in trends.py: answers kept from before a change don't fit any more
 const WEATHER_WORDS = { clear: "on clear days", rain: "on rainy days", snow: "on snowy days", hot: "on hot days (22° or more)", cold: "on cold days (5° or less)" };
 const WEATHER_ICONS = { ...SKIES, hot: "🥵", cold: "🥶" };
 const CHARTS = {
@@ -20,6 +20,8 @@ const AMOUNTS = {
   commits: ["💻 Commits", "how much code you commit"], files: ["🗂️ Files changed", "how many files you change"],
   messages: ["💬 Messages sent", "how many messages you send"], chats: ["👥 Chats in a day", "how many chats you write in"],
   calls: ["📞 Time in calls", "how long you're in calls"],
+  whatsapp_messages: ["💬 WhatsApp messages sent", "how many WhatsApp messages you send"],
+  whatsapp_chats: ["👥 WhatsApp chats in a day", "how many WhatsApp chats you write in"],
 };
 // What each topic is called, and what it asks.
 const TOPICS = {
@@ -28,6 +30,7 @@ const TOPICS = {
   sleep: ["😴", "Sleep", "Are days better after more sleep?"],
   body: ["👟", "Health", "Are active days better?"],
   discord: ["💬", "Discord", "Are days better when you talk to people?"],
+  whatsapp: ["💬", "WhatsApp", "Are days better when you message people?"],
   music: ["🎵", "Music", "Does what you play go with your mood?"],
   watching: ["🍿", "Films and TV", "Are days with something to watch better?"],
   games: ["🎮", "Steam", "Are gaming days better?"],
@@ -38,7 +41,7 @@ const TOPICS = {
   when: ["🗓️", "When", "Are some days of the week better?"],
 };
 const KIND_ICONS = { "@workouts": "🏋️", "@artists": "🎵", "@watched": "🍿", "@played": "🎮", "@places": "📍", "@kinds": "💷",
-  "@shops": "🛒", "@events": "📅", "@repos": "💻", "@chats": "💬" };
+  "@shops": "🛒", "@events": "📅", "@repos": "💻", "@chats": "💬", "@whatsapp": "💬" };
 const ENOUGH = 30; // rated days before a topic can say anything: 15 with something and 15 without
 
 const trendsBy = new Map(); // range, or range and thing -> the server's answer

@@ -1,4 +1,4 @@
-"""Stands in for the people, groups and servers on Discord when a summary is written by Claude.
+"""Stands in for the people and groups on Discord and WhatsApp, and the servers, when a summary is written by Claude.
 
 The collector gives each a name such as Friend-3, and keeps who's who in the diary's .aboleth folder.
 That list is never sent. A name that isn't on it is sent as "someone". Ask sends the real names, with Names.
@@ -7,7 +7,7 @@ That list is never sent. A name that isn't on it is sent as "someone". Ask sends
 import json
 import re
 
-FILE = "discord_names.json"
+FILE = "discord_names.json"  # WhatsApp's are in it too, with an @ in their ids
 KINDS = ("Friend", "Group", "Channel", "Server")
 STAND_IN = re.compile(rf"\b(?:{'|'.join(KINDS)})-\d+\b")
 UNKNOWN = "someone"
@@ -17,6 +17,7 @@ _CALL = re.compile(r"(\d\d:\d\d Call with )(.+)( \((?:\d+h )?\d+m\))")
 _WORD, _LETTER = re.compile(r"\w+|[^\w\s]"), re.compile(r"\w")
 _CODE = re.compile(r"<(?:(@!?|#|@&)(\d+)|a?:(\w+):\d+|t:\d+(?::\w)?|/[^:>]+:\d+)>")
 _LINK = re.compile(r"\b(?:https?://|www\.)([^\s/<>?#]+)[^\s<>]*", re.IGNORECASE)
+_MENTION = re.compile(r"(?<![\w.])@(\d{6,})\b")  # someone on WhatsApp
 _SPOT = re.compile(r"-?\d{1,3}\.\d{3,}°?\s*[NSns]?\s*[,;/ ]\s*-?\d{1,3}\.\d{3,}°?")
 # Words that are given names too. They only count as a name when written just like it.
 GIVEN = frozenset("art bill dawn drew faith frank grace grant hope jack joy king mark max may mike miss pat ray rich rob rose star sue "
@@ -49,7 +50,7 @@ def empty():
 class Register:
     """The collector's side: gives out stand-ins, always the same one for the same thing.
 
-    `known` is {"ids": {kind and Discord's id: stand-in}, "names": {stand-in: real name},
+    `known` is {"ids": {kind and the id on Discord or WhatsApp: stand-in}, "names": {stand-in: real name},
     "servers": {channel's stand-in: its server's}, "also": {stand-in: [other names it goes by]}}.
     """
 
@@ -87,13 +88,13 @@ class Register:
         return f"{kind} {number}" in self.known["ids"]
 
     def name(self, kind, number):
-        """What to call it in discord.md."""
+        """What to call it in discord.md or whatsapp.md."""
         stand_in = self.known["ids"].get(f"{kind} {number}")
         return label(self.known, stand_in) if stand_in else UNKNOWN
 
 
 def link(known, contacts):
-    """What a register knows, with the names that were chosen on the Contacts page in place of the ones on Discord.
+    """What a register knows, with the names that were chosen on the Contacts page in place of the ones in the apps.
 
     `contacts` is what Contacts.read() gives. The accounts of one person go by one stand-in, "same" says which
     stand-ins those were, and every name they went by is still looked for in what's sent to Claude."""
@@ -121,6 +122,11 @@ def link(known, contacts):
     return found
 
 
+def on_whatsapp(number):
+    """Whether an id is from WhatsApp, and not from Discord."""
+    return "@" in number
+
+
 def label(known, stand_in):
     server = known["servers"].get(stand_in)
     return known["names"][stand_in] + (f" in {known['names'][server]}" if server else "")
@@ -137,7 +143,9 @@ class StandIns:
         self.names, self.ids, self.servers = known["names"], known["ids"], known["servers"]
         self.also = known.get("also", {})  # stand-in: the other names it goes by
         self.same = known.get("same", {})  # stand-in: the one that's used for all of that person's accounts
-        self.labels = {label(known, s): self._whole(s) for s in reversed(self.names)}  # the first of a name wins
+        # {name in whatsapp.md: stand-in}, and the same for discord.md. The first of a name wins, and the same name on the other app is someone else.
+        there = {s for key, s in self.ids.items() if on_whatsapp(key)}, {s for key, s in self.ids.items() if not on_whatsapp(key)}
+        self.on_whatsapp, self.labels = ({label(known, s): self._whole(s) for s in reversed(self.names) if s in found} for found in there)
         self.me = None  # their own id, which has no stand-in
         self._said = None  # what to take out of messages, worked out when it's first needed
 
@@ -146,7 +154,7 @@ class StandIns:
         return " in ".join(filter(None, [stand_in, self.servers.get(stand_in)]))
 
     def place(self, kind, number):
-        """The stand-in for something by its id in Discord."""
+        """The stand-in for something by its id."""
         return self._whole(self.ids.get(f"{kind} {number}", UNKNOWN))
 
     def called(self, stand_in):
@@ -165,15 +173,15 @@ class StandIns:
         """With one stand-in for each person, however many accounts they have."""
         return list(dict.fromkeys(self.same.get(s, s) for s in found))
 
-    def label(self, name):
-        return self.labels.get(name, UNKNOWN)
+    def label(self, name, app="discord"):
+        return (self.on_whatsapp if app == "whatsapp" else self.labels).get(name, UNKNOWN)
 
-    def lines(self, lines):
-        """The lines of a discord.md. Any that aren't in the shape aboleth writes are left out."""
+    def lines(self, lines, app="discord"):
+        """The lines of a discord.md or whatsapp.md. Any that aren't in the shape aboleth writes are left out."""
         found = []
         for line in lines:
             if match := _CHAT.fullmatch(line):
-                found.append(f"{match[1]}{self.label(match[2])}{match[3]}")
+                found.append(f"{match[1]}{self.label(match[2], app)}{match[3]}")
             elif match := _CALL.fullmatch(line):
                 found.append(f"{match[1]}{', '.join(map(self.label, match[2].split(', ')))}{match[3]}")
         return found
@@ -230,7 +238,7 @@ class StandIns:
                 for word, names in found_in.items()}
 
     def plain(self, text, show=str):
-        """What someone wrote on Discord, on one line, with whoever is mentioned as a stand-in that's put through `show`.
+        """What someone wrote in a chat, on one line, with whoever is mentioned as a stand-in that's put through `show`.
 
         Links are cut down to the site, since the rest can hold names, places and keys."""
         def code(match):
@@ -243,6 +251,7 @@ class StandIns:
             return f":{match[3]}:" if match[3] else "[a time or command]"
 
         text = _CODE.sub(code, _LINK.sub(lambda match: f"[link to {match[1].rpartition('@')[2]}]", text))
+        text = _MENTION.sub(lambda match: show(s) if (s := self.ids.get(f"Friend {match[1]}@s.whatsapp.net")) else UNKNOWN, text)
         return _SPOT.sub("[coordinates]", " ".join(text.split()))
 
     def said(self, text):

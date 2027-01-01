@@ -169,6 +169,7 @@ KEPT_BACK = {
     "spending": "what they spend",
     "health": "their sleep, steps, heart rate and workouts",
     "discord": "Discord",
+    "whatsapp": "WhatsApp",
     "notes": "the notes they put on what was collected",
 }  # what can be switched off in settings.py -> what to call it
 
@@ -299,7 +300,7 @@ class Lookups:
 
     def __init__(self, diary, stats, texts, today, chats=None, calendar=None, kept_back=()):
         """`kept_back` is what's switched off in settings.py, which nothing here can then see."""
-        diary, stats = for_claude(diary, stats, kept_back)
+        diary, stats = for_claude(diary, stats, {*kept_back, "whatsapp"})  # until Ask can read it without phone numbers
         chats = None if "discord" in kept_back else chats
         self.most_kinds = len(kinds_without(kept_back))
         self.diary, self.stats, self.texts, self.today = diary, stats, texts, today
