@@ -433,12 +433,19 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .wrong:empty { display: none; }
 .ends { display: flex; align-items: center; gap: 1rem; }
 .ends { justify-content: flex-end; }
-.ends :is(#item-remove, #period-remove, #note-remove) { margin-right: auto; }
+.ends :is(#item-remove, #period-remove, #note-remove, #contact-remove) { margin-right: auto; }
 
-#timeline { height: 100dvh; padding-top: 0; }
-#timeline > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }
-#periods { margin: .75rem 0; }
-#periods h3 { margin: 1.25rem 0 0; font-size: .9rem; color: var(--soft); }
+:is(#timeline, #contacts, #contact-picker) { height: 100dvh; padding-top: 0; }
+:is(#timeline, #contacts, #contact-picker) > .head { position: sticky; top: 0; z-index: 1; height: 60px; padding-top: .5rem; background: var(--sheet); }
+#periods, #contact-list { margin: .75rem 0; }
+:is(#contact-list, #picker-found) .small { white-space: pre-line; }
+#picker-search { position: sticky; top: 60px; z-index: 1; background: var(--bg); box-shadow: 0 0 0 6px var(--sheet); }
+#picker-found .period:disabled { opacity: .55; cursor: default; }
+#contact-accounts { display: grid; gap: .9rem; }
+#contact-accounts:empty { display: none; }
+.chosen { min-height: 52px; }
+.chosen .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(#periods, #contact-list) h3 { margin: 1.25rem 0 0; font-size: .9rem; color: var(--soft); }
 #periods .hint { white-space: pre-line; overflow-wrap: anywhere; }
 .period { display: grid; width: 100%; min-height: 56px; align-content: center; padding: .4rem 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; overflow-wrap: anywhere; }
 .date-parts { display: grid; grid-template-columns: 1fr 2fr 1.2fr; gap: .5rem; }

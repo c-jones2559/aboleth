@@ -410,8 +410,7 @@ class Lookups:
                 # Part of a name is enough for a person. For the rest it would catch words like "general".
                 for stand_in in self.stand_ins.find(term, p):
                     self.swaps.setdefault(term, stand_in)
-        question = self.stand_ins.hide(question, {s: name for s, name in self.stand_ins.names.items()
-                                                  if not s.startswith("Channel") and name not in self.swaps})
+        question = self.stand_ins.hide(question, leave=self.swaps, channels=False)
         # Words such as "will" are only a name when they're written like one.
         plain = {word: stand_in for word, stand_in in self.swaps.items() if word.casefold() in ORDINARY}
         rest = {word: stand_in for word, stand_in in self.swaps.items() if word not in plain}
