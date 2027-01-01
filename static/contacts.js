@@ -4,7 +4,6 @@
 // Loaded before app.js, whose helpers these functions use.
 
 const ACCOUNT_KINDS = [["discord", "Discord"], ["whatsapp", "WhatsApp"]];
-const TO_LINK = 10; // how many people who aren't linked are offered in the list
 const MOST_FOUND = 40; // rows in a search
 
 let contactsPage = null; // the server's answer: {contacts, people: [{name, aliases, days, last}], accounts: {kind: [...]}}
@@ -16,7 +15,16 @@ const accountOf = (kind, id) => accountsOf(kind).find((account) => account.id ==
 const contactWith = (kind, id) => contactsPage.contacts.find((contact) => contact.accounts[kind]?.some((account) => account.id === id));
 const messagesTo = (n) => (n ? `${count(n, "message")} from you` : "no messages from you");
 
-// ---------- the list ----------
+// ---------- everyone, A to Z ----------
+
+const contacting = () => !$("contacts").hidden;
+let contactOn = ""; // whose page is open, or UNLINKED, or "" for the whole list
+const UNLINKED = "\n"; // never anyone's name
+let contactsTop = 0; // how far down the list was
+let contactSearch = "";
+const abouts = new Map(); // name -> what the server said about them
+
+const contactTitle = () => (contactOn === UNLINKED ? "Not linked yet" : contactOn || "Contacts");
 
 function contactLine(name, detail, action) {
   const row = make("button", "period");
@@ -25,31 +33,208 @@ function contactLine(name, detail, action) {
   return row;
 }
 
-function contactDetail({ person, accounts }) {
-  const ticked = contactsPage.people.find(({ name }) => name === person);
-  const parts = [person ? (ticked?.days ? `Ticked on ${count(ticked.days, "day")}` : "Not ticked yet") : "Nickname only"];
-  for (const [kind, title] of ACCOUNT_KINDS) {
-    const listedOnes = (accounts[kind] || []).map(({ id, name }) => accountOf(kind, id)?.name || name || "an account");
-    const sent = (accounts[kind] || []).reduce((sum, { id }) => sum + (accountOf(kind, id)?.messages || 0), 0);
-    if (listedOnes.length) parts.push(`${title}: ${listed(listedOnes)}, ${messagesTo(sent)}`);
+// Everyone on the list of people, and anyone who only has a nickname.
+function everyone() {
+  const found = new Map(contactsPage.people.map((person) => [person.name, { ...person, names: [person.name, ...person.aliases] }]));
+  for (const contact of contactsPage.contacts) {
+    const before = found.get(contact.name) || { name: contact.name, days: 0, names: [contact.name, ...contact.aliases] };
+    const kinds = ACCOUNT_KINDS.filter(([kind]) => contact.accounts[kind]?.length);
+    found.set(contact.name, { ...before, linked: kinds.map(([, title]) => title),
+      names: [...before.names, ...kinds.flatMap(([kind]) => contact.accounts[kind].flatMap(({ id, name }) => [name, ...(accountOf(kind, id)?.also || [])]))].filter(Boolean) });
   }
-  return parts.join("\n");
+  return [...found.values()].sort((a, b) => plain(a.name).localeCompare(plain(b.name)));
+}
+
+const letterOf = (name) => plain(name).match(/^\p{L}/u)?.[0].toUpperCase() || "#";
+const faceOf = (name) => make("span", "disc letter", [...name][0].toUpperCase());
+
+function personRow({ name, linked = [] }) {
+  const row = make("button", "person");
+  row.append(faceOf(name), make("span", "", name), make("span", "small", linked.join(", ")));
+  row.onclick = () => openPerson(name);
+  return row;
+}
+
+// The letters down the side. A finger can slide along them.
+function letterStrip(letters, box) {
+  const strip = make("div", "letters");
+  strip.setAttribute("aria-hidden", "true"); // the headings do this for a screen reader
+  strip.append(...letters.map((letter) => make("span", "", letter)));
+  const go = ({ clientY }) => {
+    const { top, height } = strip.getBoundingClientRect();
+    const letter = letters[Math.min(letters.length - 1, Math.max(0, Math.floor(((clientY - top) / height) * letters.length)))];
+    const head = [...box.querySelectorAll("h3")].find((node) => node.textContent === letter);
+    head?.nextElementSibling.scrollIntoView({ block: "start" });
+  };
+  strip.onpointerdown = (event) => {
+    event.preventDefault();
+    strip.setPointerCapture(event.pointerId);
+    go(event);
+  };
+  strip.onpointermove = (event) => { if (strip.hasPointerCapture(event.pointerId)) go(event); };
+  return strip;
+}
+
+function fillPeople(box) {
+  const people = everyone();
+  const typed = contactSearch.trim();
+  if (typed) {
+    const found = people.map((person) => ({ person, fit: nameFit(typed, person.names) })).filter(({ fit }) => fit < Infinity)
+      .sort((a, b) => a.fit - b.fit || b.person.days - a.person.days);
+    box.replaceChildren(...found.map(({ person }) => personRow(person)), ...(found.length ? [] : [make("p", "hint", "Nobody by that name.")]));
+    return;
+  }
+  const parts = [];
+  const letters = [...new Set(people.map(({ name }) => letterOf(name)))].sort((a, b) => (a === "#") - (b === "#") || a.localeCompare(b));
+  for (const letter of letters) parts.push(make("h3", "", letter), ...people.filter(({ name }) => letterOf(name) === letter).map(personRow));
+  if (!people.length) parts.push(make("p", "hint", "The people you tick show up here."));
+  const list = make("div");
+  list.append(...parts);
+  box.replaceChildren(list, ...(letters.length > 4 ? [letterStrip(letters, box)] : []));
+}
+
+const unlinkedOn = (kind) => accountsOf(kind).filter(({ id, messages }) => messages && !contactWith(kind, id));
+
+function peopleList() {
+  const box = make("div", "people");
+  const search = make("input", "thing-search");
+  Object.assign(search, { type: "search", autocomplete: "off", enterKeyHint: "search", value: contactSearch,
+    placeholder: `Search ${count(everyone().length, "contact")}` });
+  search.setAttribute("aria-label", "Search your contacts");
+  search.oninput = () => {
+    contactSearch = search.value;
+    fillPeople(box);
+  };
+  search.onkeydown = (event) => { if (event.key === "Enter") search.blur(); };
+  const top = make("div", "people-top");
+  const left = ACCOUNT_KINDS.reduce((sum, [kind]) => sum + unlinkedOn(kind).length, 0);
+  if (left) top.append(plainButton(`${count(left, "account")} to link`, () => openPerson(UNLINKED)));
+  if (canLink()) top.append(plainButton("Add a nickname", () => openContact(null)));
+  fillPeople(box);
+  return [search, ...(top.children.length ? [top] : []), box];
+}
+
+// Whether there's anything to link people to.
+const canLink = () => ACCOUNT_KINDS.some(([kind]) => accountsOf(kind).length) || contactsPage.contacts.length > 0;
+
+function unlinkedList() {
+  return ACCOUNT_KINDS.flatMap(([kind, title]) => {
+    const left = unlinkedOn(kind);
+    if (!left.length) return [];
+    const card = make("section", "group");
+    card.append(make("h2", "", title), ...left.slice(0, MOST_FOUND).map((account) =>
+      contactLine(account.name, messagesTo(account.messages), () => openContact(null, kind, account))));
+    if (left.length > MOST_FOUND) card.append(make("p", "hint", `The ${MOST_FOUND} you've written to most. The rest are in the search when you link someone.`));
+    return [card];
+  });
+}
+
+// ---------- one person ----------
+
+const wholeDay = (day) => format(day, { day: "numeric", month: "long", year: "numeric" });
+
+function togetherCard(about) {
+  const card = make("section", "group");
+  const facts = make("dl", "facts");
+  facts.append(factRow("Person tag", about.person ? about.name : "None, only a nickname", about.aliases.length ? `Also ${listed(about.aliases)}` : ""));
+  facts.append(factRow("Ticked", about.days ? `On ${count(about.days, "day")}` : "Not yet"));
+  if (about.days) {
+    facts.append(factRow("First", wholeDay(about.first)), factRow("Last", wholeDay(about.latest[0][0])));
+    if (about.rating !== null) {
+      const gap = Math.round((about.rating - about.usual) * 10) / 10;
+      facts.append(factRow("Your rating", `${oneDecimal(about.rating)} on those days`, gap ? `${Math.abs(gap)} ${gap > 0 ? "above" : "below"} your usual` : "The same as usual"));
+    }
+    if (about.others.length) facts.append(factRow("Often with", listed(about.others.map(([name]) => name))));
+  }
+  card.append(facts);
+  if (about.days) card.append(plainButton("See their trends", () => openThing(about.group, about.name)));
+  return card;
+}
+
+function latestCard({ latest }) {
+  const card = make("section", "group");
+  card.append(make("h2", "", "Last days together"), ...latest.map(([day, rating]) => {
+    const row = make("button", "person");
+    row.append(make("span", `score ${rating === null ? "" : moodClass(rating)}`, rating === null ? "–" : oneDecimal(rating)),
+      make("span", "", format(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" })));
+    row.onclick = () => {
+      open(day);
+      showTab("day");
+    };
+    return row;
+  }));
+  return card;
+}
+
+function accountCard(title, { name, also = [], mine, theirs, first, last }) {
+  const card = make("section", "group");
+  card.append(make("h2", "", title));
+  const facts = make("dl", "facts");
+  facts.append(factRow("Name there", name || "Not known", also.length ? `Also ${listed(also)}` : ""));
+  if (first) {
+    facts.append(factRow("Messages", `${(mine + theirs).toLocaleString("en-GB")} in your own chat`,
+      `${mine.toLocaleString("en-GB")} from you, ${theirs.toLocaleString("en-GB")} from them`),
+    factRow("First", wholeDay(first)), factRow("Last", wholeDay(last)));
+  }
+  card.append(facts);
+  return card;
+}
+
+function personPage() {
+  const about = abouts.get(contactOn);
+  const top = make("div", "thing-top person-top");
+  top.append(plainButton("‹ Contacts", closePerson));
+  if (contactOn === UNLINKED) return [top, ...unlinkedList()];
+  if (!about || !contactsPage) return [top, make("p", "hint", "Getting it…")];
+  const contact = contactsPage.contacts.find(({ name }) => name === contactOn);
+  if (canLink()) top.append(plainButton(contact ? "Edit" : "Link accounts", () => openContact(contact, "", null, contactOn)));
+  const parts = [top, faceOf(about.name), togetherCard(about)];
+  if (about.latest.length) parts.push(latestCard(about));
+  for (const [kind, title] of ACCOUNT_KINDS) parts.push(...(about.accounts[kind] || []).map((account) => accountCard(title, account)));
+  if (about.calls) {
+    const card = make("section", "group");
+    const facts = make("dl", "facts");
+    facts.append(factRow("Time", inHours(about.calls.minutes)), factRow("On", count(about.calls.days, "day")), factRow("Last", wholeDay(about.calls.last)));
+    card.append(make("h2", "", "Discord calls"), facts);
+    parts.push(card);
+  }
+  return parts;
+}
+
+function openPerson(name) {
+  if (!contactOn) contactsTop = window.scrollY;
+  contactOn = name;
+  renderContacts();
+  // Past the logo and the streak, if the list was scrolled past them already.
+  window.scrollTo({ top: Math.min(contactsTop, $("stats-pages").offsetTop - document.querySelector("header").offsetHeight) });
+  fetchPerson();
+}
+
+function closePerson() {
+  contactOn = "";
+  renderContacts();
+  window.scrollTo({ top: contactsTop });
+}
+
+async function fetchPerson() {
+  const name = contactOn;
+  if (!name || name === UNLINKED) return;
+  let trouble = "";
+  try {
+    abouts.set(name, await api("/api/contact", { name }));
+  } catch (error) {
+    trouble = error.status ? error.message : "This needs a connection.";
+  }
+  if (contactOn === name) renderContacts(abouts.has(name) ? "" : trouble);
 }
 
 function renderContacts(trouble = "") {
-  const parts = trouble ? [make("p", "hint", trouble)] : [];
-  $("contact-add").disabled = !contactsPage;
-  if (contactsPage) {
-    const { contacts } = contactsPage;
-    if (contacts.length) parts.push(...[...contacts].sort((a, b) => a.name.localeCompare(b.name))
-      .map((contact) => contactLine(contact.name, contactDetail(contact), () => openContact(contact))));
-    for (const [kind, title] of ACCOUNT_KINDS) {
-      const left = accountsOf(kind).filter(({ id, messages }) => messages && !contactWith(kind, id)).slice(0, TO_LINK);
-      if (left.length) parts.push(make("h3", "", `Not linked yet on ${title}`), ...left.map((account) =>
-        contactLine(account.name, upperFirst(messagesTo(account.messages)), () => openContact(null, kind, account))));
-    }
-  }
-  $("contact-list").replaceChildren(...parts);
+  if (!contacting()) return;
+  renderHead();
+  const back = contactOn ? [plainButton("‹ Contacts", closePerson)] : [];
+  $("contacts").classList.toggle("one", Boolean(contactOn));
+  $("contacts").replaceChildren(...(trouble ? [...back, make("p", "hint", trouble)]
+    : contactOn ? personPage() : contactsPage ? peopleList() : [make("p", "hint", "Getting them…")]));
 }
 
 async function loadContacts() {
@@ -62,11 +247,13 @@ async function loadContacts() {
   }
 }
 
-async function openContacts() {
-  renderContacts(contactsPage ? "" : "Getting them…");
-  $("contacts").showModal();
-  $("contacts").scrollTop = 0;
-  renderContacts(await loadContacts());
+async function enterContacts() {
+  renderContacts();
+  await sync(); // so that what was just ticked counts
+  const trouble = await loadContacts();
+  // Not while someone is searching, since drawing it again would close the keyboard.
+  if (trouble || !contactSearch || contactOn) renderContacts(trouble);
+  if (!trouble) fetchPerson();
 }
 
 // From a chat on the Day tab. Returns what went wrong, if anything did.
@@ -79,8 +266,8 @@ async function openContactFor({ kind, id }) {
 
 // ---------- adding and changing ----------
 
-function openContact(contact, kind, account) {
-  contactDraft = { key: contact?.key || "", person: contact?.person || "", accounts: {} };
+function openContact(contact, kind, account, person = "") {
+  contactDraft = { key: contact?.key || "", person: contact ? contact.person : person, accounts: {} };
   for (const [each] of ACCOUNT_KINDS) contactDraft.accounts[each] = [...(contact?.accounts[each] || [])];
   if (!contact && account) contactDraft.accounts[kind].push({ id: account.id, name: account.name });
   $("contact-title").textContent = contact ? contact.name : "New contact";
@@ -207,10 +394,20 @@ async function sendContact(change) {
   try {
     contactsPage = await api("/api/contacts", change);
     $("contact-editor").close();
+    abouts.clear();
+    if (contactOn && contactOn !== UNLINKED) { // it can have a new name, or be nobody any more
+      contactOn = change.op === "save" ? change.person || change.name.trim() : contactsPage.people.some(({ name }) => name === contactOn) ? contactOn : "";
+    }
     renderContacts();
     talks.clear(); // these have the old names in them
     renderSettings();
-    for (const wait of RENAMED_AFTER) setTimeout(() => entry && fetchFacts(entry.day), wait);
+    fetchPerson();
+    for (const wait of RENAMED_AFTER) {
+      setTimeout(() => {
+        if (entry) fetchFacts(entry.day);
+        if (contacting()) fetchPerson();
+      }, wait);
+    }
   } catch (error) {
     $("contact-problem").textContent = error.status ? error.message : "Not saved, because the server can't be reached.";
   } finally {
@@ -221,13 +418,12 @@ async function sendContact(change) {
 function contactsCard({ contacts }) {
   const card = settingsCard("Contacts", "Say which Discord account is who, and chats show the name you know them by. It never ticks anyone on a day.");
   const button = make("button", "main-button", contacts ? `Contacts (${contacts})` : "Link someone");
-  button.onclick = openContacts;
+  button.onclick = () => showTab("contacts");
   card.append(button);
   return card;
 }
 
 function setUpContacts() {
-  $("contact-add").onclick = () => openContact(null);
   $("picker-search").oninput = () => {
     renderPicker();
     $("contact-picker").scrollTop = 0;

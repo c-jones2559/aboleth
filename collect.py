@@ -1652,6 +1652,19 @@ class Collector:
                  for key, s in known["ids"].items() if key.startswith("Friend ")]
         return {"discord": sorted(found, key=lambda account: (-account["messages"], account["name"].casefold()))}
 
+    def about_account(self, kind, number):
+        """{mine, theirs, first, last, name, also} for the chat with one account, or None."""
+        if kind != "discord":
+            return None
+        with self.lock, closing(self._open()) as db:
+            known = standins.Register(self._note(db, "discord names")).known
+        stand_in = known["ids"].get(f"Friend {number}")
+        about = {"name": known["names"][stand_in], "also": known["also"].get(stand_in, [])} if stand_in else {}
+        if found := self.chats.between(("Friend", number)):
+            mine, theirs, first, last = found
+            about.update(mine=mine, theirs=theirs, first=self.day_of(first).isoformat(), last=self.day_of(last).isoformat())
+        return about or None
+
     def known_chats(self):
         """({person's id: the direct chat with them}, the ids of the groups)"""
         with self.lock, closing(self._open()) as db:

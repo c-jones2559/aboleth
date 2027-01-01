@@ -561,7 +561,7 @@ function setStatus(text) {
   $("status").textContent = text;
 }
 
-const dayless = () => trending() || achieving() || asking() || settling(); // the tabs that aren't about one day or period
+const dayless = () => trending() || achieving() || contacting() || asking() || settling(); // the tabs that aren't about one day or period
 
 // The title and arrows, which are for a day, or for a whole week, month or year on the Overview tab.
 function renderHead() {
@@ -578,7 +578,7 @@ function renderHead() {
     return;
   }
   if (dayless()) {
-    $("title").textContent = trending() ? trendThing?.name || "Trends" : achieving() ? "Achievements" : asking() ? "Ask" : "Settings";
+    $("title").textContent = trending() ? trendThing?.name || "Trends" : achieving() ? "Achievements" : contacting() ? contactTitle() : asking() ? "Ask" : "Settings";
     return;
   }
   if (!entry) return;
