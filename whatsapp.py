@@ -88,6 +88,12 @@ class WhatsApp:
         return [{"id": who, "name": person(names, who), "also": [person({}, who)] if who in names and who.endswith(PERSON) else [],
                  "messages": sent.get(who) or 0} for who in names.keys() | sent.keys() if not who.endswith(GROUP)]
 
+    def between(self, chat):
+        """(how many messages from them, how many from others, the first time, the last) in one chat, or None if there are none."""
+        mine, n, first, last = (self._rows("SELECT coalesce(sum(mine), 0), count(*), min(at), max(at) FROM messages WHERE chat = ?", (chat,))
+                                or [(0, 0, None, None)])[0]
+        return (mine, n - mine, first, last) if n else None
+
     def messages(self, start, end, chats, skip=0, most=-1):
         """What everyone said in some chats between two times, oldest first."""
         marks = ", ".join("?" * len(chats))

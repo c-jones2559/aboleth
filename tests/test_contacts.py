@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from ask import Lookups, tidy_lookup  # noqa: E402
 from collect import Collector  # noqa: E402
-from contacts import Contacts, parse, write  # noqa: E402
+from contacts import Contacts, about, parse, write  # noqa: E402
 from discord_history import id_at  # noqa: E402
 from server import make_handler  # noqa: E402
 from standins import Register, StandIns, link  # noqa: E402
@@ -192,6 +192,28 @@ class ContactsTest(unittest.TestCase):
         self.assertEqual(json.dumps(register.known), before)
         self.assertEqual({k: v for k, v in link(register.known, []).items() if k != "same"}, register.known)
 
+    def test_someones_own_page(self):
+        for day, people, rating in ((9, "Rob, Robyn", 8), (10, "Robin", 6), (11, "Robin, Robyn", 7), (12, "Robyn", 2), (13, "Moss", "")):
+            path = self.diary.folder(date(2026, 3, day)) / "entry.md"
+            self.diary._write(path, f"---\nday: 2026-03-{day:02}\nrating: {rating}\npeople: [{people}]\n---\n\nHi.\n")
+        self.fill(("2026-03-11T10:00", "Friend", "2"), ("2026-03-14T02:00", "Friend", "2"), ("2026-03-12T10:00", "Friend", "5"))
+        self.collector.chats.add([(id_at(datetime(2026, 3, 12, 9).timestamp()), "Friend", "2", "2", "hi", "[]")])
+        stats, today = Stats(self.diary), date(2026, 3, 20)
+        found = about(self.diary, stats, "Robin", today)
+        self.assertEqual((found["days"], found["first"], found["latest"][0], found["rating"], found["usual"], found["others"], found["contact"]),
+                         (3, "2026-03-09", ["2026-03-11", 7], 7, 5.75, [("Robyn", 2)], None))  # someone else on Discord is called Robin
+        self.assertIsNone(found["calls"])
+        self.contacts.save("", "", "Robin", {"discord": [account("2", "pixelfox")]})
+        found = about(self.diary, stats, "Robin", today, self.collector.about_account)
+        self.assertEqual(found["accounts"]["discord"], [{"id": "2", "name": "pixelfox", "also": ["pixel.fox"], "mine": 2, "theirs": 1,
+                                                         "first": "2026-03-11", "last": "2026-03-13"}])
+        (self.diary.folder(DAY) / "discord.md").write_text("---\nday: 2026-03-11\n---\n\n- 19:00 Call with Robin, Mossy (1h 20m)\n")
+        self.assertEqual(about(self.diary, stats, "Robin", today)["calls"], {"days": 1, "minutes": 80, "last": "2026-03-11"})
+        self.assertEqual(about(self.diary, stats, "Moss", today)["days"], 1)  # only ever in an entry
+        self.contacts.save("", "Tea", "", {"discord": [account("3", "Mossy")]})
+        self.assertEqual([about(self.diary, stats, "Tea", today)[key] for key in ("person", "days", "rating")], [False, 0, None])
+        self.assertIsNone(about(self.diary, stats, "Nobody", today))
+
     def test_the_page(self):
         self.fill(("2026-03-11T10:00", "Friend", "2"), ("2026-03-11T10:01", "Friend", "2"), ("2026-03-11T12:00", "Group", "9"))
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.diary, "pass", self.collector))
@@ -220,6 +242,11 @@ class ContactsTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             ask("/api/contacts", change)
         self.assertEqual(caught.exception.code, 400)
+        page = ask("/api/contact", {"name": "Robin", "tz": "Europe/London"})[0]
+        self.assertEqual((page["days"], page["accounts"]["discord"][0]["name"], page["accounts"]["discord"][0]["mine"]), (0, "pixelfox", 2))
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            ask("/api/contact", {"name": "Nobody"})
+        self.assertEqual(caught.exception.code, 404)
         self.assertEqual(ask("/api/contacts", {"op": "remove", "key": "Robin"})[0]["contacts"], [])
 
 

@@ -144,6 +144,13 @@ class Chats:
         found = self._rows("SELECT newest, coalesce(until, 0), shut FROM reading WHERE place = ?", (place,))
         return found[0] if found else (0, 0, 0)
 
+    def between(self, to):
+        """(how many messages from them, how many from others, the first time, the last) in one place, or None if there are none."""
+        found = self._rows("SELECT coalesce(sum(author = ?), 0), count(*), min(id), max(id) FROM messages WHERE kind = ? AND place = ? "
+                           "AND text <> '[call]'", (self.me, *to))
+        mine, n, first, last = found[0] if found else (0, 0, None, None)
+        return (mine, n - mine, sent(first), sent(last)) if n else None
+
     def count(self):
         found = self._rows("SELECT count(*) FROM messages")
         return found[0][0] if found else 0
