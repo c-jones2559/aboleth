@@ -1,7 +1,7 @@
-"""Stands in for the people, groups and servers on Discord when something is sent to Claude.
+"""Stands in for the people, groups and servers on Discord when a summary is written by Claude.
 
 The collector gives each a name such as Friend-3, and keeps who's who in the diary's .aboleth folder.
-That list is never sent. A name that isn't on it is sent as "someone".
+That list is never sent. A name that isn't on it is sent as "someone". Ask sends the real names, with Names.
 """
 
 import json
@@ -188,13 +188,10 @@ class StandIns:
         """Put real names back."""
         return STAND_IN.sub(lambda match: names.get(match[0], match[0]), text)
 
-    def hide(self, text, names=None, leave=(), channels=True):
-        """Take real names out of something they were put back into. Every name there is, unless told which.
-
-        `leave` has names to leave in, and without `channels` theirs are left too, since they're ordinary words."""
+    def hide(self, text, names=None):
+        """Take real names out of something they were put back into. Every name there is, unless told which."""
         pairs = self.every_name() if names is None else {name: stand_in for stand_in, name in names.items()}
-        return swap(text, {name: stand_in for name, stand_in in pairs.items() if not self._just_a_word(name)
-                           and name not in leave and (channels or not stand_in.startswith("Channel"))})
+        return swap(text, {name: stand_in for name, stand_in in pairs.items() if not self._just_a_word(name)})
 
     def every_name(self):
         """{name: stand-in}, with the other names of anyone who's a contact, since what was written before can have those."""
@@ -232,8 +229,8 @@ class StandIns:
         return {word: sorted(((name, *how) for name, how in names.items()), key=lambda n: -len(n[0]))
                 for word, names in found_in.items()}
 
-    def said(self, text):
-        """What someone wrote on Discord, on one line, with stand-ins for the names that aboleth knows.
+    def plain(self, text, show=str):
+        """What someone wrote on Discord, on one line, with whoever is mentioned as a stand-in that's put through `show`.
 
         Links are cut down to the site, since the rest can hold names, places and keys."""
         def code(match):
@@ -241,13 +238,18 @@ class StandIns:
                 return "you"
             if match[1]:
                 kind = {"#": "Channel", "@&": "Role"}.get(match[1], "Friend")
-                return self.ids.get(f"{kind} {match[2]}", UNKNOWN if kind == "Friend" else "somewhere" if kind == "Channel" else "a role")
+                known = self.ids.get(f"{kind} {match[2]}")
+                return show(known) if known else {"Friend": UNKNOWN, "Channel": "somewhere"}.get(kind, "a role")
             return f":{match[3]}:" if match[3] else "[a time or command]"
 
+        text = _CODE.sub(code, _LINK.sub(lambda match: f"[link to {match[1].rpartition('@')[2]}]", text))
+        return _SPOT.sub("[coordinates]", " ".join(text.split()))
+
+    def said(self, text):
+        """The same with stand-ins for all the names that aboleth knows."""
         if self._said is None:
             self._said = self._names_said()
-        text = _CODE.sub(code, _LINK.sub(lambda match: f"[link to {match[1].rpartition('@')[2]}]", text))
-        text = _SPOT.sub("[coordinates]", " ".join(text.split()))
+        text = self.plain(text)
         parts, done = [], 0
         for match in _WORD.finditer(text):  # word by word, because there can be thousands of names
             start = match.start()
@@ -262,3 +264,31 @@ class StandIns:
                     done = end
                     break
         return "".join([*parts, text[done:]])
+
+
+class Names(StandIns):
+    """The reading side for Ask, which shows Claude the real names. Underneath, everyone still has a stand-in of
+    their own, so two people with the same name can be told apart."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        found = {}
+        for stand_in in dict.fromkeys(self._merged(self.names)):
+            if not stand_in.startswith("Channel"):
+                found.setdefault(self.names[stand_in].casefold(), []).append(stand_in)
+        self.real = {s: label({"names": self.names, "servers": self.servers}, s) for s in self.names}
+        for name, same in found.items():
+            # "You" is what the one who asks is called.
+            for stand_in in same if len(same) > 1 or name == "you" else ():
+                other = next((n for n in self.also.get(stand_in, ()) if n.casefold() != name), stand_in)
+                self.real[stand_in] = f"{self.names[stand_in]} ({other})"
+        self.by_real = {name.casefold(): stand_in for stand_in, name in reversed(self.real.items())}
+
+    def name(self, place):
+        """What to call something that place() gave."""
+        return self.real.get(place.partition(" in ")[0], place)
+
+    def find(self, name, pattern=None):
+        """As before, with a name just as it was shown going first."""
+        exact = self.by_real.get(name.casefold())
+        return self._merged([exact]) if exact and name.casefold() != self.names[exact].casefold() else super().find(name, pattern)

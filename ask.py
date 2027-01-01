@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from achievements import achievements
 from stats import Stats, days_between, period
 from settings import SEEN, Settings, for_claude
-from standins import ORDINARY, RULE, STAND_IN, StandIns, swap
+from standins import Names
 from status import Status, listed
 from store import GOALS, resolver, settler, split_document, summary_key
 from summarise import MOST_LINES, Declined, Limit, Trouble, annotated, collected, honest_quotes, in_hours, long_day, said
@@ -123,8 +123,8 @@ LOOKUPS = {
                  "entries, so check anything that matters against the days.",
     "around": "where life was on certain days: age, home, who and what was around then. Uses dates.",
     "chats": "what was said on Discord, message by message, by everyone in direct and group chats and only by them in "
-             "servers. Uses words, names, from, to, order, page. Names are of people, groups, channels or servers, or their "
-             "stand-ins. Words find the messages with any of them, and how many there are. Without words it reads "
+             "servers. Uses words, names, from, to, order, page. Names are of people, groups, channels or servers. "
+             "Words find the messages with any of them, and how many there are. Without words it reads "
              "everything, so also give a name or a few days.",
     "achievements": "streaks, records and milestones, and when they were reached.",
 }
@@ -158,7 +158,6 @@ How to answer:
 - Copy counts, totals and averages exactly as they're given, and don't work out new ones. Ask for totals instead.
 - Give dates in full, such as 18 September 2021.
 - You may quote a few of their own words, exactly as written, in double quotes.
-- {rule}
 - days: the dates your answer comes from, like 2021-09-18, the most important first, eight at most. Leave it
   empty if the answer comes from totals.
 
@@ -180,7 +179,7 @@ def instructions_for(kept_back=()):
     off = listed([about for name, about in KEPT_BACK.items() if name in kept_back]) if kept_back else ""
     return ASK.format(
         lookups="\n".join(f"- {name}: {about}" for name, about in lookups_without(kept_back).items()),
-        sources=", ".join(f"{name} ({about})" for name, about in kinds.items()), at_once=AT_ONCE, rule=RULE,
+        sources=", ".join(f"{name} ({about})" for name, about in kinds.items()), at_once=AT_ONCE,
         kept_back=f"\nThey've switched off sharing some things with you: {off}. "
                   "If the answer needs one of those, say that it's switched off in Settings." if off else "")
 
@@ -307,13 +306,11 @@ class Lookups:
         self.chats, self.calendar = chats, calendar
         self.groups = diary.groups()
         self.settle = settler(self.groups)
-        self.stand_ins = StandIns(diary.root)
-        self.stand_ins.me = chats.me if chats else None
+        self.names = Names(diary.root)
+        self.names.me = chats.me if chats else None
         self.seen = set()  # days that something was shown about
         self.opened = set()  # and days shown whole
         self.sources = set()
-        self.terms = set()  # everything searched for
-        self.swaps = {}  # word: stand-in
 
     def _text(self, day, name):
         """The words in one file, read again only if it has changed."""
@@ -359,10 +356,8 @@ class Lookups:
         return {}
 
     def _annotations(self, day):
-        """The notes on what was collected, but not those on Discord, which can say who a stand-in is."""
-        if not self._text(day, "annotations"):
-            return []
-        return [note for note in self.diary.annotations(day) if note["source"] != "discord"]
+        """The notes on what was collected."""
+        return self.diary.annotations(day) if self._text(day, "annotations") else []
 
     def _terms(self, asked):
         """[(term, pattern)], with the names' other names too, so that people in the text count."""
@@ -386,46 +381,11 @@ class Lookups:
             text = text[:cut if cut > 0 else MOST_RESULT] + "\n[There was more than fits. Ask for less at once, or a shorter time.]"
         return text or "Nothing found."
 
-    # names on Discord, which go to Claude as stand-ins
-
-    def real(self, asked):
-        """The same lookup with real names in place of stand-ins, and with the words used for them before."""
-        def names(texts):
-            found = []
-            for text in texts:
-                found += [word for word, stand_in in self.swaps.items() if stand_in == text]
-                found.append(self.stand_ins.show(text, self.stand_ins.names))
-            return list(dict.fromkeys(found))
-        return {**asked, "words": names(asked["words"]), "names": names(asked["names"]), "given": asked["names"],
-                "name": self.stand_ins.show(asked["name"], self.stand_ins.names)}
-
-    def private(self, material, question):
-        """Everything that's about to be sent, with the names that would say who a stand-in is taken out.
-
-        That only matters once something from Discord is in it. Until then names go as they're written."""
-        if "discord" not in self.sources:
-            return f"{material}\n\nThe question: {question}"
-        for term in self.terms:
-            if p := pattern(term):
-                # Part of a name is enough for a person. For the rest it would catch words like "general".
-                for stand_in in self.stand_ins.find(term, p):
-                    self.swaps.setdefault(term, stand_in)
-        question = self.stand_ins.hide(question, leave=self.swaps, channels=False)
-        # Words such as "will" are only a name when they're written like one.
-        plain = {word: stand_in for word, stand_in in self.swaps.items() if word.casefold() in ORDINARY}
-        rest = {word: stand_in for word, stand_in in self.swaps.items() if word not in plain}
-        return swap(swap(f"{material}\n\nThe question: {question}", plain), rest, any_case=True)
-
-    def put_back(self, text, material):
-        names = {**self.stand_ins.used(text, material), **{s: word for word, s in reversed(self.swaps.items())}}
-        return self.stand_ins.show(text, names)
-
     # the lookups
 
     def _look_search(self, asked):
         days = self._days(asked["from"], asked["to"])
         terms = self._terms(asked)
-        self.terms.update(term for term, _ in terms)
         hits = {day: Counter() for day in days}  # day -> {what matched: how strongly}
         lines = []
 
@@ -481,8 +441,7 @@ class Lookups:
                             matches[term, title] = bool(p.search(title.replace("’", "'")))
                         if matches[term, title]:
                             amount, any_here = amount + n, True
-                            shown = self.stand_ins.label(title) if kind in ("discord", "calls") else title
-                            titles.setdefault(day, {})[f"{kind}: {shown}"] = True
+                            titles.setdefault(day, {})[f"{kind}: {title}"] = True
                     if any_here:
                         on.append(day)
                         total += amount
@@ -559,7 +518,7 @@ class Lookups:
 
     def _collected(self, day, kinds):
         """The files for some sources. Hour by hour and file by file is only for when those were asked for by name."""
-        parts = [collected(self.diary, self.stats, day, kinds)] if kinds else []
+        parts = [collected(self.diary, self.stats, day, kinds, named=True)] if kinds else []
         if len(kinds) < self.most_kinds:
             parts += [f"{file['name']} in full:\n" + "\n".join(f"- {line}" for line in file["lines"][:MOST_LINES])
                       for file in self.diary.facts(day) if file["name"] in ("heart", "files") and file["name"] in kinds and file["lines"]]
@@ -611,10 +570,10 @@ class Lookups:
             *(self._totals(kind, days, asked["most"]) for kind in asked["kinds"])]))
 
     def _tick(self, key, name):
-        """What something in the trends is called, with a stand-in if it's from Discord."""
+        """What something in the trends is called."""
         if key == "@chats":
             self.sources.add("discord")
-            return f"Discord: {self.stand_ins.label(name)}"
+            return f"Discord: {name}"
         group = next((g["name"] for g in self.groups if g["key"] == key), key.removeprefix("@"))
         return f"{group}: {name}"
 
@@ -624,7 +583,6 @@ class Lookups:
             return "There aren't enough rated days."
         self.sources.add("trends")
         if asked["name"]:
-            self.terms.add(asked["name"])
             wanted = {asked["name"].casefold(), *(resolver(g["items"])([asked["name"]])[0].casefold() for g in self.groups)}
             same = [(key, name) for key, name, _ in found["things"] if name.casefold() in wanted]
             if not same:
@@ -671,10 +629,6 @@ class Lookups:
 
     def _look_summaries(self, asked):
         by = asked["by"] if asked["by"] in ("day", "week", "month", "year") else "month"
-        try:
-            notes = json.loads((self.diary.root / ".aboleth" / "summaries.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            notes = {}
         days = self._days(asked["from"], asked["to"])
         starts = list(dict.fromkeys(period(by, day)[0] if by != "day" else day for day in days))
         parts = []
@@ -682,14 +636,8 @@ class Lookups:
             found = self.diary.summary(by, start)
             if not found or found["declined"]:
                 continue
-            # Real names from Discord were put back into it, so take them out again. Without a note of which, that's all of them.
-            note = notes.get(summary_key(by, start))
-            names = None if note is None else note.get("names", {})
             text = "\n".join([found["title"], *found["paragraphs"], *(f"{name}: {point}" for name, point in found["points"])])
-            hidden = self.stand_ins.hide(text, names)
-            if hidden != text:
-                self.sources.add("discord")
-            parts.append(f"{summary_key(by, start)}: {hidden}")
+            parts.append(f"{summary_key(by, start)}: {text}")
             if by == "day":
                 self.seen.add(start)
         self.sources.update(["summaries"] if parts else [])
@@ -708,14 +656,12 @@ class Lookups:
         if not self.chats or not self.chats.count():
             return "No Discord chats are saved."
         self.sources.add("chats")
-        self.sources.add("discord")  # so that names are taken out from here on
         names, unknown = set(), []
-        for name in asked["given"]:  # stand-ins as they are, since two people can share a name
-            found = self.stand_ins.find(name, pattern(name))
+        for name in asked["names"]:
+            found = self.names.find(name, pattern(name))
             names.update(found)
             if not found:
                 unknown.append(name)
-        self.terms.update(term for term in [*asked["words"], *asked["given"]] if not STAND_IN.match(term))
         if unknown and not names:
             raise Wrong(f"Nobody and nowhere on Discord is called {', '.join(unknown)}. Try the name as a word instead.")
         terms = [(term, p) for term in asked["words"] if (p := pattern(term))]
@@ -733,7 +679,7 @@ class Lookups:
         counts, years, senders, times = Counter(), Counter(), Counter(), []
         lines, before = [], None
         for row in rows:
-            place, by = self.stand_ins.place(*row.to), self.stand_ins.place("Friend", row.by)
+            place, by = self.names.place(*row.to), self.names.place("Friend", row.by)
             if names and not names & {by, *place.split(" in ")}:
                 continue
             text = row.text.replace("’", "'")
@@ -744,11 +690,11 @@ class Lookups:
             times = [times[0] if times else row.at, row.at]
             counts.update(matched)
             years[self.calendar.local(row.at).year] += 1
-            senders["You" if row.mine else by] += 1
+            senders["You" if row.mine else self.names.name(by)] += 1
             if page > asked["page"]:
                 continue  # only counting now
             day = self.calendar.day_of(row.at)
-            here, line = f"[{day} {day:%a}, {place}]", self._message(row, by)
+            here, line = f"[{day} {day:%a}, {self.names.name(place)}]", self._message(row, self.names.name(by))
             if on_page and (on_page == MOST_MESSAGES or size + len(here) + len(line) > MOST_RESULT - 3_000):
                 page, on_page, size, before = page + 1, 0, 0, None
             if page == asked["page"]:
@@ -767,7 +713,7 @@ class Lookups:
 
     def _message(self, row, by):
         """On one line, so that nothing someone wrote can look like a message from someone else."""
-        text = self.stand_ins.said(row.text)
+        text = self.names.plain(row.text, lambda to: f"{'#' if to.startswith('Channel') else '@'}{self.names.name(to)}")
         files = f"[{len(row.files)} file{'' if len(row.files) == 1 else 's'}]" if row.files else ""
         text = " ".join(filter(None, [text[:MESSAGE] + ("..." if len(text) > MESSAGE else ""), files]))
         return f"{self.calendar.local(row.at):%H:%M} {'You' if row.mine else by}: {text}"
@@ -840,8 +786,7 @@ class Lookups:
         if kind == "discord":
             messages, calls = Counter(), Counter()
             for counts, name in ((messages, "discord"), (calls, "calls")):
-                for label, n in total(name).items():
-                    counts[self.stand_ins.label(label)] += n
+                counts.update(total(name))
             called = sum(f.get("called", 0) for f in found)
             return "; ".join(filter(None, [
                 messages and f"{messages.total():,} Discord messages, most to {top(messages)}",
@@ -980,9 +925,7 @@ class Asker:
                 lists.append(f"{group['name']}: {', '.join(names)}")
         if lists:
             parts.append("Their lists of things to tick each day:\n" + "\n".join(lists))
-        # Real names were put back into earlier answers, so take them out again.
-        hide = StandIns(self.diary.root).hide
-        parts += [f"They asked before: {hide(q)}\nThe answer was: {hide(a)}" for q, a in earlier]
+        parts += [f"They asked before: {q}\nThe answer was: {a}" for q, a in earlier]
         return parts
 
     def answer(self, question, earlier, today, note=lambda **state: None, stopped=lambda: False):
@@ -994,9 +937,7 @@ class Asker:
         shown, steps, results = [], [], 0  # what Claude has been shown, and the same as lines for the page
         sent = tokens = 0
         for left in range(ROUNDS - 1, -1, -1):
-            material = "\n\n".join([background, *shown])
-            with self.lock:
-                material = look.private(material, question)
+            material = "\n\n".join([background, *shown, f"The question: {question}"])
             sent += len(material)
             # Another round could send all of that again.
             last = not left or results >= MOST_KEPT or sent + len(background) + MOST_KEPT > ALLOWANCE
@@ -1013,7 +954,7 @@ class Asker:
                 line, result = json.dumps(asked, ensure_ascii=False)[:1000], ""
                 try:
                     with self.lock:
-                        asked = look.real(tidy_lookup(asked, kept_back))
+                        asked = tidy_lookup(asked, kept_back)
                         steps.append(describe(asked))
                         note(state="looking", steps=list(steps))
                         result = look.run(asked)
@@ -1028,7 +969,7 @@ class Asker:
         if not text:
             raise Trouble("Claude looked, but didn't give an answer.")
         known = {day.isoformat() for day in look.seen}
-        return {"answer": look.put_back(honest_quotes(text, material), material), "found": reply.get("found") is not False,
+        return {"answer": honest_quotes(text, material), "found": reply.get("found") is not False,
                 "asks": reply.get("step") == "ask_back",
                 "days": [day for day in dict.fromkeys(map(str, reply.get("days") or [])) if day in known][:8],
                 "read": sorted(day.isoformat() for day in look.opened), "seen": len(look.seen), "steps": steps,

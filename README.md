@@ -65,7 +65,7 @@ then sleep, weather, calendar, places, spending, music, films, games and anythin
 Tap anything collected on the Day tab to add a note to it, such as what a payment was for. Notes are kept in
 `annotations.md` in the day's folder, under the line they were put on, and work without a signal. A line can
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
-note stays at the end of that list. Ask and the summaries can read notes, except those on Discord lines.
+note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord lines.
 
 **Stats** has three pages: Overview, Trends and [Achievements](#achievements). Tapping it goes back to the last one you had open.
 
@@ -168,9 +168,9 @@ Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can als
   name they were written with.
 - If you rename someone on your list of people, their chats follow.
 - Someone else who uses a contact's name on Discord is shown with their username after it.
-- For Claude a contact is still only a stand-in such as Friend-1, the same one for all their accounts. The name you
-  chose, its other names from `activities.md` and the ones on Discord are all taken out of chats.
-  `contacts.md` is never sent.
+- Ask tells Claude the name you chose. In the summaries a contact is still only a stand-in such as Friend-1, the same one
+  for all their accounts, and the name you chose, its other names from `activities.md` and the ones on Discord are all
+  taken out of chats. `contacts.md` itself is never sent.
 
 ## Reminder
 
@@ -372,14 +372,12 @@ asks to see**: any entries, any of the collected data with your notes on it, hea
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
-- your notes on Discord lines, since they can say who someone is
 - files and pictures from Discord, or whole links: only the site a link goes to
 
-People, groups, channels and servers on Discord go as stand-ins, such as Friend-1. Inside messages aboleth
-swaps the names it knows from Discord, including the first word of a longer one. It can't catch nicknames,
-misspellings or names that aren't on Discord, or tell who a chat is about from what's in it. Ordinary words
-that are also names, such as "will", are only swapped when written like the name. Anything private that
-someone typed into a chat, such as an address or a password, can be sent if Claude reads that part.
+People, groups, channels and servers on Discord go by their real names here, or by the name you chose in
+[Contacts](#contacts). Only the summaries use stand-ins. If two people have the same name, their usernames go too.
+Messages go as they were written, so anything private that someone typed into a chat, such as an address or a
+password, can be sent if Claude reads that part. Coordinates in a chat are taken out when aboleth recognises them.
 
 Each answer lists what was looked at, the days that were read, and how many tokens it took. It counts towards
 your plan's limits, along with the summaries. One question can send about 200,000 tokens at the very
@@ -588,13 +586,14 @@ hasn't been read yet. It isn't kept on the device or there offline. Days without
 - The file isn't in the diary folder, so a backup of the diary doesn't have it. To copy it safely while
   aboleth is running, use `sqlite3 chats/discord.db ".backup copy.db"`.
 
-What's sent to Claude, for summaries and Ask, has stand-ins such as Friend-1 and Server-2 instead of the names on
+What's sent to Claude for summaries has stand-ins such as Friend-1 and Server-2 instead of the names on
 Discord. They stay the same from day to day. The list of who's who is in `diary/.aboleth/discord_names.json` and is
-never sent, and the real names are put back into the answer. This only covers what comes from Discord:
-a name you wrote in an entry is sent as you wrote it, and so is one you type in a question, for working out
-what to look for. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
-Summaries of new days use a little of the messages themselves, and Ask can read all of them. [Ask's section](#ask)
-says what's taken out first, which is the same for both, and what can get through.
+never sent, and the real names are put back into the summary. This only covers what comes from Discord:
+a name you wrote in an entry is sent as you wrote it. If you write about the same conversation in your entry, Claude could guess who a stand-in is.
+Summaries of new days use a little of the messages themselves, with the names that aboleth knows from Discord swapped too,
+including the first word of a longer one. It can't catch nicknames, misspellings or names that aren't on Discord.
+Ordinary words that are also names, such as "will", are only swapped when written like the name.
+Ask can read all the messages, and gets the real names. [Its section](#ask) says what's taken out first.
 
 Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.

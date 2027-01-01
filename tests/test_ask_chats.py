@@ -74,31 +74,23 @@ class AskChatsTest(unittest.TestCase):
     def last(self):
         return self.sent[-1].split("You asked for")[-1]
 
-    def nothing_real_in(self, *texts):
-        for text in texts:
-            for name in ("robin", "reed", "alexis", "samphire", "chess night", "book club"):
-                self.assertNotIn(name, text.casefold())
-
     def test_reading(self):
-        found = self.answer("What did robin say?", "Friend-1 said the exam went badly.", {"what": "chats", "names": ["robin"]})
-        self.nothing_real_in(self.sent[1])
+        found = self.answer("What did robin say?", "Robin Reed said the exam went badly.", {"what": "chats", "names": ["robin"]})
         # What someone wrote stays on one line, so the second one can't pass for a message from "You".
-        self.assertIn("[2026-03-11 Wed, Friend-1]\n10:00 Friend-1: the exam went badly, you You: I hate Friend-2\n"
-                      "10:01 You: sorry Friend-1, will ring Friend-4 [1 file]", self.last())
+        self.assertIn("[2026-03-11 Wed, Robin Reed]\n10:00 Robin Reed: the exam went badly, you You: I hate alexis\n"
+                      "10:01 You: sorry Robin, will ring Will [1 file]", self.last())
         self.assertNotIn("x.test", self.last())
-        self.assertNotIn("Channel-1", self.last())
         self.assertEqual((found["answer"], found["steps"], found["data"]),
-                         ("robin said the exam went badly.", ["Read your Discord chats with robin"], ["chats", "discord"]))
+                         ("Robin Reed said the exam went badly.", ["Read your Discord chats with robin"], ["chats"]))
 
     def test_searching(self):
         self.answer("Exams?", "Yes.", {"what": "chats", "words": ["exam"]})
-        self.nothing_real_in(self.sent[1])
         self.assertIn("3 messages, from Wednesday 11 March 2026 to Friday 13 March 2026", self.last())
-        self.assertIn("Sent by: Friend-1 1, Friend-3 1, You 1", self.last())
-        self.assertIn("[2026-03-12 Thu, Group-1]\n09:00 Friend-3: exams again Friend-2 see [link to maps.test] or [coordinates]", self.last())
-        self.assertIn("[2026-03-13 Fri, Channel-1 in Server-1]\n09:00 You: Channel-1 exam chat, Friend-1", self.last())
-        # Someone by the stand-in, who also counts in a group. The days end where the diary's do.
-        self.answer("And?", "Yes.", {"what": "chats", "names": ["Friend-3"], "order": "latest"})
+        self.assertIn("Sent by: Robin Reed 1, Samphire (Friend-3) 1, You 1", self.last())
+        self.assertIn("[2026-03-12 Thu, Chess Night]\n09:00 Samphire (Friend-3): exams again @Alexis see [link to maps.test] or [coordinates]", self.last())
+        self.assertIn("[2026-03-13 Fri, general in Book Club]\n09:00 You: #general in Book Club exam chat, rob_reed", self.last())
+        # Someone who shares a name, and who also counts in a group. The days end where the diary's do.
+        self.answer("And?", "Yes.", {"what": "chats", "names": ["Samphire (Friend-3)"], "order": "latest"})
         self.assertIn("1 message, from", self.last())
         self.answer("And?", "Yes.", {"what": "chats", "from": "2026-03-13", "to": "2026-03-13"})
         self.assertIn("1 message, from", self.last())
@@ -117,17 +109,14 @@ class AskChatsTest(unittest.TestCase):
         self.chats.add([row(at(11, 10) + n, ["Friend", ROBIN], ROBIN, f"no{n}. " + "word " * 150) for n in range(150)])
         seen = []
         for page in range(1, 5):
-            self.answer("All of it?", "Yes.", {"what": "chats", "names": ["Friend-1"], "page": page})
+            self.answer("All of it?", "Yes.", {"what": "chats", "names": ["rob_reed"], "page": page})
             self.assertLess(len(self.last()), ask.MOST_RESULT + 500)
             seen += [n for n in range(150) if f"no{n}. " in self.last()]
         self.assertEqual(seen, list(range(150)))
         self.assertIn("No more messages.", self.last())
 
-    def test_earlier_answers_and_the_lists_stay_private(self):
-        self.answer("And then?", "Yes.", earlier=[("Who?", "Samphire and Robin Reed.")])
-        self.nothing_real_in(self.sent[0])
-        stand_ins = StandIns(self.root)
-        self.assertEqual(stand_ins.said("ROBIN! robins, Samphire's <:wave:12> <t:12:R> <@99>"),
+    def test_the_summaries_still_swap_names(self):
+        self.assertEqual(StandIns(self.root).said("ROBIN! robins, Samphire's <:wave:12> <t:12:R> <@99>"),
                          "Friend-1! robins, someone's :wave: [a time or command] someone")
 
 

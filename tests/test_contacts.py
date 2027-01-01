@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from ask import Lookups  # noqa: E402
+from ask import Lookups, tidy_lookup  # noqa: E402
 from collect import Collector  # noqa: E402
 from contacts import Contacts, parse, write  # noqa: E402
 from discord_history import id_at  # noqa: E402
@@ -154,7 +154,7 @@ class ContactsTest(unittest.TestCase):
         self.assertEqual((entry.read_bytes(), self.diary.activities_path.read_bytes()), before)
         self.assertEqual(list(self.diary.catalogue("people")), ["Robyn"])
 
-    def test_claude_gets_stand_ins(self):
+    def test_what_claude_gets(self):
         self.fill(("2026-03-11T10:00", "Friend", "2"), ("2026-03-11T12:00", "Friend", "4"))
         before = collected(self.diary, Stats(self.diary), DAY)
         self.contacts.save("", "", "Robin", {"discord": [account("2")]})
@@ -174,10 +174,13 @@ class ContactsTest(unittest.TestCase):
         self.assertEqual(sent.count("[Friend-1, 1 of 1 messages]"), 2)
         for real in ("Robin", "pixel", "fox"):
             self.assertNotIn(real, sent)
+        # Ask gets the name that was chosen, for both accounts.
         look = Lookups(self.diary, Stats(self.diary), {}, DAY, self.collector.chats, self.collector, frozenset())
-        look.sources.add("discord")
-        self.assertEqual(look.private("10:00 Friend-1: hi", "What did Rob or pixelfox say?"),
-                         "10:00 Friend-1: hi\n\nThe question: What did Friend-1 or Friend-1 say?")
+        for name in ("Robin", "pixelfox"):
+            found = look.run(tidy_lookup({"what": "chats", "names": [name]}))
+            self.assertIn("Sent by: You 2", found)
+            self.assertIn(", Robin]", found)
+        self.assertIn("2 Discord messages, most to Robin 2", look.run(tidy_lookup({"what": "totals", "sources": ["discord"], "by": "all"})))
 
     def test_linking_leaves_the_rest_as_it_was(self):
         register = Register()

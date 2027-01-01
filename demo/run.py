@@ -46,8 +46,8 @@ PATCHES = [
      "Ask is off in this demo. In a real diary, Claude looks things up in it and answers here, with links to the days it used."),
     ("ask.js", "spending, places, who you messaged and the rest", "spending, places and the rest"),
     ("ask.js", "• anything in your saved Discord chats it then asks to see, which includes what other people wrote to you. It decides, a few rounds at a time\n", ""),
-    ("ask.js", "People, groups and servers from Discord go as stand-ins, such as Friend-1. aboleth also swaps the names it knows inside messages, "
-     "but nicknames and names typed another way can get through. Links are cut down to the site, and files aren't sent. "
+    ("ask.js", "People, groups and servers from Discord go by their real names, or the name you gave them in Contacts. "
+     "In chats, links are cut down to the site, and files aren't sent. "
      "Coordinates that someone wrote in a chat are taken out when aboleth recognises them. ", ""),
     ("style.css", "#placing, #undo {", "#demo { margin: .6rem 0 0; font-size: .85rem; color: var(--soft); }\n#placing, #undo {"),
     ("settings.js", '{ name: "Claude, for Ask", state', '{ name: "Ask", state'),
