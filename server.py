@@ -231,7 +231,7 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
     stats = Stats(diary)
     status = Status(stats, collector)
     timeline = Timeline(diary.root)
-    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector)
+    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector, collector and collector.whatsapp)
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 

@@ -6,6 +6,7 @@ claude_helper.py on the server, and gives text back. What it can ask for is the 
 them only read the diary, and anything else it asks for is refused.
 """
 
+import heapq
 import json
 import math
 import re
@@ -60,7 +61,9 @@ KINDS = {
     "github": "code they wrote",
     "files": "files they added, changed and deleted",
     "discord": "who they messaged on Discord, how much, and direct calls. What was said is in chats",
+    "whatsapp": "who they messaged on WhatsApp and how much. What was said is in chats",
 }
+APPS = {"discord": "Discord", "whatsapp": "WhatsApp"}  # the ones with chats to read
 ORDERS = ("any", "earliest", "latest", "best_rated", "worst_rated")
 
 
@@ -122,8 +125,8 @@ LOOKUPS = {
     "summaries": "summaries already written of each day, week, month or year. Uses by, from, to. They're made from the "
                  "entries, so check anything that matters against the days.",
     "around": "where life was on certain days: age, home, who and what was around then. Uses dates.",
-    "chats": "what was said on Discord, message by message, by everyone in direct and group chats and only by them in "
-             "servers. Uses words, names, from, to, order, page. Names are of people, groups, channels or servers. "
+    "chats": "what was said on {apps}, message by message, by everyone in direct and group chats and only by them in "
+             "Discord's servers. Uses words, names, from, to, order, page, and sources for only one app. Names are of people, groups, channels or servers. "
              "Words find the messages with any of them, and how many there are. Without words it reads "
              "everything, so also give a name or a few days.",
     "achievements": "streaks, records and milestones, and when they were reached.",
@@ -145,7 +148,7 @@ How to look:
   several ways of saying it. If it finds nothing, try other words, other sources or the time around it.
 - A search only shows a few words of each day. Open the days that matter before relying on them.
 - Look as much as the question deserves. A simple one needs a lookup or two, and each one uses up their plan.
-- They may call someone by another name than Discord does. If a name isn't found there, look for it in what was said.
+- They may call someone by another name than their chats do. If a name isn't found there, look for it in what was said.
 - Chats are long and casual. Search them for words first, then read the days around what matters with from and to.
 - If the question could mean quite different things and looking won't settle it, set step to "ask_back" and put one
   short question to them in answer.
@@ -191,7 +194,8 @@ def kinds_without(kept_back):
 
 
 def lookups_without(kept_back):
-    return {name: about for name, about in LOOKUPS.items() if name != "chats" or "discord" not in kept_back}
+    apps = " and ".join(name for app, name in APPS.items() if app not in kept_back)
+    return {name: about.replace("{apps}", apps) for name, about in LOOKUPS.items() if name != "chats" or apps}
 
 
 def _list(items):
@@ -266,6 +270,7 @@ def tidy_lookup(asked, kept_back=()):
     return {"what": asked["what"], "words": words("words"), "names": words("names"), "name": " ".join(words("name")),
             "dates": sorted({day(text) for text in words("dates", MOST_OPENED)}), "from": first, "to": last, "kinds": kinds,
             "order": pick("order", ORDERS, "any"), "by": pick("by", ("day", "week", "month", "year", "all"), ""),
+            "apps": [app for app in APPS if app in kinds] or [app for app in APPS if app not in kept_back],
             "range": pick("range", RANGES, "all"), "most": whole("most", 8, 50), "page": whole("page", 1, 100)}
 
 
@@ -295,16 +300,23 @@ def short(day):
     return f"{day.day} {day:%B %Y}"
 
 
+def how_many(store):
+    """The messages in one. WhatsApp's says more than that."""
+    found = store.count()
+    return found[0] if isinstance(found, tuple) else found
+
+
 class Lookups:
     """Runs the lookups for one question. It only reads, and only from the day folders and what aboleth works out."""
 
-    def __init__(self, diary, stats, texts, today, chats=None, calendar=None, kept_back=()):
+    def __init__(self, diary, stats, texts, today, chats=None, calendar=None, kept_back=(), whatsapp=None):
         """`kept_back` is what's switched off in settings.py, which nothing here can then see."""
-        diary, stats = for_claude(diary, stats, {*kept_back, "whatsapp"})  # until Ask can read it without phone numbers
-        chats = None if "discord" in kept_back else chats
+        diary, stats = for_claude(diary, stats, kept_back)
+        stores = {"discord": chats, "whatsapp": whatsapp}
+        self.stores = {app: store for app, store in stores.items() if store and app not in kept_back}  # what was said
         self.most_kinds = len(kinds_without(kept_back))
         self.diary, self.stats, self.texts, self.today = diary, stats, texts, today
-        self.chats, self.calendar = chats, calendar
+        self.calendar = calendar
         self.groups = diary.groups()
         self.settle = settler(self.groups)
         self.names = Names(diary.root)
@@ -352,6 +364,8 @@ class Lookups:
             return Counter(facts.get("events", ()))
         if kind in ("reminders", "github"):
             return Counter(line for line in self._text(day, kind).split("\n") if line.strip())
+        if kind == "whatsapp":
+            return {self.names.short(name): n for name, n in facts.get(kind, {}).items()}
         if kind in ("music", "watching", "games", "places", "discord", "calls"):
             return facts.get(kind, {})
         return {}
@@ -376,7 +390,7 @@ class Lookups:
         """The result of one lookup, as text."""
         what = asked["what"]
         self.sources.update(asked["kinds"] if what in ("search", "days", "list", "totals") else ())
-        text = getattr(self, f"_look_{what}")(asked)
+        text = self.names.short(getattr(self, f"_look_{what}")(asked))
         if len(text) > MOST_RESULT:
             cut = text.rfind("\n", 0, MOST_RESULT)
             text = text[:cut if cut > 0 else MOST_RESULT] + "\n[There was more than fits. Ask for less at once, or a shorter time.]"
@@ -449,9 +463,9 @@ class Lookups:
                         hits[day][f"{kind} {term}"] = 0.6
                 if on:
                     shown = {"music": f", {total:,} plays", "spending": f", {pounds(total)} in total",
-                             "discord": f", {total:,} messages", "calls": f", {in_hours(total)} in total",
+                             "discord": f", {total:,} messages", "whatsapp": f", {total:,} messages", "calls": f", {in_hours(total)} in total",
                              "games": f", {in_hours(total)} in total", "watching": f", {in_hours(total)} in total"}
-                    where = {"discord": "Discord messages", "calls": "Discord calls"}.get(kind, kind)
+                    where = {"discord": "Discord messages", "calls": "Discord calls", "whatsapp": "WhatsApp messages"}.get(kind, kind)
                     tell(f"\"{term}\" in {where}", on, shown.get(kind, ""))
 
         ranked = self._rank(asked, days, hits, written, bool(asked["words"] or asked["names"]))
@@ -575,6 +589,9 @@ class Lookups:
         if key == "@chats":
             self.sources.add("discord")
             return f"Discord: {name}"
+        if key == "@whatsapp":
+            self.sources.add("whatsapp")
+            return f"WhatsApp: {name}"
         group = next((g["name"] for g in self.groups if g["key"] == key), key.removeprefix("@"))
         return f"{group}: {name}"
 
@@ -585,7 +602,7 @@ class Lookups:
         self.sources.add("trends")
         if asked["name"]:
             wanted = {asked["name"].casefold(), *(resolver(g["items"])([asked["name"]])[0].casefold() for g in self.groups)}
-            same = [(key, name) for key, name, _ in found["things"] if name.casefold() in wanted]
+            same = [(key, name) for key, name, _ in found["things"] if self.names.short(name).casefold() in wanted]
             if not same:
                 return "There are fewer than 15 days with that, or it isn't called that. The search can count the days."
             return "\n\n".join(self._one_trend(trends_of(self.stats, asked["range"], self.today, *tick)) for tick in same[:3])
@@ -654,9 +671,10 @@ class Lookups:
                            for day, found in rows.items())
 
     def _look_chats(self, asked):
-        if not self.chats or not self.chats.count():
-            return "No Discord chats are saved."
-        self.sources.add("chats")
+        stores = {app: store for app, store in self.stores.items() if app in asked["apps"] and how_many(store)}
+        if not stores:
+            return f"No {' or '.join(APPS[app] for app in asked['apps'])} chats are saved."
+        self.sources.update({"discord": "chats", "whatsapp": "whatsapp_chats"}[app] for app in stores)
         names, unknown = set(), []
         for name in asked["names"]:
             found = self.names.find(name, pattern(name))
@@ -664,7 +682,7 @@ class Lookups:
             if not found:
                 unknown.append(name)
         if unknown and not names:
-            raise Wrong(f"Nobody and nowhere on Discord is called {', '.join(unknown)}. Try the name as a word instead.")
+            raise Wrong(f"Nobody and nowhere in their chats is called {', '.join(unknown)}. Try the name as a word instead.")
         terms = [(term, p) for term in asked["words"] if (p := pattern(term))]
         if asked["words"] and not terms:
             raise Wrong("Those words are too short to look for.")
@@ -673,13 +691,18 @@ class Lookups:
 
         # The store looks for the longest word of each, which is quick, and the patterns then check the rest.
         words = [max(re.findall(r"[^\W_]+", term), key=len) for term, _ in terms]
-        rows = self.chats.messages(self.calendar.day_start(asked["from"]) if asked["from"] else 0,
-                                   self.calendar.day_start((asked["to"] or self.today) + timedelta(days=1)),
-                                   words=words, newest=asked["order"] == "latest")
+        start = self.calendar.day_start(asked["from"]) if asked["from"] else 0
+        end = self.calendar.day_start((asked["to"] or self.today) + timedelta(days=1))
+        newest = asked["order"] == "latest"
+
+        def read(app):
+            return ((app, row) for row in stores[app].messages(start, end, words=words, newest=newest))
+
+        rows = heapq.merge(*map(read, stores), key=lambda found: found[1].at, reverse=newest)
         n, page, on_page, size = 0, 1, 0, 0
         counts, years, senders, times = Counter(), Counter(), Counter(), []
         lines, before = [], None
-        for row in rows:
+        for app, row in rows:
             place, by = self.names.place(*row.to), self.names.place("Friend", row.by)
             if names and not names & {by, *place.split(" in ")}:
                 continue
@@ -695,7 +718,7 @@ class Lookups:
             if page > asked["page"]:
                 continue  # only counting now
             day = self.calendar.day_of(row.at)
-            here, line = f"[{day} {day:%a}, {self.names.name(place)}]", self._message(row, self.names.name(by))
+            here, line = f"[{day} {day:%a}, {self.names.name(place)} on {APPS[app]}]", self._message(row, self.names.name(by))
             if on_page and (on_page == MOST_MESSAGES or size + len(here) + len(line) > MOST_RESULT - 3_000):
                 page, on_page, size, before = page + 1, 0, 0, None
             if page == asked["page"]:
@@ -792,6 +815,9 @@ class Lookups:
             return "; ".join(filter(None, [
                 messages and f"{messages.total():,} Discord messages, most to {top(messages)}",
                 calls and f"{in_hours(called)} in direct Discord calls, most with {top(calls, in_hours)}"]))
+        if kind == "whatsapp":
+            messages = total("whatsapp")
+            return f"{messages.total():,} WhatsApp messages, most to {top(messages)}" if messages else ""
         if kind == "places":
             visited = total("places")
             far = sum(f.get("distance") or 0 for f in found)
@@ -803,7 +829,8 @@ class Lookups:
 
 
 KIND_NAMES = {"logged": "what you ticked", "health": "steps, heart rate and workouts", "watching": "films and TV",
-              "heart": "hourly heart rate", "reminders": "finished tasks", "github": "code", "discord": "Discord"}
+              "heart": "hourly heart rate", "reminders": "finished tasks", "github": "code", "discord": "Discord",
+              "whatsapp": "WhatsApp"}
 
 
 def describe(asked):
@@ -831,7 +858,7 @@ def describe(asked):
     if what == "chats":
         words = ", ".join(f"“{word}”" for word in asked["words"][:5])
         names = ", ".join(asked["names"][:3])
-        return f"{'Searched' if words else 'Read'} your Discord chats{f' with {names}' if names else ''}{f' for {words}' if words else ''}{when}"
+        return f"{'Searched' if words else 'Read'} your {f'{APPS[asked["apps"][0]]} ' if len(asked['apps']) == 1 else ''}chats{f' with {names}' if names else ''}{f' for {words}' if words else ''}{when}"
     if what == "trends":
         return f"Looked at the trends for {asked['name']}" if asked["name"] else "Looked at your trends"
     if what == "summaries":
@@ -851,11 +878,11 @@ def tidy_earlier(earlier, kept_back=()):
 
 
 class Asker:
-    def __init__(self, diary, stats, ask, lock, chats=None, calendar=None):
+    def __init__(self, diary, stats, ask, lock, chats=None, calendar=None, whatsapp=None):
         """`ask` is a Helper, and `lock` is held while the diary is being read. `chats` is what was said on Discord,
-        and `calendar` is the collector, which knows when each day began."""
+        `whatsapp` on WhatsApp, and `calendar` is the collector, which knows when each day began."""
         self.diary, self.stats, self.ask, self.lock = diary, stats, ask, lock
-        self.chats, self.calendar = chats, calendar
+        self.chats, self.calendar, self.whatsapp = chats, calendar, whatsapp
         self.settings = Settings(diary)
         self.texts = {}
         self.jobs = OrderedDict()
@@ -933,7 +960,7 @@ class Asker:
         kept_back = self.settings.kept_back()  # once, so that it's the same for the whole question
         instructions = instructions_for(kept_back)
         with self.lock:
-            look = Lookups(self.diary, self.stats, self.texts, today, self.chats, self.calendar, kept_back)
+            look = Lookups(self.diary, self.stats, self.texts, today, self.chats, self.calendar, kept_back, self.whatsapp)
             background = "\n\n".join(self._background(earlier, today))
         shown, steps, results = [], [], 0  # what Claude has been shown, and the same as lines for the page
         sent = tokens = 0

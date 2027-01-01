@@ -15,7 +15,9 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from ask import Lookups, tidy_lookup  # noqa: E402
+from chats import Chats  # noqa: E402
 from collect import TALK, Collector  # noqa: E402
+from discord_history import id_at  # noqa: E402
 from server import make_handler  # noqa: E402
 from settings import for_claude  # noqa: E402
 from standins import StandIns  # noqa: E402
@@ -156,17 +158,48 @@ class WhatsAppTest(unittest.TestCase):
     def entry(self):
         (self.root / "2026/07/15/entry.md").write_text("---\nday: 2026-07-15\n---\n\nPlain words.\n")
 
-    def test_ask_gets_none_of_it_yet(self):
-        self.save(("2026-07-15T12:31", ROBIN, None, "sesame"), names={ROBIN: "Robin"})
+    def ask(self, off=(), **asked):
+        whole = self.collector.diary
+        look = Lookups(whole, Stats(whole), {}, date(2026, 7, 20), Chats(self.file.parent), self.collector, off, self.collector.whatsapp)
+        found = look.run(tidy_lookup(asked, off))
+        self.assertNotRegex(found, r"\d{8}")  # no whole phone number, whatever was asked
+        return found
+
+    def test_ask_gets_it_with_names_and_no_numbers(self):
+        other = "447700910003@s.whatsapp.net"  # ends like Alex's
+        self.save(("2026-07-15T12:31", ROBIN, None, "sesame for @447700900003"), ("2026-07-15T12:32", ROBIN, ROBIN, "ok"),
+                  ("2026-07-15T13:00", CLUB, ALEX, "sesame?"), ("2026-07-15T13:01", other, None, "I'm with +447700900003"),
+                  names={ROBIN: "Robin", CLUB: "Book Club"})
+        self.collector.chats.ready("1")
+        self.collector.chats.add([(id_at(at("2026-07-15T12:31") + 30), "Friend", "2", "2", "sesame too", "[]")])
+        self.collector.contacts.save("", "", "Robin", {"whatsapp": [{"id": ROBIN, "name": "Robin"}], "discord": [{"id": "2", "name": "pixelfox"}]})
+        self.collector._save_discord([("discord message", "9", at("2026-07-15T12:31"), at("2026-07-15T12:31"), {"to": ["Friend", "2"]})], {},
+                                     [("Friend", "2", "pixelfox", None)])
         self.collector.run()
         self.entry()
-        whole = self.collector.diary
-        whole.annotate(date(2026, 7, 15), "whatsapp", "12:31 Robin: 1 message", "", "about the cake")
-        sent = Lookups(whole, Stats(whole), {}, date(2026, 7, 20)).run(tidy_lookup(
-            {"what": "days", "from": "2026-07-15", "to": "2026-07-15", "sources": ["all"]}))
-        self.assertIn("Plain words", sent)
-        for secret in ("Robin", "cake", "sesame", "WhatsApp", "whatsapp", "4477"):
-            self.assertNotIn(secret, sent)
+        self.collector.diary.annotate(date(2026, 7, 15), "whatsapp", "13:01 +447700910003: 1 message", "", "about the cake")
+        # Both apps in the order it was said, and one person in both.
+        found = self.ask(what="chats", names=["Robin"])
+        self.assertIn("[2026-07-15 Wed, Robin on WhatsApp]\n12:31 You: sesame for @number ending 00003\n"
+                      "[2026-07-15 Wed, Robin on Discord]\n12:31 Robin: sesame too\n"
+                      "[2026-07-15 Wed, Robin on WhatsApp]\n12:32 Robin: ok", found)
+        self.assertIn("Sent by: Robin 2, You 1", found)
+        found = self.ask(what="chats", words=["sesame"], sources=["whatsapp"], order="latest")
+        self.assertIn("2 messages, from", found)
+        self.assertIn("Page 1, latest first:\n[2026-07-15 Wed, Book Club on WhatsApp]\n13:00 number ending 00003: sesame?", found)
+        self.assertIn("13:01 You: I'm with number ending 00003", self.ask(what="chats", names=["number ending 10003"]))
+        day = {"from": "2026-07-15", "to": "2026-07-15", "sources": ["all"]}
+        self.assertIn("2 WhatsApp messages, most to ", self.ask(what="totals", **day))
+        self.assertIn('"ending 10003" in WhatsApp messages: 1 day, 1 messages', self.ask(what="search", words=["ending 10003"], **day))
+        found = self.ask(what="days", **day)
+        self.assertIn("- 13:01 number ending 10003: 1 message", found)
+        self.assertIn("about the cake", found)
+
+        # Switched off, there's nothing of it, and Discord is still there.
+        found = self.ask(["whatsapp"], what="days", **day) + self.ask(["whatsapp"], what="chats", words=["sesame"])
+        self.assertIn("sesame too", found)
+        for word in ("WhatsApp", "whatsapp", "cake", "ending", "sesame for"):
+            self.assertNotIn(word, found)
 
     def summarise(self, day=15, off=(), **options):
         """What's sent for a day, and the points on the page."""
