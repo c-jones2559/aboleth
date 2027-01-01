@@ -444,9 +444,9 @@ Dawarich works out from your location where you stopped and for how long. abolet
 times and distances, and never the coordinates. A stay that runs past the start of a new day shows
 on both days. Visits count without being confirmed in Dawarich, and ones you decline there don't.
 
-The map on the Overview tab asks Dawarich for the coordinates each time you look at it, and doesn't
-save them. It's drawn by aboleth itself, from a coastline and a list of towns kept in
-`static/world.json`, so no map company sees where you've been. That also means it has no streets.
+The maps on the Overview and Day tabs ask Dawarich for the coordinates when you look at them, and
+don't save them. They're drawn by aboleth itself, from a coastline and a list of towns kept in
+`static/world.json`, so no map company sees where you've been. That also means they have no streets.
 The coastline is from [Natural Earth](https://www.naturalearthdata.com) and the towns are from
 [GeoNames](https://www.geonames.org) (CC BY 4.0).
 
