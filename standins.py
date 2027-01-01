@@ -6,6 +6,7 @@ That list is never sent. A name that isn't on it is sent as "someone". Ask sends
 
 import json
 import re
+from collections import Counter
 
 FILE = "discord_names.json"  # WhatsApp's are in it too, with an @ in their ids
 KINDS = ("Friend", "Group", "Channel", "Server")
@@ -281,6 +282,12 @@ class Names(StandIns):
 
     def __init__(self, root):
         super().__init__(root)
+        numbers = {match[1] for key in self.ids if (match := re.fullmatch(r"Friend (\d+)@s\.whatsapp\.net", key))}
+        self.endings, left = {}, numbers  # {whole phone number: as many of its last digits as it takes to tell it from the others}
+        for length in range(4, 16):
+            same = Counter(number[-length:] for number in numbers)
+            self.endings.update({number: number[-length:] for number in left if same[number[-length:]] == 1})
+            left = left - self.endings.keys()
         found = {}
         for stand_in in dict.fromkeys(self._merged(self.names)):
             if not stand_in.startswith("Channel"):
@@ -291,7 +298,12 @@ class Names(StandIns):
             for stand_in in same if len(same) > 1 or name == "you" else ():
                 other = next((n for n in self.also.get(stand_in, ()) if n.casefold() != name), stand_in)
                 self.real[stand_in] = f"{self.names[stand_in]} ({other})"
+        self.real = {stand_in: self.short(name) for stand_in, name in self.real.items()}
         self.by_real = {name.casefold(): stand_in for stand_in, name in reversed(self.real.items())}
+
+    def short(self, text):
+        """With only the end of the phone number of anyone on WhatsApp, which is what they're called without a name."""
+        return re.sub(r"\+(\d{6,})", lambda match: f"number ending {end}" if (end := self.endings.get(match[1])) else match[0], text)
 
     def name(self, place):
         """What to call something that place() gave."""

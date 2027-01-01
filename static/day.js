@@ -237,6 +237,7 @@ function factCard(day, { name, fields, lines }) {
       card.append(facts);
     }
   }
+  if (name === "places" && lines.length) card.append(dayMap(day, lines, entry.rating) || "");
   const reader = name === "spending" ? readSpent : readLine;
   const read = lines.map(reader);
   const place = `${day}/${name}`;
@@ -583,18 +584,19 @@ async function fetchFacts(day) {
   }
 }
 
-const STATS = ["overview", "trends", "achievements"]; // the pages behind the Stats button
-const VIEWS = { log: "main", day: "day", overview: "overview", trends: "trends", achievements: "achievements", ask: "ask", settings: "settings" };
+const STATS = ["overview", "trends", "achievements", "contacts"]; // the pages behind the Stats button
+const VIEWS = { log: "main", day: "day", overview: "overview", trends: "trends", achievements: "achievements", contacts: "contacts", ask: "ask", settings: "settings" };
 let tab = "log"; // the page on show
 let statsPage = "overview"; // the one Stats goes back to
 const scrolls = {};
-const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsPlace() }[name] || (() => entry?.day))();
+const scrollKey = (name) => ({ overview: () => rangeKey(), trends: () => trendsPlace(), contacts: () => contactOn }[name] || (() => entry?.day))();
 
 function showTab(name) {
   const before = tab;
   if (name === "stats") name = STATS.includes(before) ? before : statsPage;
   if (name === before) {
     if (name === "trends" && trendThing) return closeThing();
+    if (name === "contacts" && contactOn) return closePerson();
     if (name === "trends" && trendTopic && !window.scrollY) return openTopic("");
     return window.scrollTo({ top: 0 });
   }
@@ -610,7 +612,7 @@ function showTab(name) {
     if (here.includes(button.dataset.tab || button.dataset.page)) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  const enter = { overview: enterOverview, trends: enterTrends, achievements: enterAchievements, ask: enterAsk, settings: enterSettings }[name];
+  const enter = { overview: enterOverview, trends: enterTrends, achievements: enterAchievements, contacts: enterContacts, ask: enterAsk, settings: enterSettings }[name];
   if (enter) enter();
   else {
     renderHead();

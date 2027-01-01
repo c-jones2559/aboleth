@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 from achievements import achievements
 from ask import Asker, Helper
 from collect import Collector, NotReady
-from contacts import Contacts, people_in
+from contacts import Contacts, about, people_in
 from reminder import Reminder
 from settings import Settings
 from stats import Stats
@@ -231,7 +231,7 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
     stats = Stats(diary)
     status = Status(stats, collector)
     timeline = Timeline(diary.root)
-    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector)
+    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector, collector and collector.whatsapp)
     login_lock = threading.Lock()
     token = hashlib.scrypt(password.encode(), salt=b"aboleth-cookie", n=2**14, r=8, p=1).hex()
 
@@ -423,6 +423,15 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                     return self.reply(200, {"problem": str(error)})
             if path == "/api/reminder/test" and reminder:  # outside the lock, because ntfy can be slow
                 return self.reply(200, {"problem": reminder.test()})
+            if path == "/api/contact":  # a name isn't put in the address either
+                name, today = str(data["name"]), date.fromisoformat(diary.now(local_time(data.get("tz")))["day"])
+                known = {}
+                if collector:  # before the lock, as above
+                    contact = next((c for c in Contacts(diary).read() if c["name"] == name), {"accounts": {}})
+                    known = {(kind, a["id"]): collector.about_account(kind, a["id"]) for kind, listed in contact["accounts"].items() for a in listed}
+                with lock:
+                    found = about(diary, stats, name, today, lambda *account: known.get(account))
+                return self.reply(200, found) if found else self.reply(404, {"error": "There's nobody by that name."})
             if path == "/api/contacts":
                 accounts = collector.accounts() if collector else {}
                 with lock:

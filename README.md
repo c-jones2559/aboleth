@@ -67,7 +67,7 @@ Tap anything collected on the Day tab to add a note to it, such as what a paymen
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
 note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord or WhatsApp lines.
 
-**Stats** has three pages: Overview, Trends and [Achievements](#achievements). Tapping it goes back to the last one you had open.
+**Stats** has four pages: Overview, Trends, [Achievements](#achievements) and [Contacts](#contacts). Tapping it goes back to the last one you had open.
 
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
 hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
@@ -153,8 +153,13 @@ runs outside the container too. Everything but the reminder starts switched on. 
 
 ## Contacts
 
+**Contacts**, under Stats, lists everyone you've ever ticked from A to Z. Slide along the letters at the side to
+jump, or search by any name they go by. Tap someone for a page about them: how often you've ticked them, the last days
+together, how you rated those days, who else was there, and their messages on Discord and WhatsApp once those are linked.
+Messages are only counted in your own chat with them, not in groups.
+
 A contact links one of your people to their Discord and WhatsApp accounts, so that chats show the name you know
-them by. Someone who isn't on your list of people can have a nickname instead. Make one in Settings, or open a chat on the
+them by. Someone who isn't on your list of people can have a nickname instead. Start from their page, or open a chat on the
 Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
 
     ## Robin
@@ -369,14 +374,15 @@ minutes, and you can close the page and come back.
 **What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
 your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
 asks to see**: any entries, any of the collected data with your notes on it, health and spending included, and any of your saved
-[Discord](#discord) chats, with what other people wrote in them. What's never sent:
+[Discord](#discord) and [WhatsApp](#whatsapp) chats, with what other people wrote in them. What's never sent:
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
-- files and pictures from Discord, or whole links: only the site a link goes to
+- files and pictures from chats, or whole links: only the site a link goes to
 
-People, groups, channels and servers on Discord go by their real names here, or by the name you chose in
-[Contacts](#contacts). Only the summaries use stand-ins. If two people have the same name, their usernames go too.
+People, groups, channels and servers in chats go by their real names here, or by the name you chose in
+[Contacts](#contacts). Only the summaries use stand-ins. If two people have the same name, their usernames go too,
+or on WhatsApp the last digits of their number.
 Messages go as they were written, so anything private that someone typed into a chat, such as an address or a
 password, can be sent if Claude reads that part. Coordinates in a chat are taken out when aboleth recognises them.
 
@@ -439,9 +445,9 @@ Dawarich works out from your location where you stopped and for how long. abolet
 times and distances, and never the coordinates. A stay that runs past the start of a new day shows
 on both days. Visits count without being confirmed in Dawarich, and ones you decline there don't.
 
-The map on the Overview tab asks Dawarich for the coordinates each time you look at it, and doesn't
-save them. It's drawn by aboleth itself, from a coastline and a list of towns kept in
-`static/world.json`, so no map company sees where you've been. That also means it has no streets.
+The maps on the Overview and Day tabs ask Dawarich for the coordinates when you look at them, and
+don't save them. They're drawn by aboleth itself, from a coastline and a list of towns kept in
+`static/world.json`, so no map company sees where you've been. That also means they have no streets.
 The coastline is from [Natural Earth](https://www.naturalearthdata.com) and the towns are from
 [GeoNames](https://www.geonames.org) (CC BY 4.0).
 
@@ -630,7 +636,8 @@ Tap a chat on the Day tab to read what was said that day. Days without a message
 - **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
   groups go as stand-ins from the same list, so a contact is the same Friend-1 in both. Their phone numbers and your notes on chats
   aren't sent, but a number that someone typed in a message can be. Linking your phone doesn't get old summaries written again.
-- **Ask** doesn't get anything from WhatsApp yet.
+- **Ask** can read all of it, with real names, like Discord. Someone without a name goes by the last digits of their number,
+  and so does the number of anyone aboleth knows from WhatsApp, if it's written with its country code.
 - A switch under **What Claude sees** on the Settings page turns this off. If you had Discord off there, WhatsApp starts off too.
 - Of a disappearing message it only keeps that there was one, not what it said.
 - A message stays in the file if it's deleted on WhatsApp later. If it's edited, the newer words replace the old ones.
