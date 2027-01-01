@@ -7,12 +7,13 @@ const FOR_CLAUDE = [
   ["health", "Health", "Sleep, steps, heart rate and workouts"],
   ["discord", "Discord", "Who you messaged, calls and what was said"],
   ["whatsapp", "WhatsApp", "Who you messaged and what was said"],
+  ["instagram", "Instagram", "Who you messaged and what was said"],
   ["notes", "Notes on collected things", "What you added to a payment, a song and so on"],
 ];
 const SECTION_NAMES = {
   status: "Where life was", summary: "Claude's summary", sleep: "Sleep", weather: "Weather", health: "Steps and workouts",
   heart: "Heart rate", calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending",
-  watching: "Films and TV", music: "Music", games: "Games", github: "GitHub", files: "Nextcloud files", whatsapp: "WhatsApp", discord: "Discord",
+  watching: "Films and TV", music: "Music", games: "Games", github: "GitHub", files: "Nextcloud files", whatsapp: "WhatsApp", instagram: "Instagram", discord: "Discord",
 };
 const OLD_A_NIGHT = [0, 25, 50, 100, 150, 200, 300, 400, 500];
 const BACKUP_LATE = 36 * 3600; // seconds
@@ -299,7 +300,7 @@ function housekeepingCard({ backup }) {
   const download = make("a", "main-button", "Download your diary");
   download.href = "/api/download";
   download.setAttribute("download", "");
-  card.append(download, make("p", "hint", "A zip of everything in the diary folder as plain files: your entries, collected data and summaries. Saved Discord and WhatsApp chats aren't in it."));
+  card.append(download, make("p", "hint", "A zip of everything in the diary folder as plain files: your entries, collected data and summaries. Saved Discord, WhatsApp and Instagram chats aren't in it."));
   return card;
 }
 

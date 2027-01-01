@@ -57,6 +57,11 @@ _PLAIN = re.compile(r"[^\W\d_][\w '&+./!?<>()-]*")
 _WORDS = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
 
 
+def listed(names):
+    """Some names in a sentence, such as "a, b and c"."""
+    return ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1] if names else ""
+
+
 def dump_scalar(value):
     value = " ".join(str(value).split())
     if _PLAIN.fullmatch(value) and value.lower() not in _WORDS:

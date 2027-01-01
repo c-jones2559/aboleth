@@ -65,7 +65,7 @@ then sleep, weather, calendar, places, spending, music, films, games and anythin
 Tap anything collected on the Day tab to add a note to it, such as what a payment was for. Notes are kept in
 `annotations.md` in the day's folder, under the line they were put on, and work without a signal. A line can
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
-note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord or WhatsApp lines.
+note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord, WhatsApp or Instagram lines.
 
 **Stats** has four pages: Overview, Trends, [Achievements](#achievements) and [Contacts](#contacts). Tapping it goes back to the last one you had open.
 
@@ -77,7 +77,7 @@ the files each time, so days you fill in later count. "Out of" counts start from
 leave out today until you've written something.
 
 **Trends** looks for what goes with better and worse days, what turns up together, and what changes with
-the weather. It has a page for each kind of data: what you do, weather, sleep, health, Discord, WhatsApp, music,
+the weather. It has a page for each kind of data: what you do, weather, sleep, health, Discord, WhatsApp, Instagram, music,
 films and TV, Steam, places, spending, plans, code and files, and the time of week or year. Each one asks a
 question, such as "Are days better when you talk to people?", and says when there's no clear answer or not
 enough days yet. A day without a file only counts as a day with none of it if that source has a file
@@ -141,33 +141,33 @@ runs outside the container too. Everything but the reminder starts switched on. 
 - **Connections** shows what's working, what isn't and when each last updated.
 - **Link accounts** links your WhatsApp and takes a new Discord token, since those are the two that stop working now and then.
   It asks for your password again, and isn't there if `ABOLETH_PASSWORD` is empty. Every other key is only in `.env`.
-- **What Claude sees** has switches for spending, health, Discord, WhatsApp and your notes on collected things. They cover Ask
+- **What Claude sees** has switches for spending, health, Discord, WhatsApp, Instagram and your notes on collected things. They cover Ask
   and the summaries. A question or a night's run that's under way stops when you switch something off, and earlier answers that could have used it
   aren't sent along any more. What you wrote and ticked always goes, and so do summaries that were written
   before, which can still mention it. If the settings file can't be read, all five count as off and no summaries are written.
 - **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
   in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
   experimental, so if it stops working the page shows tokens.
-- **Contacts** says which Discord or WhatsApp account is who. See [below](#contacts). It's there once there's someone to link.
+- **Contacts** says which Discord, WhatsApp or Instagram account is who. See [below](#contacts). It's there once there's someone to link.
 - **Reminder** sends a notification through [ntfy](https://ntfy.sh) at a time you pick, if the day has nothing in it yet.
   See [below](#reminder).
 - **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
 - **Housekeeping** shows the last backup and has a button to download the diary as a zip, without
-  `.aboleth` or the saved Discord and WhatsApp chats. The backup is your own script. To have its time show up, end it with
+  `.aboleth` or the saved Discord, WhatsApp and Instagram chats. The backup is your own script. To have its time show up, end it with
   `touch ~/aboleth/diary/.aboleth/last-backup` when it has worked.
 
 ## Contacts
 
 **Contacts**, under Stats, lists everyone you've ever ticked from A to Z. Slide along the letters at the side to
 jump, or search by any name they go by. Tap someone for a page about them: how often you've ticked them, the last days
-together, how you rated those days, who else was there, and their messages on Discord and WhatsApp once those are linked.
+together, how you rated those days, who else was there, and their messages on Discord, WhatsApp and Instagram once those are linked.
 Messages are only counted in your own chat with them, not in groups.
 
 "Accounts to link" lists everyone you message and haven't linked, the ones you write to most first, with a switch between
-Discord and WhatsApp. WhatsApp chats you never replied to come last. Tap one to read your latest messages with them,
+Discord, WhatsApp and Instagram. WhatsApp and Instagram chats you never replied to come last. Tap one to read your latest messages with them,
 if you don't know who it is from the name. The same is on the page of anyone who's linked.
 
-A contact links one of your people to their Discord and WhatsApp accounts, so that chats show the name you know
+A contact links one of your people to their Discord, WhatsApp and Instagram accounts, so that chats show the name you know
 them by. Someone who isn't on your list of people can have a nickname instead. Start from their page, or open a chat on the
 Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
 
@@ -175,6 +175,7 @@ Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can als
     - person: Robin
     - discord: 1234567890 (pixelfox)
     - whatsapp: 447700900002@s.whatsapp.net (Robin B)
+    - instagram: 1234567890@instagram (robin)
 
 - Linking or messaging someone never ticks them on a day. That stays for people you tick yourself.
 - Nobody is linked for you, however alike the names are.
@@ -321,7 +322,7 @@ are written from their days, and years from their months.
 It runs on the server itself, not in the container, because it uses the Claude Code that's signed in
 there, and it counts towards that plan's limits. **What's in a day's folder is sent to Anthropic**: what
 you wrote, and what was collected, spending and health included. The people, groups, channels and servers
-in what comes from [Discord](#discord) and [WhatsApp](#whatsapp) go as stand-ins, and a little of what was said there is sent too. On your own plan, whether it can be
+in what comes from [Discord](#discord), [WhatsApp](#whatsapp) and [Instagram](#instagram) go as stand-ins, and a little of what was said there is sent too. On your own plan, whether it can be
 used to train Claude depends on [your privacy settings](https://claude.ai/settings/data-privacy-controls), so check those first.
 Claude gets no tools, so nothing written in the diary can make it do anything but write.
 
@@ -350,7 +351,7 @@ night and carries on from there. Each run ends by printing how much it used.
 - If you change a summary by hand, it's left alone from then on. Delete one to have it written again.
 - If Claude declines to summarise a day, the page says so and it isn't asked again.
 - Quotation marks are taken off anything that isn't word for word what you wrote.
-- A day's summary has a short line on who you talked to on Discord and what about, if there's something to say, and the same for WhatsApp.
+- A day's summary has a short line on who you talked to on Discord and what about, if there's something to say, and the same for WhatsApp and Instagram.
   That uses at most 6,000 letters of the five chats you wrote most in, or 3,000 from each if there are both, once that day's messages are all in. If that comes later, or older
   messages are imported, the summary is written again. For days over a week old, that's only if you wrote to a person or a group, and after every old
   day has a summary. `--no-chats` turns it off.
@@ -384,7 +385,7 @@ minutes, and you can close the page and come back.
 **What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
 your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
 asks to see**: any entries, any of the collected data with your notes on it, health and spending included, and any of your saved
-[Discord](#discord) and [WhatsApp](#whatsapp) chats, with what other people wrote in them. What's never sent:
+[Discord](#discord), [WhatsApp](#whatsapp) and [Instagram](#instagram) chats, with what other people wrote in them. What's never sent:
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
@@ -432,6 +433,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `discord.md` (who you wrote to, how much, direct calls) | Discord, once or twice a day | `.env` |
 | `whatsapp.md` (who you wrote to, how much) | WhatsApp, as a linked device | [`docker compose run`](#whatsapp), then `.env` |
+| `instagram.md` (who you wrote to, how much) | an [export from Instagram](#instagram) | a command, each time you have a new export |
 | `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
@@ -698,6 +700,28 @@ An iPhone backup can still be added later without getting the same messages twic
 - A message stays in the file if it's deleted on WhatsApp later. If it's edited, the newer words replace the old ones.
 - Photos, voice messages and files aren't downloaded. They show as `[photo]`, with the caption if there is one.
 - Left out: calls, reactions, votes in polls, statuses and channels.
+
+### Instagram
+
+This comes from a file that Instagram makes for you, so aboleth never signs in to it. It's a copy of one moment: for newer messages, make another.
+
+1. In Instagram, open your profile, the menu, then Accounts Centre > Your information and permissions > Export your information. Choose
+   only **Messages**, **All time** and **JSON**. It can take a while, and you get an email when it's ready.
+2. Put the zip in `import` on the server, then run this in aboleth's folder. It says what would be added, and the same without `--look` adds it:
+
+       python3 instagram.py import --look
+
+Only what isn't there yet is added, so running it again adds nothing, and a newer export adds only what's new. It reads the messages in the
+zip and nothing else in it. They go in `chats/instagram.db`, apart from the diary, and only the user aboleth runs as can open it.
+`--names` shows which chats they are, and `--me` takes your own name, for when it can't be told from the export.
+
+- The diary, the Day tab, Contacts, Ask and the summaries use it as they do [WhatsApp](#whatsapp), with its own switch under **What Claude sees**. That
+  starts off if you had WhatsApp off there.
+- An export has no account names or ids, only the name that someone shows. So in Contacts you link a chat to a person, and someone in a group
+  can't be linked. If two chats have the same name, the end of each chat's number is put after it. The same goes for everyone whose account is gone.
+- A post that was sent shows as `[reel from some_page: what's under it]` with its link. The summaries leave out one that was sent without a word.
+- Photos, videos and voice messages aren't kept, and show as `[photo]` and so on.
+- Left out: calls, reactions, and notices such as someone joining a group.
 
 ### Sending things from an iPhone
 

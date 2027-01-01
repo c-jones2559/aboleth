@@ -7,14 +7,15 @@
 const TITLES = {
   calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending",
   watching: "Films and TV", music: "Music",
-  games: "Games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", heart: "Heart rate", health: "Workouts",
+  games: "Games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", instagram: "Instagram", heart: "Heart rate", health: "Workouts",
 };
 const SOURCES = {
   sleep: "sleep", health: "steps and workouts", heart: "heart rate", calendar: "calendar", reminders: "reminders",
-  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", weather: "weather",
+  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", instagram: "Instagram", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
 const SHORT_LIST = 6;
+const CHAT_APPS = ["discord", "whatsapp", "instagram"]; // whose lines open to show what was said
 
 const count = (n, one, many = `${one}s`) => `${Number(n).toLocaleString("en-GB")} ${Number(n) === 1 ? one : many}`;
 const upperFirst = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -82,7 +83,7 @@ function glance(files) {
 function total(name, fields) {
   if (name === "music" && fields.plays) return count(fields.plays, "play");
   if (name === "github" && fields.commits) return count(fields.commits, "commit");
-  if (name === "discord" || name === "whatsapp") {
+  if (CHAT_APPS.includes(name)) {
     return [Number(fields.messages) && count(fields.messages, "message"), fields.in_calls && `${fields.in_calls} in calls`].filter(Boolean).join(", ");
   }
   if (name === "files" && fields.files) return count(fields.files, "file");
@@ -118,7 +119,7 @@ function mostPlayed(lines) {
     .map(([text, { n, line }]) => ({ text, line, detail: n > 1 ? `${n} times` : "" }));
 }
 
-// A chat on Discord or WhatsApp, which opens to show what was said that day. That's asked for each time the page is
+// A chat, which opens to show what was said that day. That's asked for each time the page is
 // opened and only kept in memory, never on the device.
 const talks = new Map(); // "day/source/name" -> what the server sent
 const drawTalk = new Map(); // "day/source/name" -> what draws it on the page as it is now
@@ -261,7 +262,7 @@ function factCard(day, { name, fields, lines }) {
   rows.push(...strayNotes(name, lines).map(({ item }) => ({ ...reader(item), detail: "Not in the list any more" })));
   const timed = rows.some((row) => row.time);
   const list = make("ul", "lines");
-  for (const row of rows) list.append(["discord", "whatsapp"].includes(name) ? chatRow(day, name, row) : lineRow(row, timed, name));
+  for (const row of rows) list.append(CHAT_APPS.includes(name) ? chatRow(day, name, row) : lineRow(row, timed, name));
   if (rows.length) card.append(list);
   if (name === "places" && fields.travel) card.append(make("p", "hint", upperFirst(fields.travel)));
   if (long) {

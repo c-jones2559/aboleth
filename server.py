@@ -279,7 +279,8 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
     stats = Stats(diary)
     status = Status(stats, collector)
     timeline = Timeline(diary.root)
-    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector, collector and collector.whatsapp)
+    asker = Asker(diary, stats, claude, lock, collector and collector.chats, collector, collector and collector.whatsapp,
+                  collector and collector.instagram)
     login_lock = threading.Lock()
 
     def right(typed):
@@ -472,8 +473,9 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                 try:
                     if not collector:
                         raise NotReady("Discord isn't connected")
-                    read = collector.whatsapp_talk if data.get("source") == "whatsapp" else collector.conversation
-                    return self.reply(200, read(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
+                    asked = parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)
+                    app = data.get("source")
+                    return self.reply(200, collector.saved_talk(app, *asked) if app in collector.saved else collector.conversation(*asked))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
             if path == "/api/messages" and collector:

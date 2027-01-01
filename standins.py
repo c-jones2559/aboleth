@@ -1,4 +1,4 @@
-"""Stands in for the people and groups on Discord and WhatsApp, and the servers, when a summary is written by Claude.
+"""Stands in for the people and groups on Discord, WhatsApp and Instagram, and the servers, when a summary is written by Claude.
 
 The collector gives each a name such as Friend-3, and keeps who's who in the diary's .aboleth folder.
 That list is never sent. A name that isn't on it is sent as "someone". Ask sends the real names, with Names.
@@ -8,7 +8,7 @@ import json
 import re
 from collections import Counter
 
-FILE = "discord_names.json"  # WhatsApp's are in it too, with an @ in their ids
+FILE = "discord_names.json"  # WhatsApp's and Instagram's are in it too, with an @ in their ids
 KINDS = ("Friend", "Group", "Channel", "Server")
 STAND_IN = re.compile(rf"\b(?:{'|'.join(KINDS)})-\d+\b")
 UNKNOWN = "someone"
@@ -51,7 +51,7 @@ def empty():
 class Register:
     """The collector's side: gives out stand-ins, always the same one for the same thing.
 
-    `known` is {"ids": {kind and the id on Discord or WhatsApp: stand-in}, "names": {stand-in: real name},
+    `known` is {"ids": {kind and the id on Discord, WhatsApp or Instagram: stand-in}, "names": {stand-in: real name},
     "servers": {channel's stand-in: its server's}, "also": {stand-in: [other names it goes by]}}.
     """
 
@@ -89,7 +89,7 @@ class Register:
         return f"{kind} {number}" in self.known["ids"]
 
     def name(self, kind, number):
-        """What to call it in discord.md or whatsapp.md."""
+        """What to call it in discord.md, whatsapp.md or instagram.md."""
         stand_in = self.known["ids"].get(f"{kind} {number}")
         return label(self.known, stand_in) if stand_in else UNKNOWN
 
@@ -123,9 +123,9 @@ def link(known, contacts):
     return found
 
 
-def on_whatsapp(number):
-    """Whether an id is from WhatsApp, and not from Discord."""
-    return "@" in number
+def app_of(number):
+    """Which app an id is from."""
+    return "instagram" if number.endswith("instagram") else "whatsapp" if "@" in number else "discord"
 
 
 def label(known, stand_in):
@@ -144,9 +144,11 @@ class StandIns:
         self.names, self.ids, self.servers = known["names"], known["ids"], known["servers"]
         self.also = known.get("also", {})  # stand-in: the other names it goes by
         self.same = known.get("same", {})  # stand-in: the one that's used for all of that person's accounts
-        # {name in whatsapp.md: stand-in}, and the same for discord.md. The first of a name wins, and the same name on the other app is someone else.
-        there = {s for key, s in self.ids.items() if on_whatsapp(key)}, {s for key, s in self.ids.items() if not on_whatsapp(key)}
-        self.on_whatsapp, self.labels = ({label(known, s): self._whole(s) for s in reversed(self.names) if s in found} for found in there)
+        # {app: {name in its file: stand-in}}. The first of a name wins, and the same name on another app is someone else.
+        there = {}
+        for key, s in self.ids.items():
+            there.setdefault(app_of(key), set()).add(s)
+        self.labels = {app: {label(known, s): self._whole(s) for s in reversed(self.names) if s in found} for app, found in there.items()}
         self.me = None  # their own id, which has no stand-in
         self._said = None  # what to take out of messages, worked out when it's first needed
 
@@ -175,10 +177,10 @@ class StandIns:
         return list(dict.fromkeys(self.same.get(s, s) for s in found))
 
     def label(self, name, app="discord"):
-        return (self.on_whatsapp if app == "whatsapp" else self.labels).get(name, UNKNOWN)
+        return self.labels.get(app, {}).get(name, UNKNOWN)
 
     def lines(self, lines, app="discord"):
-        """The lines of a discord.md or whatsapp.md. Any that aren't in the shape aboleth writes are left out."""
+        """The lines of a discord.md, whatsapp.md or instagram.md. Any that aren't in the shape aboleth writes are left out."""
         found = []
         for line in lines:
             if match := _CHAT.fullmatch(line):

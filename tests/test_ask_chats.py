@@ -102,7 +102,7 @@ class AskChatsTest(unittest.TestCase):
             self.assertIn(said, self.last())
         self.chats = Chats(self.root / "nowhere")
         self.answer("Hm?", "No.", {"what": "chats", "words": ["exam"]})
-        self.assertIn("No Discord or WhatsApp chats are saved.", self.last())
+        self.assertIn("No Discord or WhatsApp or Instagram chats are saved.", self.last())
 
     def test_pages_hold_everything_once(self):
         self.chats.path = self.root / "more.db"

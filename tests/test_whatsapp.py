@@ -92,15 +92,15 @@ class WhatsAppTest(unittest.TestCase):
         self.save(("2026-07-15T12:31", CLUB, None, "hello"), ("2026-07-15T12:32", CLUB, ROBIN, "hi"), ("2026-07-15T12:33", CLUB, "99@lid", "hey"),
                   ("2026-07-15T12:34", ROBIN, ROBIN, "elsewhere"), ("2026-07-16T12:00", CLUB, ROBIN, "another day"),
                   names={CLUB: "Book Club", ROBIN: "Robin"})
-        found = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club")
+        found = self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Book Club")
         self.assertEqual([(m["at"], m["who"], m["mine"], m["text"]) for m in found["messages"]],
                          [("12:31", "", True, "hello"), ("12:32", "Robin", False, "hi"), ("12:33", "Someone", False, "hey")])
         self.assertIsNone(found["more"])
         with self.assertRaises(ValueError):
-            self.collector.whatsapp_talk(date(2026, 7, 15), "Robin")  # nothing was written to them
+            self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Robin")  # nothing was written to them
         self.save(*[("2026-07-15T13:00", CLUB, None, f"{n}") for n in range(TALK)])
-        found = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club")
-        rest = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club", found["more"])
+        found = self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Book Club")
+        rest = self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Book Club", found["more"])
         self.assertEqual((len(found["messages"]), [m["text"] for m in rest["messages"]], rest["more"]), (TALK, ["197", "198", "199"], None))
 
     def test_names_from_contacts(self):
@@ -111,15 +111,15 @@ class WhatsAppTest(unittest.TestCase):
         before = (self.root / "2026/07/15/whatsapp.md").stat().st_mtime_ns
         self.assertEqual([(a["id"], a["name"], a["also"], a["messages"]) for a in self.collector.accounts()["whatsapp"]],
                          [(ROBIN, "pixelfox", ["+447700900002"], 1), (other, "Robin", ["+447700900004"], 1)])
-        found = self.collector.whatsapp_talk(date(2026, 7, 15), "pixelfox")
+        found = self.collector.saved_talk("whatsapp", date(2026, 7, 15), "pixelfox")
         self.assertEqual(found["account"], {"kind": "whatsapp", "id": ROBIN, "linked": False})
         self.collector.contacts.save("", "Robin", "", {"whatsapp": [{"id": ROBIN, "name": "pixelfox"}]})
-        self.assertEqual(len(self.collector.whatsapp_talk(date(2026, 7, 15), "pixelfox")["messages"]), 1)  # the page has the old name still
+        self.assertEqual(len(self.collector.saved_talk("whatsapp", date(2026, 7, 15), "pixelfox")["messages"]), 1)  # the page has the old name still
         self.collector.rename_chats()
         self.assertIn("- 12:31 Robin: 1 message\n- 13:00 Robin (+447700900004): 1 message", self.page(15))
         self.assertLess((self.root / "2026/07/15/whatsapp.md").stat().st_mtime_ns - before, 10**7)  # so no summary is written again
-        self.assertTrue(self.collector.whatsapp_talk(date(2026, 7, 15), "Robin")["account"]["linked"])
-        club = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club")
+        self.assertTrue(self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Robin")["account"]["linked"])
+        club = self.collector.saved_talk("whatsapp", date(2026, 7, 15), "Book Club")
         self.assertEqual((club["messages"][0]["who"], club["account"]), ("Robin", None))
 
     def test_someones_own_page(self):

@@ -99,7 +99,7 @@ class ImportTest(unittest.TestCase):
         add(self.saved, *read(self.phone))
         collector.run()
         self.assertIn("- 12:00 Robin: 1 message", page.read_text())
-        self.assertEqual(len(collector.whatsapp_talk(date(2021, 5, 4), "Robin")["messages"]), 2)
+        self.assertEqual(len(collector.saved_talk("whatsapp", date(2021, 5, 4), "Robin")["messages"]), 2)
 
     def test_from_a_whole_backup_and_what_it_says(self):
         self.usual()

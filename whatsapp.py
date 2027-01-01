@@ -13,9 +13,9 @@ from collections import namedtuple
 from contextlib import closing
 from pathlib import Path
 
-FILE = "whatsapp.db"
 PATIENCE = 30  # seconds to wait while something else is writing
 PERSON, GROUP = "@s.whatsapp.net", "@g.us"  # how the ids end
+INSTAGRAM_GROUP = "@group.instagram"  # and that of a group on Instagram, whose chats are read by the same code
 UNKNOWN = "Someone"
 SILENT = 3600  # seconds without a sign of life from the linked device until the page mentions it
 
@@ -45,8 +45,10 @@ class Door:
 
 
 class WhatsApp:
+    FILE = "whatsapp.db"
+
     def __init__(self, folder=None):
-        self.path = Path(folder or os.environ.get("ABOLETH_CHATS") or Path(__file__).parent / "chats") / FILE
+        self.path = Path(folder or os.environ.get("ABOLETH_CHATS") or Path(__file__).parent / "chats") / self.FILE
 
     def _rows(self, sql, values=()):
         if not self.path.is_file():
@@ -111,7 +113,7 @@ class WhatsApp:
         """[{id, name, also, messages, wrote}] for everyone with a name or a chat: how much was sent to them, and whether there's a chat."""
         names, sent = self.names(), dict(self._rows("SELECT chat, sum(mine) FROM messages GROUP BY chat"))
         return [{"id": who, "name": person(names, who), "also": [person({}, who)] if who in names and who.endswith(PERSON) else [],
-                 "messages": sent.get(who) or 0, "wrote": who in sent} for who in names.keys() | sent.keys() if not who.endswith(GROUP)]
+                 "messages": sent.get(who) or 0, "wrote": who in sent} for who in names.keys() | sent.keys() if kind(who) == "Friend" and not who.endswith("@member.instagram")]
 
     def between(self, chat):
         """(how many messages from them, how many from others, the first time, the last) in one chat, or None if there are none."""
@@ -162,7 +164,7 @@ class WhatsApp:
 
 
 def kind(who):
-    return "Group" if who.endswith(GROUP) else "Friend"
+    return "Group" if who.endswith((GROUP, INSTAGRAM_GROUP)) else "Friend"
 
 
 def person(names, who):
@@ -171,8 +173,8 @@ def person(names, who):
 
 
 def title(names, chat):
-    """What a chat is called in whatsapp.md."""
-    return names.get(chat) or ("Group chat" if chat.endswith(GROUP) else person(names, chat))
+    """What a chat is called in whatsapp.md or instagram.md."""
+    return names.get(chat) or ("Group chat" if kind(chat) == "Group" else person(names, chat))
 
 
 def mentions(names, text):

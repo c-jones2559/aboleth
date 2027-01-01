@@ -45,7 +45,7 @@ PATCHES = [
     ("ask.js", "Ask is off. The part that talks to Claude isn't running on the server, and the README says how to start it.",
      "Ask is off in this demo. In a real diary, Claude looks things up in it and answers here, with links to the days it used."),
     ("ask.js", "spending, places, who you messaged and the rest", "spending, places and the rest"),
-    ("ask.js", "• anything in your saved Discord and WhatsApp chats it then asks to see, which includes what other people wrote to you. It decides, a few rounds at a time\n", ""),
+    ("ask.js", "• anything in your saved Discord, WhatsApp and Instagram chats it then asks to see, which includes what other people wrote to you. It decides, a few rounds at a time\n", ""),
     ("ask.js", "People, groups and servers in chats go by their real names, or the name you gave them in Contacts. "
      "Someone on WhatsApp without a name goes by the last digits of their number. "
      "In chats, links are cut down to the site, and files aren't sent. "
@@ -54,8 +54,9 @@ PATCHES = [
     ("settings.js", '{ name: "Claude, for Ask", state', '{ name: "Ask", state'),
     ("settings.js", '  ["discord", "Discord", "Who you messaged, calls and what was said"],\n', ""),
     ("settings.js", '  ["whatsapp", "WhatsApp", "Who you messaged and what was said"],\n', ""),
-    ("settings.js", ', whatsapp: "WhatsApp", discord: "Discord",\n', ",\n"),
-    ("settings.js", " Saved Discord and WhatsApp chats aren't in it.", ""),
+    ("settings.js", '  ["instagram", "Instagram", "Who you messaged and what was said"],\n', ""),
+    ("settings.js", ', whatsapp: "WhatsApp", instagram: "Instagram", discord: "Discord",\n', ",\n"),
+    ("settings.js", " Saved Discord, WhatsApp and Instagram chats aren't in it.", ""),
 ]
 
 

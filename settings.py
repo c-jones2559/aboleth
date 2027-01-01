@@ -18,11 +18,12 @@ SEEN = {
     "health": ("sleep", "health", "heart"),
     "discord": ("discord",),
     "whatsapp": ("whatsapp",),
+    "instagram": ("instagram",),
     "notes": ("annotations",),
 }
 # The parts of the Day tab that can be put away. Files added by hand always show.
 SECTIONS = ("status", "summary", "sleep", "weather", "health", "heart", "calendar", "reminders", "places", "spending",
-            "watching", "music", "games", "github", "files", "discord", "whatsapp")
+            "watching", "music", "games", "github", "files", "discord", "whatsapp", "instagram")
 MOST_OLD = 500  # old days a night
 
 # How things were before there was a settings page. With no number of old days, the one in crontab counts.
@@ -86,8 +87,9 @@ class Settings:
             saved = {"claude": None, "summaries": None}
         for section, usual in found.items():
             part = saved.get(section, {})
-            if section == "claude" and isinstance(part, dict) and "discord" in part and "whatsapp" not in part:
-                part = {**part, "whatsapp": part["discord"]}  # chosen before WhatsApp had a switch of its own
+            for app, before in (("whatsapp", "discord"), ("instagram", "whatsapp")):
+                if section == "claude" and isinstance(part, dict) and before in part and app not in part:
+                    part = {**part, app: part[before]}  # chosen before this one had a switch of its own
             for name in usual:
                 value = part.get(name, usual[name]) if isinstance(part, dict) else None
                 if _fits(section, name, value) and isinstance(part, dict):
