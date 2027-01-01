@@ -26,7 +26,7 @@ var (
 	club  = types.NewJID("12036300001", types.GroupServer)
 )
 
-func newReader(t *testing.T) *reader {
+func madeUpReader(t *testing.T) *reader {
 	folder := t.TempDir()
 	s, err := openSaved(filepath.Join(folder, "whatsapp.db"))
 	if err != nil {
@@ -74,7 +74,7 @@ func (r *reader) all(t *testing.T) map[string]message {
 }
 
 func TestSavingMessages(t *testing.T) {
-	r := newReader(t)
+	r := madeUpReader(t)
 	for _, event := range []*events.Message{
 		said(robin, me, "A", text("hello")),
 		said(robin, robin, "B", text("hi")),
@@ -112,7 +112,7 @@ func TestSavingMessages(t *testing.T) {
 }
 
 func TestOnePersonWithTwoIds(t *testing.T) {
-	r, ctx := newReader(t), context.Background()
+	r, ctx := madeUpReader(t), context.Background()
 	r.handle(said(lid, lid, "A", text("before the number was known")))
 	r.handle(said(robin, robin, "B", text("after")))
 	r.handle(said(club, lid, "C", text("in a group")))
@@ -142,7 +142,7 @@ func TestOnePersonWithTwoIds(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
-	r := newReader(t)
+	r := madeUpReader(t)
 	item := func(id, words string, mine bool, ephemeral uint32) *waHistorySync.HistorySyncMsg {
 		return &waHistorySync.HistorySyncMsg{Message: &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String(id), FromMe: proto.Bool(mine)},
 			Participant: proto.String(robin.String()), MessageTimestamp: proto.Uint64(1577000000), Message: text(words), EphemeralDuration: proto.Uint32(ephemeral)}}
@@ -163,7 +163,7 @@ func TestHistory(t *testing.T) {
 func TestStopsWhenWhatsAppObjects(t *testing.T) {
 	for _, event := range []any{&events.LoggedOut{Reason: events.ConnectFailureLoggedOut}, &events.TemporaryBan{}, &events.ClientOutdated{},
 		&events.ConnectFailure{Reason: 400}, &events.StreamReplaced{}} {
-		r := newReader(t)
+		r := madeUpReader(t)
 		r.handle(event)
 		select {
 		case <-r.over:
