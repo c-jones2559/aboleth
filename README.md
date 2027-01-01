@@ -107,6 +107,9 @@ years on Overview, and between topics in Trends. A swipe stops at today, and the
 it. In Trends, swiping right from a single activity or person goes back to the list. Swipes that start on a graph, a
 row that scrolls sideways or the very edge of the screen are left alone.
 
+Refreshing the page keeps you where you were: the same tab, day and place on it. Opening aboleth
+again after closing it starts on Log.
+
 Offline, Overview and Trends show what they did when last opened with a connection: the current week, month and year,
 and the last trends you looked at.
 
