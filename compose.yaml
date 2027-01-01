@@ -8,7 +8,7 @@ services:
     volumes:
       - ./diary:/diary
       - ./keys:/keys # the connection to Monzo and the Discord token, kept apart from the diary
-      - ./chats:/chats # what was said on Discord and WhatsApp, kept apart from the diary
+      - ./chats:/chats # what was said on Discord, WhatsApp and Instagram, kept apart from the diary
       - ./link:/link:ro # the way to Claude, if you turn on the Ask tab
       - ./whatsapp/door:/door:ro # the way to ask the part below to link your WhatsApp
     environment:

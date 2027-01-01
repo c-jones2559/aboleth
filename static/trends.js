@@ -22,6 +22,8 @@ const AMOUNTS = {
   calls: ["📞 Time in calls", "how long you're in calls"],
   whatsapp_messages: ["💬 WhatsApp messages sent", "how many WhatsApp messages you send"],
   whatsapp_chats: ["👥 WhatsApp chats in a day", "how many WhatsApp chats you write in"],
+  instagram_messages: ["💬 Instagram messages sent", "how many Instagram messages you send"],
+  instagram_chats: ["👥 Instagram chats in a day", "how many Instagram chats you write in"],
 };
 // What each topic is called, and what it asks.
 const TOPICS = {
@@ -31,6 +33,7 @@ const TOPICS = {
   body: ["👟", "Health", "Are active days better?"],
   discord: ["💬", "Discord", "Are days better when you talk to people?"],
   whatsapp: ["💬", "WhatsApp", "Are days better when you message people?"],
+  instagram: ["💬", "Instagram", "Are days better when you message people?"],
   music: ["🎵", "Music", "Does what you play go with your mood?"],
   watching: ["🍿", "Films and TV", "Are days with something to watch better?"],
   games: ["🎮", "Steam", "Are gaming days better?"],
@@ -41,7 +44,7 @@ const TOPICS = {
   when: ["🗓️", "When", "Are some days of the week better?"],
 };
 const KIND_ICONS = { "@workouts": "🏋️", "@artists": "🎵", "@watched": "🍿", "@played": "🎮", "@places": "📍", "@kinds": "💷",
-  "@shops": "🛒", "@events": "📅", "@repos": "💻", "@chats": "💬", "@whatsapp": "💬" };
+  "@shops": "🛒", "@events": "📅", "@repos": "💻", "@chats": "💬", "@whatsapp": "💬", "@instagram": "💬" };
 const ENOUGH = 30; // rated days before a topic can say anything: 15 with something and 15 without
 
 const trendsBy = new Map(); // range, or range and thing -> the server's answer

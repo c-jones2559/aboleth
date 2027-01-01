@@ -6,6 +6,7 @@ It's kept in contacts.md in the diary folder, with a heading for each person:
     - person: Robin
     - discord: 1234567890 (pixelfox)
     - whatsapp: 1234567890@s.whatsapp.net (Robin B)
+    - instagram: 1234567890@instagram (robin)
 
 "person" is a name from the list of people in activities.md. Without one, the heading is only a nickname.
 What's in brackets is there for whoever reads the file. Lines this can't read are left alone.
@@ -19,7 +20,7 @@ from stats import days_between
 from store import Diary, is_list, resolver, settler
 
 START = "# Contacts\n\nWhich accounts belong to who. See the README.\n"
-KINDS = ("discord", "whatsapp")
+KINDS = ("discord", "whatsapp", "instagram")
 LONGEST = 60
 LATEST, MOST = 5, 6  # days, and others who were there, on someone's page
 _LINK = re.compile(r"\s*[-*]\s+(\w+)\s*:\s*(\S.*?)\s*")

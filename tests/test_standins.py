@@ -55,7 +55,7 @@ class StandInsTest(unittest.TestCase):
         self.diary._write(self.root / f"{day:%Y/%m/%d}" / f"{name}.md", text)
 
     def test_the_same_one_every_time(self):
-        self.assertEqual(StandIns(self.root).labels, {
+        self.assertEqual(StandIns(self.root).labels["discord"], {
             "Robin": "Friend-1", "Chess Night": "Group-1", "Book Club": "Server-1",
             "general in Book Club": "Channel-1 in Server-1", "Alexis": "Friend-2"})
         register = Register(json.loads((self.root / ".aboleth" / FILE).read_text()))
@@ -65,7 +65,7 @@ class StandInsTest(unittest.TestCase):
         register.give("Friend", "2", "Robin the Great")
         self.assertTrue(register.renamed)
         self.save(register)
-        labels = StandIns(self.root).labels
+        labels = StandIns(self.root).labels["discord"]
         self.assertEqual((labels["Sam"], labels["Robin the Great"]), ("Friend-3", "Friend-1"))
         self.assertEqual((register.name("Channel", "51"), register.name("Friend", "99")), ("general in Book Club", "someone"))
 

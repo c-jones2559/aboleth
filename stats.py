@@ -9,12 +9,13 @@ from datetime import date, timedelta
 from store import GOALS, RESERVED, load_list, load_scalar, settler, split_document
 
 SOURCES = ("sleep", "health", "music", "watching", "games", "github", "files", "places", "calendar",
-           "reminders", "weather", "spending", "discord", "whatsapp")
+           "reminders", "weather", "spending", "discord", "whatsapp", "instagram")
 # What each file that can be left out adds to a day.
 ADDS = {"sleep": ("sleep",), "health": ("steps", "heart", "workouts"), "spending": ("shops", "kinds"),
-        "discord": ("discord", "calls", "called"), "whatsapp": ("whatsapp",)}
+        "discord": ("discord", "calls", "called"), "whatsapp": ("whatsapp",),
+        "instagram": ("instagram",)}
 AVERAGED = ("rating", "sleep", "steps", "heart")
-SHAPE = 6  # goes up when the answer changes, so phones drop the old ones they kept
+SHAPE = 7  # goes up when the answer changes, so phones drop the old ones they kept
 LONGEST = 30  # how much of a ranking to send: a year can hold thousands of songs
 
 _LENGTH = re.compile(r"(?:(\d+)h )?(\d+)m")
@@ -30,7 +31,7 @@ _PLACE = re.compile(r"[-*] \d\d:\d\d to \d\d:\d\d (?!Unnamed place \()(.+) \((?:
 _STOP = re.compile(r"[-*] (\d\d:\d\d) to \d\d:\d\d (.+) \((?:\d+h )?\d+m\)\s*")
 _EVENT = re.compile(r"[-*] (?:all day: |\d\d:\d\d(?: to \d\d:\d\d)? )(.+?)\s*")
 
-# "- 12:31 to 14:02 general in Book Club: 12 messages" in discord.md, and the same in whatsapp.md.
+# "- 12:31 to 14:02 general in Book Club: 12 messages" in discord.md, and the same in whatsapp.md and instagram.md.
 _CHAT = re.compile(r"[-*] \d\d:\d\d (?:to \d\d:\d\d )?(.+): (\d+) messages?\s*")
 
 # "- 19:00 Call with Robin, Alex (1h 20m)" in discord.md.
@@ -175,10 +176,10 @@ class Stats:
                     found["calls"].update({name: minutes(match[2]) for name in match[1].split(", ")})
                 for match in filter(None, map(_CHAT.fullmatch, body.split("\n"))):
                     found["discord"][match[1]] += int(match[2])
-            elif name == "whatsapp":
-                found["whatsapp"] = Counter()
+            elif name in ("whatsapp", "instagram"):
+                found[name] = Counter()
                 for match in filter(None, map(_CHAT.fullmatch, body.split("\n"))):
-                    found["whatsapp"][match[1]] += int(match[2])
+                    found[name][match[1]] += int(match[2])
             elif name == "music":
                 # A length in brackets here is part of the song's name.
                 found["music"] = Counter(re.sub(r"^[-*] (\d\d:\d\d )?", "", line).strip()
@@ -298,7 +299,7 @@ class Stats:
             "goals": [[name, reached[name]] for name in listed],
             "songs": ranked({spelled[key]: n for key, n in songs.items()}),
             "music": {"total": sum(plays.values()), "top": ranked(plays), "artists": ranked(artists)},
-            **{name: total(name) for name in ("games", "watching", "github", "workouts", "places", "discord", "whatsapp")},
+            **{name: total(name) for name in ("games", "watching", "github", "workouts", "places", "discord", "whatsapp", "instagram")},
             "spending": {"total": sum(shops.values()), "shops": ranked(+shops), "kinds": ranked(+kinds)},
             "called": sum(f.get("called", 0) for f in found),
             "distance": sum(f.get("distance") or 0 for f in found),

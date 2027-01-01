@@ -62,8 +62,9 @@ KINDS = {
     "files": "files they added, changed and deleted",
     "discord": "who they messaged on Discord, how much, and direct calls. What was said is in chats",
     "whatsapp": "who they messaged on WhatsApp and how much. What was said is in chats",
+    "instagram": "who they messaged on Instagram and how much. What was said is in chats",
 }
-APPS = {"discord": "Discord", "whatsapp": "WhatsApp"}  # the ones with chats to read
+APPS = {"discord": "Discord", "whatsapp": "WhatsApp", "instagram": "Instagram"}  # the ones with chats to read
 ORDERS = ("any", "earliest", "latest", "best_rated", "worst_rated")
 
 
@@ -173,6 +174,7 @@ KEPT_BACK = {
     "health": "their sleep, steps, heart rate and workouts",
     "discord": "Discord",
     "whatsapp": "WhatsApp",
+    "instagram": "Instagram",
     "notes": "the notes they put on what was collected",
 }  # what can be switched off in settings.py -> what to call it
 
@@ -194,7 +196,7 @@ def kinds_without(kept_back):
 
 
 def lookups_without(kept_back):
-    apps = " and ".join(name for app, name in APPS.items() if app not in kept_back)
+    apps = listed([name for app, name in APPS.items() if app not in kept_back])
     return {name: about.replace("{apps}", apps) for name, about in LOOKUPS.items() if name != "chats" or apps}
 
 
@@ -301,7 +303,7 @@ def short(day):
 
 
 def how_many(store):
-    """The messages in one. WhatsApp's says more than that."""
+    """The messages in one. WhatsApp's and Instagram's say more than that."""
     found = store.count()
     return found[0] if isinstance(found, tuple) else found
 
@@ -309,10 +311,10 @@ def how_many(store):
 class Lookups:
     """Runs the lookups for one question. It only reads, and only from the day folders and what aboleth works out."""
 
-    def __init__(self, diary, stats, texts, today, chats=None, calendar=None, kept_back=(), whatsapp=None):
+    def __init__(self, diary, stats, texts, today, chats=None, calendar=None, kept_back=(), whatsapp=None, instagram=None):
         """`kept_back` is what's switched off in settings.py, which nothing here can then see."""
         diary, stats = for_claude(diary, stats, kept_back)
-        stores = {"discord": chats, "whatsapp": whatsapp}
+        stores = {"discord": chats, "whatsapp": whatsapp, "instagram": instagram}
         self.stores = {app: store for app, store in stores.items() if store and app not in kept_back}  # what was said
         self.most_kinds = len(kinds_without(kept_back))
         self.diary, self.stats, self.texts, self.today = diary, stats, texts, today
@@ -366,7 +368,7 @@ class Lookups:
             return Counter(line for line in self._text(day, kind).split("\n") if line.strip())
         if kind == "whatsapp":
             return {self.names.short(name): n for name, n in facts.get(kind, {}).items()}
-        if kind in ("music", "watching", "games", "places", "discord", "calls"):
+        if kind in ("music", "watching", "games", "places", "discord", "calls", "instagram"):
             return facts.get(kind, {})
         return {}
 
@@ -463,9 +465,11 @@ class Lookups:
                         hits[day][f"{kind} {term}"] = 0.6
                 if on:
                     shown = {"music": f", {total:,} plays", "spending": f", {pounds(total)} in total",
-                             "discord": f", {total:,} messages", "whatsapp": f", {total:,} messages", "calls": f", {in_hours(total)} in total",
+                             "discord": f", {total:,} messages", "whatsapp": f", {total:,} messages",
+                             "instagram": f", {total:,} messages", "calls": f", {in_hours(total)} in total",
                              "games": f", {in_hours(total)} in total", "watching": f", {in_hours(total)} in total"}
-                    where = {"discord": "Discord messages", "calls": "Discord calls", "whatsapp": "WhatsApp messages"}.get(kind, kind)
+                    where = {"discord": "Discord messages", "calls": "Discord calls", "whatsapp": "WhatsApp messages",
+                             "instagram": "Instagram messages"}.get(kind, kind)
                     tell(f"\"{term}\" in {where}", on, shown.get(kind, ""))
 
         ranked = self._rank(asked, days, hits, written, bool(asked["words"] or asked["names"]))
@@ -589,9 +593,9 @@ class Lookups:
         if key == "@chats":
             self.sources.add("discord")
             return f"Discord: {name}"
-        if key == "@whatsapp":
-            self.sources.add("whatsapp")
-            return f"WhatsApp: {name}"
+        if key in ("@whatsapp", "@instagram"):
+            self.sources.add(key[1:])
+            return f"{APPS[key[1:]]}: {name}"
         group = next((g["name"] for g in self.groups if g["key"] == key), key.removeprefix("@"))
         return f"{group}: {name}"
 
@@ -674,7 +678,7 @@ class Lookups:
         stores = {app: store for app, store in self.stores.items() if app in asked["apps"] and how_many(store)}
         if not stores:
             return f"No {' or '.join(APPS[app] for app in asked['apps'])} chats are saved."
-        self.sources.update({"discord": "chats", "whatsapp": "whatsapp_chats"}[app] for app in stores)
+        self.sources.update({"discord": "chats", "whatsapp": "whatsapp_chats", "instagram": "instagram_chats"}[app] for app in stores)
         names, unknown = set(), []
         for name in asked["names"]:
             found = self.names.find(name, pattern(name))
@@ -815,9 +819,9 @@ class Lookups:
             return "; ".join(filter(None, [
                 messages and f"{messages.total():,} Discord messages, most to {top(messages)}",
                 calls and f"{in_hours(called)} in direct Discord calls, most with {top(calls, in_hours)}"]))
-        if kind == "whatsapp":
-            messages = total("whatsapp")
-            return f"{messages.total():,} WhatsApp messages, most to {top(messages)}" if messages else ""
+        if kind in ("whatsapp", "instagram"):
+            messages = total(kind)
+            return f"{messages.total():,} {APPS[kind]} messages, most to {top(messages)}" if messages else ""
         if kind == "places":
             visited = total("places")
             far = sum(f.get("distance") or 0 for f in found)
@@ -830,7 +834,7 @@ class Lookups:
 
 KIND_NAMES = {"logged": "what you ticked", "health": "steps, heart rate and workouts", "watching": "films and TV",
               "heart": "hourly heart rate", "reminders": "finished tasks", "github": "code", "discord": "Discord",
-              "whatsapp": "WhatsApp"}
+              "whatsapp": "WhatsApp", "instagram": "Instagram"}
 
 
 def describe(asked):
@@ -878,11 +882,11 @@ def tidy_earlier(earlier, kept_back=()):
 
 
 class Asker:
-    def __init__(self, diary, stats, ask, lock, chats=None, calendar=None, whatsapp=None):
+    def __init__(self, diary, stats, ask, lock, chats=None, calendar=None, whatsapp=None, instagram=None):
         """`ask` is a Helper, and `lock` is held while the diary is being read. `chats` is what was said on Discord,
-        `whatsapp` on WhatsApp, and `calendar` is the collector, which knows when each day began."""
+        `whatsapp` on WhatsApp, `instagram` on Instagram, and `calendar` is the collector, which knows when each day began."""
         self.diary, self.stats, self.ask, self.lock = diary, stats, ask, lock
-        self.chats, self.calendar, self.whatsapp = chats, calendar, whatsapp
+        self.chats, self.calendar, self.whatsapp, self.instagram = chats, calendar, whatsapp, instagram
         self.settings = Settings(diary)
         self.texts = {}
         self.jobs = OrderedDict()
@@ -960,7 +964,7 @@ class Asker:
         kept_back = self.settings.kept_back()  # once, so that it's the same for the whole question
         instructions = instructions_for(kept_back)
         with self.lock:
-            look = Lookups(self.diary, self.stats, self.texts, today, self.chats, self.calendar, kept_back, self.whatsapp)
+            look = Lookups(self.diary, self.stats, self.texts, today, self.chats, self.calendar, kept_back, self.whatsapp, self.instagram)
             background = "\n\n".join(self._background(earlier, today))
         shown, steps, results = [], [], 0  # what Claude has been shown, and the same as lines for the page
         sent = tokens = 0

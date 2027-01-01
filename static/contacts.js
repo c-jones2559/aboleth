@@ -1,9 +1,9 @@
 "use strict";
-// The Contacts page: which person, Discord account and WhatsApp belong together, so that chats show the name
+// The Contacts page: which person and which accounts belong together, so that chats show the name
 // you know someone by. Kept in contacts.md (contacts.py). Nothing here ticks anyone on a day.
 // Loaded before app.js, whose helpers these functions use.
 
-const ACCOUNT_KINDS = [["discord", "Discord"], ["whatsapp", "WhatsApp"]];
+const ACCOUNT_KINDS = [["discord", "Discord"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram"]];
 const MOST_FOUND = 40; // rows in a search
 
 let contactsPage = null; // the server's answer: {contacts, people: [{name, aliases, days, last}], accounts: {kind: [...]}}
@@ -173,7 +173,7 @@ function previewOn(button, kind, id, ...buttons) {
 
 let unlinkedKind = ""; // which accounts are on show, once one was picked
 
-// Discord or WhatsApp, with how many are left on each.
+// Each app, with how many are left on each.
 function kindPicker(kinds, on) {
   const box = make("div", "spans kinds");
   box.setAttribute("role", "group");
@@ -498,7 +498,7 @@ async function sendContact(change) {
 }
 
 function contactsCard({ contacts }) {
-  const card = settingsCard("Contacts", "Say which Discord or WhatsApp account is who, and chats show the name you know them by. It never ticks anyone on a day.");
+  const card = settingsCard("Contacts", "Say which Discord, WhatsApp or Instagram account is who, and chats show the name you know them by. It never ticks anyone on a day.");
   const button = make("button", "main-button", contacts ? `Contacts (${contacts})` : "Link someone");
   button.onclick = () => showTab("contacts");
   card.append(button);
