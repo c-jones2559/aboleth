@@ -34,6 +34,7 @@ from discord_history import LOST, Closed, Discord
 from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
+from whatsapp import GROUP, UNKNOWN, WhatsApp, person, title
 
 EVERY = 600  # seconds between checks
 LOOK = 5  # seconds between looks for a request to collect now
@@ -45,7 +46,7 @@ TALK = 200  # messages of a conversation to show at once
 HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
-         "reminders", "discord", "spending", "weather")
+         "reminders", "discord", "whatsapp", "spending", "weather")
 ARCHIVE_AFTER = 10  # days until Open-Meteo's archive is sure to have a day. Its forecasts cover the time before
 OLD_WEATHER_DAYS = 366  # how much of the old weather to look up on each check
 MONTHS_AT_ONCE = 12  # how much of the location history to look through on each check
@@ -1056,6 +1057,7 @@ class Collector:
         self.locked_out = 0  # when Nextcloud last refused the password
         token = self.env.get("DISCORD_TOKEN", "").strip("\"'")
         self.chats = Chats(self.env.get("ABOLETH_CHATS"))
+        self.whatsapp = WhatsApp(self.env.get("ABOLETH_CHATS"))
         self.discord = Discord(token, self.chats, self._discord_notes, self._save_discord, self.known_chats,
                                self.zone, self.wake.set, self.env.get("DISCORD_FROM", "")) if token else None
 
@@ -1341,12 +1343,17 @@ class Collector:
                                   ("places", self._places),
                                   ("calendar", self._calendar),
                                   ("reminders", self._reminders), ("discord", self._discord),
+                                  ("whatsapp", self._whatsapp),
                                   ("spending", self._spending),
                                   ("weather", self._weather)):
                 source = {"music": "Navidrome", "watching": "Jellyfin"}.get(name)
                 if source and not (self.sources / source.lower()).is_dir():
                     continue
+                if name == "whatsapp" and not self.whatsapp.path.is_file():
+                    continue  # never linked, or the chats folder isn't there. What's in the diary stays
                 try:
+                    if name == "whatsapp":
+                        self._look_at_whatsapp(db)
                     self._fill(db, name, collect)
                     if source:
                         report[source] = "working"
@@ -1633,12 +1640,16 @@ class Collector:
                 self._notice_contacts(db)
                 if self._note(db, "from discord") is None:
                     self._fill(db, "discord", self._discord)
+                if self.whatsapp.path.is_file():
+                    self._look_at_whatsapp(db)
+                    if self._note(db, "from whatsapp") is None:
+                        self._fill(db, "whatsapp", self._whatsapp)
         except Exception as error:  # the next round tries again
             print(f"Renaming chats: not working: {type(error).__name__}", flush=True)
 
     def has_accounts(self):
         """Whether there's anyone to link to a contact. Quick, and doesn't wait for a round of collecting."""
-        return (self.diary.root / ".aboleth" / standins.FILE).exists()
+        return (self.diary.root / ".aboleth" / standins.FILE).exists() or self.whatsapp.path.is_file()
 
     def accounts(self):
         """{kind: [{id, name, also, messages}]} of everyone who could be linked to a contact, by how much was sent to them."""
@@ -1650,17 +1661,28 @@ class Collector:
                 sent[f"{kind} {number}"] += n
         found = [{"id": key.partition(" ")[2], "name": known["names"][s], "also": known["also"].get(s, []), "messages": sent[key]}
                  for key, s in known["ids"].items() if key.startswith("Friend ")]
-        return {"discord": sorted(found, key=lambda account: (-account["messages"], account["name"].casefold()))}
+        def busiest(account):
+            return -account["messages"], account["name"].casefold()
+
+        try:
+            people = self.whatsapp.people()
+        except sqlite3.Error:
+            people = []
+        return {"discord": sorted(found, key=busiest), "whatsapp": sorted(people, key=busiest)}
 
     def about_account(self, kind, number):
         """{mine, theirs, first, last, name, also} for the chat with one account, or None."""
-        if kind != "discord":
-            return None
-        with self.lock, closing(self._open()) as db:
-            known = standins.Register(self._note(db, "discord names")).known
-        stand_in = known["ids"].get(f"Friend {number}")
-        about = {"name": known["names"][stand_in], "also": known["also"].get(stand_in, [])} if stand_in else {}
-        if found := self.chats.between(("Friend", number)):
+        if kind == "whatsapp":
+            names, called = self.whatsapp.names(), person({}, number)
+            about = {"name": person(names, number), "also": [called] if number in names and called != UNKNOWN else []}
+            found = self.whatsapp.between(number)
+        else:
+            with self.lock, closing(self._open()) as db:
+                known = standins.Register(self._note(db, "discord names")).known
+            stand_in = known["ids"].get(f"Friend {number}")
+            about = {"name": known["names"][stand_in], "also": known["also"].get(stand_in, [])} if stand_in else {}
+            found = self.chats.between(("Friend", number))
+        if found:
             mine, theirs, first, last = found
             about.update(mine=mine, theirs=theirs, first=self.day_of(first).isoformat(), last=self.day_of(last).isoformat())
         return about or None
@@ -1671,6 +1693,45 @@ class Collector:
             ids = standins.Register(self._note(db, "discord names")).known["ids"]
             groups = [key.partition(" ")[2] for key in ids if key.startswith("Group ")]
             return self._note(db, "discord chats", {}), groups
+
+    def _look_at_whatsapp(self, db):
+        """Find out which days have to be written again, since the phone sends old messages too, and names change."""
+        seen = self._note(db, "whatsapp", {"newest": 0})
+        newest, oldest = self.whatsapp.news(seen["newest"])
+        called = {"renamed": self.whatsapp.renamed, "contacts": self._whatsapp_contacts()}
+        if any(seen.get(key) != value for key, value in called.items()):
+            db.execute("DELETE FROM notes WHERE name = 'from whatsapp'")
+        elif oldest is not None:
+            self._redo(db, self.local(oldest).date() - timedelta(days=1), ("whatsapp",))
+        self._set_note(db, "whatsapp", {"newest": newest, **called})
+
+    def _whatsapp_contacts(self):
+        """{WhatsApp's id: the name from the Contacts page}"""
+        return {account["id"]: contact["name"] for contact in self.contacts.read() for account in contact["accounts"]["whatsapp"]}
+
+    def _whatsapp_names(self):
+        """{WhatsApp's id: name}, as on the Contacts page if they're there. Someone else with the same name gets their number with it."""
+        linked = self._whatsapp_contacts()
+        taken = {name.casefold() for name in linked.values()}
+        return {**{who: f"{name} ({person({}, who)})" if name.casefold() in taken and not who.endswith(GROUP) else name
+                   for who, name in self.whatsapp.names().items()}, **linked}
+
+    def whatsapp_talk(self, day, name, after=0):
+        """What was said in one of a day's WhatsApp chats. `after` is how many messages the page has already."""
+        start, end = self.day_start(day), self.day_start(day + timedelta(days=1))
+        chats = {chat for at, chat in self.whatsapp.sent(start) if at < end}
+        names = self._whatsapp_names()
+        # By the name on WhatsApp too, for a moment after a contact was linked.
+        same = next(filter(None, ({chat for chat in chats if title(called, chat) == name} for called in (names, self.whatsapp.names()))), None)
+        if not same:
+            raise ValueError("There's no chat by that name on this day.")
+        people = sorted(chat for chat in same if not chat.endswith(GROUP))
+        same = people or same
+        found = self.whatsapp.messages(start, end, sorted(same), after, TALK + 1)
+        return {"messages": [{"at": self.clock(m.at), "who": "" if m.mine else person(names, m.author),
+                              "mine": bool(m.mine), "text": m.text, "files": []} for m in found[:TALK]],
+                "more": after + TALK if len(found) > TALK else None, "note": "", "problem": "",
+                "account": {"kind": "whatsapp", "id": people[0], "linked": people[0] in self._whatsapp_contacts()} if people else None}
 
     def conversation(self, day, name, after=0):
         """What was said in one of a day's chats. Discord is only asked about what hasn't been read yet."""
@@ -1997,7 +2058,7 @@ class Collector:
             db.execute("DELETE FROM files WHERE path = ?", (key,))
         else:
             if current != page:
-                before = path.stat().st_mtime_ns if current is not None and name == "discord" \
+                before = path.stat().st_mtime_ns if current is not None and name in ("discord", "whatsapp") \
                     and split_document(current)[0] == split_document(page)[0] else None
                 self.diary._write(path, page)
                 if before:  # only a name changed, which is no reason to write the day's summary again
@@ -2067,11 +2128,11 @@ class Collector:
                                        "commits": len(lines)}, lines)
         return pages
 
-    def _discord(self, db, since):
-        """Who was written to, with a line for each chat, and direct calls."""
-        pages, starts, days = {}, {}, {}
+    def _quick_day_of(self):
+        """day_of(), but for when there can be a hundred thousand moments."""
+        starts = {}
 
-        def day_of(moment):  # as in the main one, but there can be a hundred thousand of these
+        def day_of(moment):
             day = self.local(moment).date()
             for d in (day, day + timedelta(days=1)):
                 if d not in starts:
@@ -2080,6 +2141,26 @@ class Collector:
                 return day + timedelta(days=1)
             return day if moment >= starts[day] else day - timedelta(days=1)
 
+        return day_of
+
+    def _chat_lines(self, chats):
+        """[(when it began, line)] from {name: (first, last, how many)}."""
+        return [(first, f"- {self.clock(first)}{f' to {self.clock(last)}' if last - first >= 60 else ''} {name}: "
+                        f"{n} message{'' if n == 1 else 's'}") for name, (first, last, n) in chats.items()]
+
+    def _whatsapp(self, db, since):
+        """Who was written to, with a line for each chat. The messages are in the chats folder, not in `db`."""
+        days, day_of, names = {}, self._quick_day_of(), self._whatsapp_names()
+        for at, chat in self.whatsapp.sent(since):
+            chats, name = days.setdefault(day_of(at), {}), title(names, chat)
+            first, _, n = chats.get(name, (at, at, 0))
+            chats[name] = first, at, n + 1
+        return {day: document({"day": day.isoformat(), "source": "WhatsApp", "messages": sum(n for _, _, n in chats.values())},
+                              [line for _, line in sorted(self._chat_lines(chats))]) for day, chats in days.items()}
+
+    def _discord(self, db, since):
+        """Who was written to, with a line for each chat, and direct calls."""
+        pages, days, day_of = {}, {}, self._quick_day_of()
         for kind in ("discord message", "discord call"):
             for start, end, data in self._events(db, kind, since):
                 days.setdefault(day_of(start), {}).setdefault(kind, []).append((start, end, data))
@@ -2095,9 +2176,7 @@ class Collector:
                 name = register.name(*data["to"])
                 first, _, n = chats.get(name, (start, start, 0))
                 chats[name] = first, start, n + 1
-            for name, (first, last, n) in chats.items():
-                until = f" to {self.clock(last)}" if last - first >= 60 else ""
-                lines.append((first, f"- {self.clock(first)}{until} {name}: {n} message{'' if n == 1 else 's'}"))
+            lines += self._chat_lines(chats)
             for start, end, data in found.get("discord call", ()):
                 names = ", ".join(register.name("Friend", number) for number in data["with"])
                 lines.append((start, f"- {self.clock(start)} Call with {names} ({length(end - start)})"))
@@ -2331,6 +2410,12 @@ class Collector:
 
     # running
 
+    def _whatsapp_state(self):
+        try:
+            return self.whatsapp.state(time.time())
+        except (sqlite3.Error, ValueError) as error:
+            return "problem", f"its file can't be read ({type(error).__name__})"
+
     def connected(self):
         """{file: "on", "off" or what's wrong}, for the page. Asks nothing of the sources."""
         def state(source, ready):
@@ -2338,6 +2423,7 @@ class Collector:
             return said.removeprefix("not working: ") if ready and said.startswith("not working") \
                 else "on" if ready else "off"
 
+        linked, problem = self._whatsapp_state()
         kinds = set()
         try:
             with closing(open_readonly(self.diary.root / ".aboleth", "collected.db")) as db:
@@ -2357,6 +2443,7 @@ class Collector:
             "files": state("Nextcloud files", self._wants_files()),
             "places": state("Dawarich", bool(self.env.get("DAWARICH_KEY"))),
             "discord": state("Discord", bool(self.discord)),
+            "whatsapp": problem or ("off" if linked == "off" else "on"),
             "spending": state("Monzo", self._monzo()),
             "weather": state("Weather", bool(self.diary.location)),
             **({"calendar": state("Nextcloud", True)} if self._nextcloud() else {}),
@@ -2418,6 +2505,8 @@ class Collector:
         add("Discord", "Discord", bool(self.discord))
         if self.discord:
             rows[-1]["at"] = self.chats.done or None  # it only reads once or twice a day
+        linked, problem = self._whatsapp_state()
+        rows.append({"name": "WhatsApp", "state": linked, "at": self.whatsapp.seen if linked == "on" else None, "problem": problem})
         add("Dawarich", "Dawarich", bool(self.env.get("DAWARICH_KEY")))
         add("Nextcloud calendars", "Nextcloud", bool(self._nextcloud()))
         add("Nextcloud files", "Nextcloud files", bool(self._wants_files()))
@@ -2496,6 +2585,13 @@ class Collector:
             report["Discord"] = f"{when}, {total:,} messages from you, {kept:,} kept from everyone"
         else:
             report["Discord"] = "off: no DISCORD_TOKEN in .env"
+        linked, problem = self._whatsapp_state()
+        if linked == "off":
+            report["WhatsApp"] = "off: it isn't linked"
+        else:
+            total, mine, oldest, newest = self.whatsapp.count()
+            span = f" from {self.local(oldest):%Y-%m-%d} to {self.local(newest):%Y-%m-%d}" if total else ""
+            report["WhatsApp"] = f"{f'not working: {problem}' if problem else 'linked'}, {mine:,} messages from you, {total:,} from everyone{span}"
         nextcloud = self._nextcloud()
         if nextcloud:
             def try_nextcloud():

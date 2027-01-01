@@ -416,7 +416,7 @@ async function sendContact(change) {
 }
 
 function contactsCard({ contacts }) {
-  const card = settingsCard("Contacts", "Say which Discord account is who, and chats show the name you know them by. It never ticks anyone on a day.");
+  const card = settingsCard("Contacts", "Say which Discord or WhatsApp account is who, and chats show the name you know them by. It never ticks anyone on a day.");
   const button = make("button", "main-button", contacts ? `Contacts (${contacts})` : "Link someone");
   button.onclick = () => showTab("contacts");
   card.append(button);
