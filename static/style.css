@@ -195,6 +195,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .talk .message { align-self: flex-start; max-width: 85%; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: .9rem; overflow-wrap: anywhere; }
 .talk .mine { align-self: flex-end; background: var(--line); }
 .talk .said { white-space: pre-wrap; }
+.talk .message .small { display: block; }
+.said-on { align-self: center; margin: .5rem 0 0; }
 .talk .message a { display: inline-block; max-width: 100%; }
 .lines .priced { grid-template-columns: 3.5rem 1fr auto; column-gap: .5rem; }
 .priced .amount { color: var(--ink); }

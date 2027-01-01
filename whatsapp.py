@@ -119,6 +119,11 @@ class WhatsApp:
                                 or [(0, 0, None, None)])[0]
         return (mine, n - mine, first, last) if n else None
 
+    def latest(self, chat, skip, most):
+        """The last messages in one chat but for the newest `skip`, oldest first."""
+        return [Message(*row) for row in reversed(self._rows(
+            "SELECT chat, at, mine, author, text FROM messages WHERE chat = ? ORDER BY at DESC, rowid DESC LIMIT ? OFFSET ?", (chat, most, skip)))]
+
     def met(self):
         """Everyone who wrote something, and every chat. Not everyone in the phone's list of contacts."""
         return sorted({who for row in self._rows("SELECT DISTINCT chat, author FROM messages") for who in row if who})
