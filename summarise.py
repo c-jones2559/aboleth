@@ -22,7 +22,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from settings import Settings, for_claude
+from settings import NEVER_SEEN, Settings, for_claude
 from stats import Stats, period
 from standins import RULE, StandIns
 from status import Status
@@ -644,7 +644,7 @@ class Summariser:
         files = whole.facts(day)
         found = {file["name"]: fingerprint(collected(plain, self.stats, day, only={file["name"]}))
                  for file in files}
-        notes = annotated(note for note in whole.annotations(day, files) if note["source"] != "discord")
+        notes = annotated(note for note in whole.annotations(day, files) if note["source"] not in ("discord", *NEVER_SEEN))
         return {**found, "annotations": fingerprint(*notes)} if notes else found
 
     def _made(self, day, text):

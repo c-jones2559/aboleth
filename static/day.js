@@ -7,11 +7,11 @@
 const TITLES = {
   calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending",
   watching: "Films and TV", music: "Music",
-  games: "Games", github: "GitHub", files: "Nextcloud files", discord: "Discord", heart: "Heart rate", health: "Workouts",
+  games: "Games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", heart: "Heart rate", health: "Workouts",
 };
 const SOURCES = {
   sleep: "sleep", health: "steps and workouts", heart: "heart rate", calendar: "calendar", reminders: "reminders",
-  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", files: "Nextcloud files", discord: "Discord", weather: "weather",
+  places: "places", spending: "spending", watching: "films and TV", music: "music", games: "Steam games", github: "GitHub", files: "Nextcloud files", discord: "Discord", whatsapp: "WhatsApp", weather: "weather",
 };
 const AT_A_GLANCE = ["sleep", "weather"]; // shown as facts at the top, not as lists
 const SHORT_LIST = 6;
@@ -82,7 +82,7 @@ function glance(files) {
 function total(name, fields) {
   if (name === "music" && fields.plays) return count(fields.plays, "play");
   if (name === "github" && fields.commits) return count(fields.commits, "commit");
-  if (name === "discord") {
+  if (name === "discord" || name === "whatsapp") {
     return [Number(fields.messages) && count(fields.messages, "message"), fields.in_calls && `${fields.in_calls} in calls`].filter(Boolean).join(", ");
   }
   if (name === "files" && fields.files) return count(fields.files, "file");
@@ -118,20 +118,20 @@ function mostPlayed(lines) {
     .map(([text, { n, line }]) => ({ text, line, detail: n > 1 ? `${n} times` : "" }));
 }
 
-// A chat on Discord, which opens to show what was said that day. That's asked for each time the page is
+// A chat on Discord or WhatsApp, which opens to show what was said that day. That's asked for each time the page is
 // opened and only kept in memory, never on the device.
-const talks = new Map(); // "day/name" -> what the server sent
-const drawTalk = new Map(); // "day/name" -> what draws it on the page as it is now
+const talks = new Map(); // "day/source/name" -> what the server sent
+const drawTalk = new Map(); // "day/source/name" -> what draws it on the page as it is now
 
-async function fetchTalk(day, name) {
-  const place = `${day}/${name}`;
+async function fetchTalk(day, source, name) {
+  const place = `${day}/${source}/${name}`;
   const redraw = () => drawTalk.get(place)(); // the page can have been drawn again meanwhile
   const before = talks.get(place);
   talks.set(place, { ...before, problem: "", waiting: true });
   redraw();
   let found;
   try {
-    found = await api("/api/conversation", { day, name, after: before?.more || 0 });
+    found = await api("/api/conversation", { day, source, name, after: before?.more || 0 });
   } catch (error) {
     found = { problem: error.status ? error.message : "couldn't reach the server" };
   }
@@ -157,8 +157,8 @@ function outLink(address, text) {
   return link;
 }
 
-function talkBox(day, name) {
-  const { messages = [], more, note, problem, waiting: busy } = talks.get(`${day}/${name}`) || {};
+function talkBox(day, source, name) {
+  const { messages = [], more, note, problem, waiting: busy } = talks.get(`${day}/${source}/${name}`) || {};
   const box = make("div", "talk");
   if (note && messages.length) box.append(make("p", "hint", note));
   let last = null;
@@ -172,17 +172,17 @@ function talkBox(day, name) {
     box.append(row);
   }
   if (busy) box.append(make("p", "hint", "Getting it…"));
-  else if (problem && !messages.length) box.append(make("p", "hint", `Can't show this: ${problem}.`), plainButton("Try again", () => fetchTalk(day, name)));
+  else if (problem && !messages.length) box.append(make("p", "hint", `Can't show this: ${problem}.`), plainButton("Try again", () => fetchTalk(day, source, name)));
   else if (problem) box.append(make("p", "hint", `There could be more, but ${problem}.`));
   else if (!messages.length) box.append(make("p", "hint", "Nothing left to show from this day."));
-  if (more && !busy) box.append(plainButton("Show more", () => fetchTalk(day, name)));
+  if (more && !busy) box.append(plainButton("Show more", () => fetchTalk(day, source, name)));
   return box;
 }
 
-function chatRow(day, read) {
+function chatRow(day, source, read) {
   const [, name] = read.text.match(/^(.+): \d+ messages?$/) || [];
-  if (!name) return lineRow(read, true, "discord");
-  const place = `${day}/${name}`;
+  if (!name) return lineRow(read, true, source);
+  const place = `${day}/${source}/${name}`;
   const row = lineRow(read, true);
   row.classList.add("chat");
   const words = row.lastChild;
@@ -193,17 +193,17 @@ function chatRow(day, read) {
     button.onclick = () => {
       if (open) opened.delete(`talk ${place}`);
       else opened.add(`talk ${place}`);
-      if (!open && !talks.get(place)?.messages?.length && !talks.get(place)?.waiting) fetchTalk(day, name);
+      if (!open && !talks.get(place)?.messages?.length && !talks.get(place)?.waiting) fetchTalk(day, source, name);
       else draw();
       words.querySelector("button").focus({ preventScroll: true });
     };
     words.replaceChildren(button, ...(read.detail ? [make("span", "small", read.detail)] : []));
-    const note = noteOn("discord", read.line);
+    const note = noteOn(source, read.line);
     if (note) words.append(make("span", "note", note.text));
     row.querySelector(".talk")?.remove();
     if (!open) return;
-    const talk = talkBox(day, name);
-    const target = { source: "discord", item: read.line, title: name, detail: read.time };
+    const talk = talkBox(day, source, name);
+    const target = { source, item: read.line, title: name, detail: read.time };
     talk.prepend(plainButton(note ? "Change your note" : "Add a note", () => openNote(target)));
     row.append(talk);
   };
@@ -240,7 +240,7 @@ function factCard(day, { name, fields, lines }) {
   rows.push(...strayNotes(name, lines).map(({ item }) => ({ ...reader(item), detail: "Not in the list any more" })));
   const timed = rows.some((row) => row.time);
   const list = make("ul", "lines");
-  for (const row of rows) list.append(name === "discord" ? chatRow(day, row) : lineRow(row, timed, name));
+  for (const row of rows) list.append(["discord", "whatsapp"].includes(name) ? chatRow(day, name, row) : lineRow(row, timed, name));
   if (rows.length) card.append(list);
   if (name === "places" && fields.travel) card.append(make("p", "hint", upperFirst(fields.travel)));
   if (long) {

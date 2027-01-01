@@ -52,7 +52,8 @@ PATCHES = [
     ("style.css", "#placing, #undo {", "#demo { margin: .6rem 0 0; font-size: .85rem; color: var(--soft); }\n#placing, #undo {"),
     ("settings.js", '{ name: "Claude, for Ask", state', '{ name: "Ask", state'),
     ("settings.js", '  ["discord", "Discord", "Who you messaged, calls and what was said"],\n', ""),
-    ("settings.js", ', discord: "Discord",\n', ",\n"),
+    ("settings.js", ', whatsapp: "WhatsApp", discord: "Discord",\n', ",\n"),
+    ("settings.js", " WhatsApp never goes to Claude.", ""),
     ("settings.js", " Saved Discord chats aren't in it.", ""),
 ]
 

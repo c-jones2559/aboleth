@@ -11,7 +11,7 @@ const FOR_CLAUDE = [
 const SECTION_NAMES = {
   status: "Where life was", summary: "Claude's summary", sleep: "Sleep", weather: "Weather", health: "Steps and workouts",
   heart: "Heart rate", calendar: "Calendar", reminders: "Reminders done", places: "Where you went", spending: "Spending",
-  watching: "Films and TV", music: "Music", games: "Games", github: "GitHub", files: "Nextcloud files", discord: "Discord",
+  watching: "Films and TV", music: "Music", games: "Games", github: "GitHub", files: "Nextcloud files", whatsapp: "WhatsApp", discord: "Discord",
 };
 const OLD_A_NIGHT = [0, 25, 50, 100, 150, 200, 300, 400, 500];
 const BACKUP_LATE = 36 * 3600; // seconds
@@ -132,7 +132,7 @@ function claudeCard({ settings }) {
   for (const [key, name, detail] of FOR_CLAUDE) {
     card.append(switchRow(name, detail, settings.claude[key], (on) => changeSetting(() => ({ claude: { [key]: on } }))));
   }
-  card.append(make("p", "hint", "This is for what Claude gets from now on. Summaries it wrote before can still mention something you turn off, and it can still read those."));
+  card.append(make("p", "hint", "This is for what Claude gets from now on. Summaries it wrote before can still mention something you turn off, and it can still read those. WhatsApp never goes to Claude."));
   return card;
 }
 

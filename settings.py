@@ -19,9 +19,10 @@ SEEN = {
     "discord": ("discord",),
     "notes": ("annotations",),
 }
+NEVER_SEEN = ("whatsapp",)  # what Claude doesn't get at all. There's no switch for it
 # The parts of the Day tab that can be put away. Files added by hand always show.
 SECTIONS = ("status", "summary", "sleep", "weather", "health", "heart", "calendar", "reminders", "places", "spending",
-            "watching", "music", "games", "github", "files", "discord")
+            "watching", "music", "games", "github", "files", "discord", "whatsapp")
 MOST_OLD = 500  # old days a night
 
 # How things were before there was a settings page. With no number of old days, the one in crontab counts.
@@ -137,5 +138,5 @@ class Settings:
 
 def for_claude(diary, stats, kept_back):
     """(diary, stats) with nothing in them that's kept from Claude, so that whatever is worked out from them has none."""
-    diary = diary.without({file for name in kept_back for file in SEEN[name]})
+    diary = diary.without({*NEVER_SEEN, *(file for name in kept_back for file in SEEN[name])})
     return diary, (stats or Stats(diary)).of(diary)
