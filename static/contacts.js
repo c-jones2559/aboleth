@@ -93,7 +93,7 @@ function fillPeople(box) {
   box.replaceChildren(list, ...(letters.length > 4 ? [letterStrip(letters, box)] : []));
 }
 
-const unlinkedOn = (kind) => accountsOf(kind).filter(({ id, messages }) => messages && !contactWith(kind, id));
+const unlinkedOn = (kind) => accountsOf(kind).filter(({ id, messages, wrote }) => (messages || wrote) && !contactWith(kind, id));
 
 function peopleList() {
   const box = make("div", "people");
@@ -171,21 +171,41 @@ function previewOn(button, kind, id, ...buttons) {
   return [button, box];
 }
 
+let unlinkedKind = ""; // which accounts are on show, once one was picked
+
+// Discord or WhatsApp, with how many are left on each.
+function kindPicker(kinds, on) {
+  const box = make("div", "spans kinds");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Which accounts to show");
+  for (const [kind, title] of kinds) {
+    const button = make("button", "", `${title} (${unlinkedOn(kind).length.toLocaleString("en-GB")})`);
+    button.dataset.kind = kind;
+    button.setAttribute("aria-pressed", String(kind === on));
+    button.onclick = () => {
+      unlinkedKind = kind;
+      renderContacts();
+      document.querySelector(`.kinds [data-kind=${kind}]`).focus({ preventScroll: true });
+    };
+    box.append(button);
+  }
+  return box;
+}
+
 function unlinkedList() {
-  return ACCOUNT_KINDS.flatMap(([kind, title]) => {
-    const left = unlinkedOn(kind);
-    if (!left.length) return [];
-    const card = make("section", "group");
-    card.append(make("h2", "", title), make("p", "hint", "Tap someone to read your latest messages with them."),
-      ...left.slice(0, MOST_FOUND).flatMap((account) => {
-        const detail = [account.also[0], messagesTo(account.messages)].filter(Boolean).join(", ");
-        const link = make("button", "main-button", "Link to someone");
-        link.onclick = () => openContact(null, kind, account);
-        return previewOn(contactLine(account.name, detail), kind, account.id, link);
-      }));
-    if (left.length > MOST_FOUND) card.append(make("p", "hint", `The ${MOST_FOUND} you've written to most. The rest are in the search when you link someone.`));
-    return [card];
-  });
+  const kinds = ACCOUNT_KINDS.filter(([kind]) => accountsOf(kind).length);
+  if (!kinds.length) return [];
+  const [on, title] = kinds.find(([kind]) => kind === unlinkedKind) || kinds.find(([kind]) => unlinkedOn(kind).length) || kinds[0];
+  const left = unlinkedOn(on);
+  const card = make("section", "group");
+  card.append(make("h2", "", title), make("p", "hint", left.length ? "Tap someone to read your latest messages with them." : "Everyone here is linked."),
+    ...left.flatMap((account) => {
+      const detail = [account.also[0], messagesTo(account.messages)].filter(Boolean).join(", ");
+      const link = make("button", "main-button", "Link to someone");
+      link.onclick = () => openContact(null, on, account);
+      return previewOn(contactLine(account.name, detail), on, account.id, link);
+    }));
+  return [...(kinds.length > 1 ? [kindPicker(kinds, on)] : []), card];
 }
 
 // ---------- one person ----------
