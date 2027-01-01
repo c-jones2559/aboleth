@@ -428,16 +428,18 @@ async function start() {
   retry = start;
   $("problem").hidden = true;
   now = today();
-  if (server) open(now.day);
-  else {
+  const place = keptPlace();
+  if (!server) {
     try {
       await fetchMonth();
     } catch (error) {
       return showProblem(error);
     }
     now = today();
-    await open(now.day);
   }
+  const opening = open(place?.day || now.day);
+  if (place) returnTo(place);
+  if (!entry) await opening;
   refresh();
 }
 
@@ -1284,5 +1286,6 @@ recallFacts();
 recallOverviews();
 recallTrends();
 setUpAsk();
+setUpReturn();
 recallAchievements();
 start();
