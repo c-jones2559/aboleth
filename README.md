@@ -143,7 +143,7 @@ runs outside the container too. Everything but the reminder starts switched on. 
 - **AI summaries** turns the nightly run on and off, and sets how many old days it catches up on. Until you pick a number, `--old`
   in crontab counts. It also shows how much of your plan's limits each night used. That comes from Claude Code, which calls it
   experimental, so if it stops working the page shows tokens.
-- **Contacts** says which Discord account is who. See [below](#contacts). It's there once there's someone to link.
+- **Contacts** says which Discord or WhatsApp account is who. See [below](#contacts). It's there once there's someone to link.
 - **Reminder** sends a notification through [ntfy](https://ntfy.sh) at a time you pick, if the day has nothing in it yet.
   See [below](#reminder).
 - **Your page** has the fun facts, "On this day" and which parts show on the Day tab. A part you put away is still collected.
@@ -153,21 +153,22 @@ runs outside the container too. Everything but the reminder starts switched on. 
 
 ## Contacts
 
-A contact links one of your people to their Discord account, or to several, so that chats show the name you know
+A contact links one of your people to their Discord and WhatsApp accounts, so that chats show the name you know
 them by. Someone who isn't on your list of people can have a nickname instead. Make one in Settings, or open a chat on the
 Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
 
     ## Robin
     - person: Robin
     - discord: 1234567890 (pixelfox)
+    - whatsapp: 447700900002@s.whatsapp.net (Robin B)
 
 - Linking or messaging someone never ticks them on a day. That stays for people you tick yourself.
 - Nobody is linked for you, however alike the names are.
 - Every day there is gets the new name within a minute or so, in the Day tab, Overview and Trends. Two accounts of one person
-  become one chat. Taking a link off puts the names from Discord back. Summaries that are already written keep the
+  in the same app become one chat. Taking a link off puts the old names back. Summaries that are already written keep the
   name they were written with.
 - If you rename someone on your list of people, their chats follow.
-- Someone else who uses a contact's name on Discord is shown with their username after it.
+- Someone else who uses a contact's name is shown with their username after it, or on WhatsApp with their number.
 - For Claude a contact is still only a stand-in such as Friend-1, the same one for all their accounts. The name you
   chose, its other names from `activities.md` and the ones on Discord are all taken out of chats.
   `contacts.md` is never sent.
@@ -416,6 +417,7 @@ Every ten minutes aboleth fills in files next to `entry.md`, following the same 
 | `files.md` (files added, changed and deleted) | Nextcloud | `.env` |
 | `places.md` (where you went, distance travelled) | [Dawarich](https://dawarich.app) | `.env` and `compose.override.yaml` |
 | `discord.md` (who you wrote to, how much, direct calls) | Discord, once or twice a day | `.env` |
+| `whatsapp.md` (who you wrote to, how much) | WhatsApp, as a linked device | [`docker compose run`](#whatsapp), then `.env` |
 | `spending.md` (what you spent and where) | [Monzo](https://monzo.com) | `.env`, then `/monzo` on the page |
 | `weather.md` | [Open-Meteo](https://open-meteo.com) | `.env` |
 | `calendar.md` | Nextcloud, or your phone | `.env` |
@@ -598,6 +600,39 @@ says what's taken out first, which is the same for both, and what can get throug
 
 Left out: what other people wrote in servers, servers you've left since the package, calls in servers, and the games Discord shows.
 A call's length is the whole call, even if you joined late.
+
+### WhatsApp
+
+aboleth can read your WhatsApp as a linked device, the way WhatsApp Web does. **WhatsApp's terms don't allow clients other
+than its own**, so there's some risk of your number being banned. It uses [whatsmeow](https://github.com/tulir/whatsmeow),
+and keeps the risk down by only reading: it never sends a message, marks anything as read or shows you as online, it calls
+itself aboleth in your list of linked devices, and it stops if WhatsApp objects. That doesn't remove the risk.
+
+To link it, on the server, in aboleth's folder:
+
+1. Run `docker compose run --rm --build whatsapp link`. It shows a QR code.
+2. On your phone, open WhatsApp > Settings > Linked devices > Link a device, and scan it. Keep WhatsApp open on your phone
+   until the count of messages stops. Your phone decides how far back the history goes, and only sends it once.
+3. In `.env`, put `COMPOSE_PROFILES=whatsapp`, then run `docker compose up -d --build`
+
+`docker compose exec aboleth python collect.py` says how it's going. WhatsApp unlinks devices if your phone is offline for
+about two weeks. If that happens, or WhatsApp objects, the Settings page says so. To link it again, run
+`docker compose stop whatsapp`, do steps 1 and 2, then `docker compose up -d`. WhatsApp turns away old versions after a while,
+so if it wants a newer one, update aboleth and run step 3 again.
+
+To turn it off, remove aboleth under Linked devices on your phone, and empty the line in `.env`.
+
+**`whatsapp/session` holds the keys to the link, and whoever has them can use your WhatsApp.** Keep it out of backups you don't encrypt.
+
+The diary gets when you wrote, the name of the person or group, and how many messages. The messages themselves, from both
+sides, are in `chats/whatsapp.db`, apart from the diary. It isn't encrypted, but only the user aboleth runs as can open it.
+Tap a chat on the Day tab to read what was said that day. Days without a message from you don't list the chat.
+
+- **Nothing from WhatsApp is sent to Claude**, for summaries or for Ask: not the messages, who they're with or your notes on them.
+- Of a disappearing message it only keeps that there was one, not what it said.
+- A message stays in the file if it's deleted on WhatsApp later. If it's edited, the newer words replace the old ones.
+- Photos, voice messages and files aren't downloaded. They show as `[photo]`, with the caption if there is one.
+- Left out: calls, reactions, votes in polls, statuses and channels.
 
 ### Sending things from an iPhone
 

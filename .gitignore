@@ -6,6 +6,8 @@ chats/*
 !chats/.gitkeep
 link/*
 !link/.gitkeep
+whatsapp/session/*
+!whatsapp/session/.gitkeep
 __pycache__/
 compose.override.yaml
 import/

@@ -417,7 +417,8 @@ def make_handler(diary, password="", collector=None, claude=None, reminder=None)
                 try:
                     if not collector:
                         raise NotReady("Discord isn't connected")
-                    return self.reply(200, collector.conversation(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
+                    read = collector.whatsapp_talk if data.get("source") == "whatsapp" else collector.conversation
+                    return self.reply(200, read(parse_day(data["day"]), str(data["name"]), int(data.get("after") or 0)))
                 except NotReady as error:
                     return self.reply(200, {"problem": str(error)})
             if path == "/api/reminder/test" and reminder:  # outside the lock, because ntfy can be slow
