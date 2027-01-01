@@ -179,7 +179,7 @@ class ContactsTest(unittest.TestCase):
         for name in ("Robin", "pixelfox"):
             found = look.run(tidy_lookup({"what": "chats", "names": [name]}))
             self.assertIn("Sent by: You 2", found)
-            self.assertIn(", Robin]", found)
+            self.assertIn(", Robin on Discord]", found)
         self.assertIn("2 Discord messages, most to Robin 2", look.run(tidy_lookup({"what": "totals", "sources": ["discord"], "by": "all"})))
 
     def test_linking_leaves_the_rest_as_it_was(self):

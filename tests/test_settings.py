@@ -143,12 +143,14 @@ class SettingsTest(unittest.TestCase):
     def test_ask_is_only_told_of_what_is_on(self):
         self.assertNotIn("switched off", instructions_for())
         self.assertNotIn("{", instructions_for())
-        shape = json.dumps(shape_for(kept_back=["discord", "health"]))
+        shape = json.dumps(shape_for(kept_back=["discord", "whatsapp", "health"]))
         for word in ('"chats"', '"discord"', '"sleep"', '"heart"'):
             self.assertNotIn(word, shape)
         self.assertIn('"spending"', shape)
         with self.assertRaises(Wrong):
-            tidy_lookup({"what": "chats", "words": ["hi"]}, ["discord"])
+            tidy_lookup({"what": "chats", "words": ["hi"]}, ["discord", "whatsapp"])
+        self.assertEqual(tidy_lookup({"what": "chats", "words": ["hi"]}, ["discord"])["apps"], ["whatsapp"])
+        self.assertIn("what was said on WhatsApp, ", instructions_for(["discord"]))
         self.assertEqual(tidy_lookup({"what": "list", "sources": ["spending", "music"]}, ["spending"])["kinds"], ["music"])
 
     def test_earlier_answers_from_before_a_switch_are_not_sent(self):

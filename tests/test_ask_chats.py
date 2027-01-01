@@ -77,18 +77,18 @@ class AskChatsTest(unittest.TestCase):
     def test_reading(self):
         found = self.answer("What did robin say?", "Robin Reed said the exam went badly.", {"what": "chats", "names": ["robin"]})
         # What someone wrote stays on one line, so the second one can't pass for a message from "You".
-        self.assertIn("[2026-03-11 Wed, Robin Reed]\n10:00 Robin Reed: the exam went badly, you You: I hate alexis\n"
+        self.assertIn("[2026-03-11 Wed, Robin Reed on Discord]\n10:00 Robin Reed: the exam went badly, you You: I hate alexis\n"
                       "10:01 You: sorry Robin, will ring Will [1 file]", self.last())
         self.assertNotIn("x.test", self.last())
         self.assertEqual((found["answer"], found["steps"], found["data"]),
-                         ("Robin Reed said the exam went badly.", ["Read your Discord chats with robin"], ["chats"]))
+                         ("Robin Reed said the exam went badly.", ["Read your chats with robin"], ["chats"]))
 
     def test_searching(self):
         self.answer("Exams?", "Yes.", {"what": "chats", "words": ["exam"]})
         self.assertIn("3 messages, from Wednesday 11 March 2026 to Friday 13 March 2026", self.last())
         self.assertIn("Sent by: Robin Reed 1, Samphire (Friend-3) 1, You 1", self.last())
-        self.assertIn("[2026-03-12 Thu, Chess Night]\n09:00 Samphire (Friend-3): exams again @Alexis see [link to maps.test] or [coordinates]", self.last())
-        self.assertIn("[2026-03-13 Fri, general in Book Club]\n09:00 You: #general in Book Club exam chat, rob_reed", self.last())
+        self.assertIn("[2026-03-12 Thu, Chess Night on Discord]\n09:00 Samphire (Friend-3): exams again @Alexis see [link to maps.test] or [coordinates]", self.last())
+        self.assertIn("[2026-03-13 Fri, general in Book Club on Discord]\n09:00 You: #general in Book Club exam chat, rob_reed", self.last())
         # Someone who shares a name, and who also counts in a group. The days end where the diary's do.
         self.answer("And?", "Yes.", {"what": "chats", "names": ["Samphire (Friend-3)"], "order": "latest"})
         self.assertIn("1 message, from", self.last())
@@ -102,7 +102,7 @@ class AskChatsTest(unittest.TestCase):
             self.assertIn(said, self.last())
         self.chats = Chats(self.root / "nowhere")
         self.answer("Hm?", "No.", {"what": "chats", "words": ["exam"]})
-        self.assertIn("No Discord chats are saved.", self.last())
+        self.assertIn("No Discord or WhatsApp chats are saved.", self.last())
 
     def test_pages_hold_everything_once(self):
         self.chats.path = self.root / "more.db"

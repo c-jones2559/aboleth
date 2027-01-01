@@ -369,14 +369,15 @@ minutes, and you can close the page and come back.
 **What goes to Anthropic** is your question, the last three in that chat with their answers, the names on
 your lists in `activities.md` including people, your life timeline, and **anything in the diary that Claude then
 asks to see**: any entries, any of the collected data with your notes on it, health and spending included, and any of your saved
-[Discord](#discord) chats, with what other people wrote in them. What's never sent:
+[Discord](#discord) and [WhatsApp](#whatsapp) chats, with what other people wrote in them. What's never sent:
 
 - aboleth's passwords, keys and settings. They aren't in the diary, and no lookup can reach them
 - coordinates, which aboleth doesn't keep. The names of places can be sent
-- files and pictures from Discord, or whole links: only the site a link goes to
+- files and pictures from chats, or whole links: only the site a link goes to
 
-People, groups, channels and servers on Discord go by their real names here, or by the name you chose in
-[Contacts](#contacts). Only the summaries use stand-ins. If two people have the same name, their usernames go too.
+People, groups, channels and servers in chats go by their real names here, or by the name you chose in
+[Contacts](#contacts). Only the summaries use stand-ins. If two people have the same name, their usernames go too,
+or on WhatsApp the last digits of their number.
 Messages go as they were written, so anything private that someone typed into a chat, such as an address or a
 password, can be sent if Claude reads that part. Coordinates in a chat are taken out when aboleth recognises them.
 
@@ -630,7 +631,8 @@ Tap a chat on the Day tab to read what was said that day. Days without a message
 - **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
   groups go as stand-ins from the same list, so a contact is the same Friend-1 in both. Their phone numbers and your notes on chats
   aren't sent, but a number that someone typed in a message can be. Linking your phone doesn't get old summaries written again.
-- **Ask** doesn't get anything from WhatsApp yet.
+- **Ask** can read all of it, with real names, like Discord. Someone without a name goes by the last digits of their number,
+  and so does the number of anyone aboleth knows from WhatsApp, if it's written with its country code.
 - A switch under **What Claude sees** on the Settings page turns this off. If you had Discord off there, WhatsApp starts off too.
 - Of a disappearing message it only keeps that there was one, not what it said.
 - A message stays in the file if it's deleted on WhatsApp later. If it's edited, the newer words replace the old ones.
