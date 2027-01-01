@@ -402,7 +402,7 @@ class ChatsTest(SummariseTest):
                    calendar=Collector(self.diary, {})).night(today, **options)
         return self.asked
 
-    def test_new_days_only_without_names(self):
+    def test_chats_go_without_names(self):
         for day in (self.day, self.old):
             self.log(day)
             self.write(day, ("Friend", "2"), "2", "Alexis and robin found a flat", 1)
@@ -420,8 +420,40 @@ class ChatsTest(SummariseTest):
         self.assertEqual(self.diary.summary("day", self.day)["paragraphs"], ["You heard Robin Reed found a flat."])
         self.reply = {}
         self.assertEqual(self.night(old=1)[0], f"{self.old:%A} {self.old.day} {self.old:%B %Y}")
-        self.assertEqual(self.seen.count("nice one"), 1)
-        self.assertNotIn("Don't quote chats", self.instructions)
+        self.assertEqual(self.seen.count("nice one"), 2)  # an old day has them too
+        self.assertNotIn("robin", self.seen.casefold())
+
+    def test_old_summaries_get_the_chats_they_were_written_without(self):
+        direct, group, server, quiet, by_hand, declined, unwritten = days = [self.old - timedelta(days=n) for n in range(7)]
+        for day in days[:-1]:
+            self.log(day, f"On {day}.")
+        self.trouble = {f"On {declined}.": Declined()}
+        super().night(old=9)  # with no chats at all
+        self.trouble = {}
+        path = self.diary.summary_path("day", by_hand)
+        path.write_text(path.read_text() + "\nMine.\n")
+        for day in (direct, by_hand, declined):
+            self.write(day, ("Friend", "2"), "1", "off to the lake")
+        self.write(group, ("Group", "9"), "1", "who's for chess")
+        self.write(server, ("Channel", "7"), "1", "hello all")
+        self.write(quiet, ("Friend", "2"), "2", "are you there?")
+        SummariseTest.night(self, old=9, tonight="0")  # weeks and months after the edit
+        self.log(unwritten)
+
+        self.night(old=9, tonight="a")  # Discord hasn't been read to the end, and nothing waits for it
+        self.assertIsNotNone(self.diary.summary("day", unwritten))
+        self.read_up_to(TODAY)
+        found = Summariser(self.diary, None, chats=self.chats, calendar=Collector(self.diary, {})).mismatches(TODAY)
+        self.assertIn("Old days with chats to add to their summary: 2.", found)
+        name = "{0:%A} {0.day} {0:%B %Y}".format
+        self.diary.summary_path("day", unwritten).unlink()
+        self.assertEqual([a for a in self.night(old=1, tonight="b") if "day " in a and "week" not in a], [name(unwritten)])
+        self.assertEqual(self.night(old=1, tonight="c")[0], name(direct))
+        self.assertIn("lake", self.material_of[name(direct)])
+        self.assertEqual(self.night(old=9, tonight="d")[0], name(group))
+        self.assertEqual(self.night(old=9, tonight="e"), [])
+        self.assertIn("Mine.", path.read_text())
+        self.assertTrue(self.diary.summary("day", declined)["declined"])
 
     def test_a_day_that_had_chats_keeps_them(self):
         self.log(self.day)

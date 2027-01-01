@@ -364,6 +364,7 @@ class Summariser:
         except FileNotFoundError:
             self.notes = {}
         self.entries = self._entries()
+        self.talked = {}  # {(old day, app): whether they wrote to anyone there}
         self.waiting = None  # how many old days have no summary, once that's been counted
         self.suspects = []  # what went wrong since the last thing that worked
 
@@ -431,10 +432,10 @@ class Summariser:
         most = [f"{name}, {n} plays" for name, n in artists.most_common(1) if n >= 3]
         return "; ".join(filter(None, [facts.get("song"), *most]))
 
-    def _chats_ready(self, day, today, app="discord"):
-        """Whether to use a day's chats: all of it has been read from the app, and it's a new day or had them before."""
-        had, chats = self.notes.get(summary_key("day", day), {}).get(NOTED[app]), self.said_on[app]
-        if not chats or ((today - day).days > RECENT and not had):
+    def _chats_ready(self, day, app="discord"):
+        """Whether to use a day's chats, which is once all of it has been read from the app."""
+        chats = self.said_on[app]
+        if not chats:
             return False
         try:
             return chats.done >= self.calendar.day_start(day + timedelta(days=1))
@@ -443,21 +444,40 @@ class Summariser:
             self.said_on[app] = None
             return False
 
-    def chats_of(self, day, today):
+    def chats_of(self, day):
         """({app: the day's chats there, if there's something to send}, {where it's noted: whether they could be read})"""
-        ready = [app for app in CHATS if self._chats_ready(day, today, app)]
+        ready = [app for app in CHATS if self._chats_ready(day, app)]
         found = [app for app in ready if self.chat_material(day, app)]
         # Two apps share the room, so that a day doesn't use more of the plan.
         return ({app: self.chat_material(day, app, CHAT_LETTERS // len(found)) for app in found},
                 {note: app in ready for app, note in NOTED.items()})
 
+    def _said(self, day, app):
+        """What was said in an app on a day, without calls, photos and so on."""
+        for row in self.said_on[app].messages(self.calendar.day_start(day), self.calendar.day_start(day + timedelta(days=1))):
+            if row.text and row.text != "[call]" and not (app == "whatsapp" and JUST_A_MARK.fullmatch(row.text)):
+                yield row
+
+    def _talked(self, day, app):
+        """Whether they wrote to a person or a group in an app on an old day."""
+        if (day, app) not in self.talked:
+            self.talked[day, app] = any(row.mine and row.to[0] in ("Friend", "Group") for row in self._said(day, app))
+        return self.talked[day, app]
+
+    def _chats_to_add(self, day, names):
+        """The apps with chats that an old day's summary was written without. `names` is from new_data()."""
+        note = self.notes.get(summary_key("day", day), {})
+        if not self._ours("day", day) or note.get("tries", 0) >= TRIES:
+            return []
+        return [app for app, had in NOTED.items()
+                if (not note.get(had) or app in names) and self._chats_ready(day, app) and self._talked(day, app)]
+
     def chat_material(self, day, app="discord", letters=CHAT_LETTERS):
         """A little of what was said in an app, with stand-ins for names. It's "" if they wrote nothing there."""
         stand_ins, places, chats = StandIns(self.diary.root), {}, self.said_on[app]
         stand_ins.me = chats.me
-        for row in chats.messages(self.calendar.day_start(day), self.calendar.day_start(day + timedelta(days=1))):
-            if row.text and row.text != "[call]" and not (app == "whatsapp" and JUST_A_MARK.fullmatch(row.text)):
-                places.setdefault(tuple(row.to), []).append(row)
+        for row in self._said(day, app):
+            places.setdefault(tuple(row.to), []).append(row)
         mine = {to: sum(row.mine for row in rows) for to, rows in places.items()}
         chosen = sorted((to for to in places if mine[to]), key=lambda to: -mine[to])[:MOST_CHATS]
         parts = []
@@ -614,7 +634,7 @@ class Summariser:
             return False
         # Chats that hadn't all been read when it was written get it written once more.
         return self._behind(day, today) or ((today - day).days <= RECENT and any(
-            note.get(had) is False and self._chats_ready(day, today, app) for app, had in NOTED.items()))
+            note.get(had) is False and self._chats_ready(day, app) for app, had in NOTED.items()))
 
     def settled(self, span, day, today):
         """Whether a week, month or year is over and everything it's written from is done."""
@@ -715,13 +735,13 @@ class Summariser:
         names = set(self.new_data(day))
         if (today - day).days <= RECENT:
             for app, chats in self.said_on.items():
-                if chats and not self._chats_ready(day, today, app):
+                if chats and not self._chats_ready(day, app):
                     names.discard(app)  # it's written again when the chats are there too
             return bool(names)
-        names.discard("whatsapp")  # linking a phone brings years of it at once, and only new days are to have it
-        if names & HELD:
+        if names & HELD:  # once, with everything else there is by then
             return "mismatches" in self.notes
-        return bool(names) and not self._waiting(today)
+        # An import can bring years of WhatsApp at once, so that only counts if there's something to say about it.
+        return not self._waiting(today) and bool(names - {"whatsapp"} or self._chats_to_add(day, names))
 
     def _waiting(self, today):
         """How many old days have no summary yet. Those come before any that only have new data."""
@@ -751,11 +771,15 @@ class Summariser:
     def mismatches(self, today, old=None):
         """What `--mismatches` prints: how many summaries are out of date, and roughly what putting them right uses."""
         days = {day: names for day in self.entries if (names := self.changed(day, today))}
-        others = sum(bool(set(self.new_data(day)) - {"whatsapp"}) for day in self.entries if day not in days and (today - day).days > RECENT)
-        also = (f"Old days with other new data since: {others:,}. The nightly run rewrites those by itself, once every old day "
-                "has a summary.")
+        rest = {day: self.new_data(day) for day in self.entries if day not in days and (today - day).days > RECENT}
+        chats = {day for day, names in rest.items() if self._chats_to_add(day, names)}
+        others = sum(bool(set(names) - {"whatsapp"}) for day, names in rest.items() if day not in chats)
+        also = [f"Old days with chats to add to their summary: {len(chats):,}."] if chats else []
+        also += [f"Old days with other new data since: {others:,}."] if others else []
+        also += ["The nightly run rewrites those by itself, once every old day has a summary."] if also else []
+        others += len(chats)
         if not days:
-            return "\n".join(["No old summaries have weather or places that changed since.", *([also] if others else [])])
+            return "\n".join(["No old summaries have weather or places that changed since.", *also])
         longer = {span: {period(span, day)[0] for day in days} for span in SPANS[1:]}
         longer = {span: [first for first in firsts if self._ours(span, first)] for span, firsts in longer.items()}
         for_each = Counter(name for names in days.values() for name in names)
@@ -766,8 +790,7 @@ class Summariser:
                  "Rewriting them also rewrites up to " + ", ".join(
                      f"{len(found):,} {span}{'' if len(found) == 1 else 's'}" for span, found in longer.items()) + ".",
                  f"That's about {total:,} summaries, and roughly {said(total * plan['seven_day'], 0)}% of a weekly limit in all."]
-        if others:
-            lines.append(also)
+        lines += also
         waiting = self._waiting(today)
         if waiting:
             lines.append(f"Old days with no summary yet, which share the same number a night: {waiting:,}.")
@@ -820,7 +843,7 @@ class Summariser:
             stamps = {"data": stamped(max(self._times(day).values(), default=0)), "made": stamped(started)}
         before = self._current(span, day)
         material = self.day_material(day, today) if span == "day" else self.period_material(span, day, today)
-        what, (said_on, had) = ASKS[span][0], self.chats_of(day, today) if span == "day" else ({}, {"chats": False})
+        what, (said_on, had) = ASKS[span][0], self.chats_of(day) if span == "day" else ({}, {"chats": False})
         apps, chats = list(said_on), "".join(f"\n\nFrom {CHATS[app]} chats:\n\n{text}" for app, text in said_on.items())
         written = f"{datetime.now():%Y-%m-%d %H:%M}"
         declined, names = False, {}
@@ -1031,7 +1054,7 @@ def main():
         if wanted.show not in summariser.entries:
             sys.exit("Nothing is written on that day.")
         print(summariser.day_material(wanted.show, today))
-        for app, text in summariser.chats_of(wanted.show, today)[0].items():
+        for app, text in summariser.chats_of(wanted.show)[0].items():
             print(f"\nFrom {CHATS[app]} chats:\n\n{text}")
         return
 
