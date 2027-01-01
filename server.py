@@ -270,6 +270,8 @@ def edit_timeline(timeline, data):
         timeline.change(data["line"], *period)
     elif data["op"] == "remove":
         timeline.remove(data["line"])
+    elif data["op"] == "ended":
+        timeline.answer(data["line"], bool(data["ended"]))
     else:
         raise ValueError("Unknown change.")
 

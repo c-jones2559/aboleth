@@ -806,7 +806,7 @@ class LifeTest(unittest.TestCase):
         return dict(Status(Stats(self.diary), collector).rows(day, today))
 
     def test_timeline_file(self):
-        self.assertEqual(self.timeline.read(), {"born": "", "unread": [], "periods": []})
+        self.assertEqual(self.timeline.read(), {"born": "", "unread": [], "asks": [], "periods": []})
         self.timeline.add("2024-06", "now", "Living", "flat: top floor")
         self.timeline.set_born("2000-01-31")
         self.assertEqual(self.path.read_text(),

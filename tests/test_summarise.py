@@ -16,6 +16,7 @@ from standins import FILE, Register  # noqa: E402
 from store import Diary, read_summary  # noqa: E402
 from summarise import (ASKS, CHAT_LETTERS, SPANS, Declined, Limit, Summariser, Trouble, ask_claude, honest_quotes,  # noqa: E402
                        read_answer, shape_for, strange_figures)
+from timeline import Timeline  # noqa: E402
 
 TODAY = date(2026, 3, 20)  # a Friday
 
@@ -37,6 +38,8 @@ class SummariseTest(unittest.TestCase):
         self.asked, self.said, self.trouble, self.models, self.material_of = [], [], {}, [], {}
 
     def ask(self, instructions, material, shape, model):
+        if "periods" in shape["properties"]:
+            return {"periods": []}, "made-up-model", {}  # the one look back for the life timeline
         first = material.split("\n")[1]
         self.asked.append(first)
         self.material = self.material_of[first] = material
@@ -183,6 +186,105 @@ class SummariseTest(unittest.TestCase):
         week = summariser.period_material("week", TODAY - timedelta(days=5), TODAY)
         self.assertIn("2025-09 to now: Living: a flat, Leeds", week)
         self.assertNotIn("old job", week)
+
+    # the life timeline
+
+    def change(self, what="started", kind="Living", text="flat, York", when="2026-03-18", ends=0, words="got the keys"):
+        return {"what": what, "kind": kind, "text": text, "when": when, "ends": ends, "words": words}
+
+    def learn(self, *changes, day=TODAY - timedelta(days=1), text="We moved in and got the keys."):
+        """What's on the timeline after a night in which a day's entry was said to have these changes."""
+        self.log(day, text)
+
+        def ask(instructions, material, shape, model):
+            self.material = material
+            answer = answer_for(shape)
+            if "changes" in answer:
+                answer["changes"] = list(changes)
+            return answer, "made-up-model", {}
+        Summariser(self.diary, ask, say=self.said.append).night(TODAY)
+        path = self.root / "timeline.md"
+        return path.read_text().split("\n")[2:-1] if path.exists() else []
+
+    def test_changes_go_on_the_timeline(self):
+        self.assertEqual(self.learn(self.change(), self.change("milestone", text="passed a test", words="moved in")), [
+            "- 2026-03-18 to now: Living: flat, York (added automatically)",
+            "- 2026-03-18: Milestone: passed a test (added automatically)"])
+        self.assertIn("nothing yet", self.material)
+        self.assertRegex(self.said[-1], "2 changes to the life timeline$")
+        self.assertNotIn("York", "".join(self.said))
+        read = Timeline(self.root).read()
+        self.assertEqual([(p["text"], p["auto"], p["day"]) for p in read["periods"]],
+                         [("flat, York", True, "2026-03-19"), ("passed a test", True, "2026-03-19")])
+        # The same day again, in other words.
+        self.assertEqual(len(self.learn(self.change(text="a flat in York"), text="We got the keys at last.")), 2)
+        # Its own lines can be ended.
+        later = self.learn(self.change("ended", ends=1, when="2026-03-19", words="left the flat"), text="Keys back. I left the flat.")
+        self.assertIn("- 2026-03-18 to 2026-03-19: Living: flat, York (added automatically)", later)
+
+    def test_only_what_they_really_wrote_changes_the_timeline(self):
+        for wrong in (self.change(words="bought a house"), self.change(words="keys"), self.change(when="2026-04-01"),
+                      self.change(when="soon"), self.change(text=""), {}, "x"):
+            self.assertEqual(self.learn(wrong), [])
+        self.log(TODAY - timedelta(days=40), "We got the keys.")
+        seen = []
+        Summariser(self.diary, lambda i, m, shape, n: seen.append(shape) or (answer_for(shape), "", {}), say=self.said.append).night(TODAY, old=5)
+        self.assertFalse(any("changes" in shape["properties"] for shape in seen))
+
+    def test_their_own_lines_are_asked_about(self):
+        mine = "- 2025-09 to now: Living: student house"
+        (self.root / "timeline.md").write_text(f"# Life timeline\n\n{mine}\n- 2025-09 to now: Doing: a course\n")
+        found = self.learn(self.change(), self.change("ended", "Doing", ends=2, words="moved in"))
+        self.assertEqual(found, [mine, "- 2025-09 to now: Doing: a course", "- 2026-03-18 to now: Living: flat, York (added automatically)"])
+        self.assertIn("1. since 2025-09: Living: student house", self.material)
+        timeline = Timeline(self.root)
+        self.assertEqual([(a["text"], a["end"]) for a in timeline.asks()], [("student house", "2026-03-18"), ("a course", "2026-03-18")])
+        timeline.answer(mine, True)
+        timeline.answer("- 2025-09 to now: Doing: a course", False)
+        self.assertEqual((timeline.asks(), timeline.periods()[0].end), ([], "2026-03-18"))
+        self.assertFalse(timeline.ended("- 2025-09 to now: Doing: a course", "2026-04-02"))
+        self.assertTrue(timeline.ended("- 2025-09 to now: Doing: a course", "2026-07-02"))
+        with self.assertRaises(ValueError):
+            timeline.answer(mine, True)
+
+    def test_what_they_remove_stays_away(self):
+        timeline = Timeline(self.root)
+        self.learn(self.change())
+        timeline.remove("- 2026-03-18 to now: Living: flat, York (added automatically)")
+        self.assertFalse(timeline.found("Living", "Flat, York", "2025-01"))
+        self.assertFalse(timeline.found("Living", "the new flat", "2026-03"))
+        self.learn(day=TODAY - timedelta(days=2))
+        self.assertIn("Don't add these again:\n- 2026-03-18: Living: flat, York", self.material)
+
+    def test_their_own_homes_win(self):
+        (self.root / "timeline.md").write_text("- 2022-01 to 2023-01: Living: A\n- 2024-09 to now: Living: B\n")
+        timeline = Timeline(self.root)
+        self.assertFalse(timeline.found("Living", "C", "2022-06"))
+        self.assertFalse(timeline.found("Living", "C", "2024-08-20"))
+        self.assertTrue(timeline.found("Living", "C", "2023-04"))
+        self.assertEqual([(p.text, p.end) for p in timeline.periods()], [("A", "2023-01"), ("C", "2024-09"), ("B", "now")])
+
+    def test_looking_back_once(self):
+        old, older = date(2025, 11, 5), date(2025, 10, 5)
+        for day in (old, older):
+            self.log(day)
+        looks = []
+
+        def ask(instructions, material, shape, model):
+            if "periods" not in shape["properties"]:
+                return answer_for(shape), "made-up-model", {}
+            looks.append((material, model))
+            return {"periods": [
+                {"kind": "Doing", "text": "sixth form", "from": "2025-10", "to": "2025-11", "words": "You did things"},
+                {"kind": "Milestone", "text": "a race", "from": "2025-11-05", "to": "now", "words": "You did things"},
+                {"kind": "Doing", "text": "a guess", "from": "2025-10", "to": "now", "words": "never said this"}]}, "", {}
+        for old_days in (1, 1, 1):
+            Summariser(self.diary, ask, say=self.said.append).night(TODAY, old=old_days, tonight=f"{len(self.said)}")
+        self.assertEqual(len(looks), 1)
+        self.assertEqual(looks[0][1], "opus")
+        self.assertLess(looks[0][0].index("October 2025"), looks[0][0].index("November 2025"))
+        self.assertEqual((self.root / "timeline.md").read_text().split("\n")[2:-1], [
+            "- 2025-10 to 2025-11: Doing: sixth form (added automatically)", "- 2025-11-05: Milestone: a race (added automatically)"])
 
     def weather(self, day, words="Rain", high=12.0, low=5.0):
         self.put(day, "weather", f"---\nday: {day}\nsource: Open-Meteo.com\nweather: {words}\nhigh_c: {high}\nlow_c: {low}\n---\n")
