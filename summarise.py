@@ -296,8 +296,10 @@ def annotated(notes):
     return [f"- their note on \"{note['line']}\": {' '.join(note['text'].split())}" for note in notes]
 
 
-def collected(diary, stats, day, only=None, without=()):
-    """What was collected for a day, as text. `only` is the names of the files to use, and `without` the ones not to."""
+def collected(diary, stats, day, only=None, without=(), named=False):
+    """What was collected for a day, as text. `only` is the names of the files to use, and `without` the ones not to.
+
+    The names on Discord are stand-ins, unless it's `named`."""
     parts = []
     files = diary.facts(day)
     notes = diary.annotations(day, files)
@@ -305,9 +307,9 @@ def collected(diary, stats, day, only=None, without=()):
         name, fields, lines = file["name"], file["fields"], file["lines"]
         if name in ("summary", *without) or (only is not None and name not in only):
             continue
-        if name == "discord":  # who someone talks to in private isn't sent to Claude, only a stand-in
+        if name == "discord":
             fields = {key: value for key, value in fields.items() if key in ("messages", "in_calls")}
-            lines = StandIns(diary.root).lines(lines)
+            lines = lines if named else StandIns(diary.root).lines(lines)
         fields = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in fields.items() if v and k not in ("day", "source"))
         if name == "music":  # who was played most says more than hundreds of songs
             plays = stats.day(day).get("music", Counter())
@@ -318,7 +320,7 @@ def collected(diary, stats, day, only=None, without=()):
             lines = [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"]
         parts.append("\n".join([f"{name}: {fields}".rstrip(": "), *(f"- {line}" for line in lines),
                                 # A note on a Discord line can say who a stand-in is.
-                                *annotated(note for note in notes if note["source"] == name != "discord")]))
+                                *annotated(note for note in notes if note["source"] == name and (named or name != "discord"))]))
     return "\n\n".join(parts)
 
 

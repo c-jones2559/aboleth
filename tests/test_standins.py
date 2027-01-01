@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from ask import Asker  # noqa: E402
-from standins import FILE, Register, StandIns, swap  # noqa: E402
+from standins import FILE, STAND_IN, Names, Register, StandIns, swap  # noqa: E402
 from stats import Stats  # noqa: E402
 from store import Diary  # noqa: E402
 from summarise import Summariser  # noqa: E402
@@ -135,52 +135,49 @@ class StandInsTest(unittest.TestCase):
 
         return Asker(self.diary, Stats(self.diary), ask, threading.Lock()).answer(question, list(earlier), TODAY)["answer"]
 
-    def test_asking(self):
+    def test_ask_gets_the_real_names(self):
         self.put("entry", "---\nrating: 7\n---\n\nRang robin about chess.\n")
         self.put("discord", PAGE)
-        search = {"what": "search", "words": ["robin", "chess"], "sources": ["discord"]}
-        totals = {"what": "totals", "sources": ["discord"], "by": "all"}
-        found = self.answer("How often do I message robin?", 'Friend-1 got 31, more than Group-1. You "Rang Friend-1 about chess".',
-                            search, totals, {"what": "days", "dates": [f"{DAY}"], "sources": ["all"]}, {"what": "list", "sources": ["discord"]})
-        self.nothing_real_in(*self.sent[1:])
-        self.assertIn('"Friend-1" in Discord messages: 1 day, 31 messages', self.sent[1])
-        self.assertIn('"Friend-1" in Discord calls: 1 day, 1h 20m in total', self.sent[1])
-        self.assertIn("How often do I message Friend-1?", self.sent[1])
-        self.assertIn("45 Discord messages, most to Friend-1 31, Channel-1 in Server-1 10", self.sent[2])
-        self.assertIn("Rang Friend-1 about chess.", self.sent[3])
-        self.assertEqual(found, 'robin got 31, more than Chess Night. You "Rang robin about chess".')
+        found = self.answer("How often do I message robin?", "Robin got 31.",
+                            {"what": "search", "words": ["robin"], "sources": ["discord"]},
+                            {"what": "totals", "sources": ["discord"], "by": "all"},
+                            {"what": "days", "dates": [f"{DAY}"], "sources": ["all"]}, earlier=[("Who most?", "Robin, in Book Club.")])
+        self.assertIn("Robin, in Book Club.", self.sent[0])
+        self.assertIn("How often do I message robin?", self.sent[1])
+        self.assertIn('"robin" in Discord messages: 1 day, 31 messages', self.sent[1])
+        self.assertIn('"robin" in Discord calls: 1 day, 1h 20m in total', self.sent[1])
+        self.assertIn("45 Discord messages, most to Robin 31, general in Book Club 10", self.sent[2])
+        self.assertIn("Rang robin about chess.", self.sent[3])
+        self.assertIn("- 10:12 to 22:40 Robin: 31 messages", self.sent[3])
+        self.assertIn("- 19:00 Call with Robin, Alexis (1h 20m)", self.sent[3])
+        self.assertEqual(found, "Robin got 31.")
+        for text in self.sent:
+            self.assertNotRegex(text, STAND_IN)
 
-        # Searched for before anything from Discord was in it, and then again by the stand-in.
-        self.answer("Who do I ring most, robin?", "Friend-1.", {"what": "search", "words": ["robin"]}, totals,
-                    {"what": "search", "words": ["Friend-1"]})
-        self.assertIn("Rang robin", self.sent[1])
-        self.nothing_real_in(*self.sent[2:])
-        self.assertIn('"Friend-1" in entries: 1 day', self.sent[3].split("You asked for")[-1])
-
-        # A name that wasn't searched for, and one from an earlier answer.
-        self.answer("Was it more than Alexis?", "No.", totals, earlier=[("Who most?", "Robin, in Book Club.")])
-        self.nothing_real_in(self.sent[1])
-        self.assertNotIn("Robin", self.sent[0])
-
-    def test_trends_and_summaries(self):
+    def test_ask_reads_trends_and_summaries_as_they_are(self):
         for n in range(60):
             day = TODAY - timedelta(days=n)
             self.put("entry", f"---\nrating: {8 if n % 3 == 0 else 5 + n % 2}\nactivities: [walk]\n---\n\nOut.\n", day)
             self.put("discord", PAGE if n % 3 == 0 else "---\nmessages: 1\n---\n\n- 11:00 Alexis: 1 message\n", day)
         self.diary._write(self.diary.summary_path("day", DAY), "---\ntitle: Robin rang\n---\n\nRobin called about Book Club.\n")
         self.answer("How was Robin?", "Fine.", {"what": "trends"}, {"what": "trends", "name": "robin"}, {"what": "summaries", "by": "day"})
-        self.nothing_real_in(*self.sent[1:])
-        self.assertIn("Discord: Friend-1: rated 8 on 20 days", self.sent[1])
-        self.assertIn("Discord: Friend-1: on 20 of 60 days", self.sent[2])
-        self.assertIn("Friend-1 rang\nFriend-1 called about Server-1.", self.sent[3])
+        self.assertIn("Discord: Robin: rated 8 on 20 days", self.sent[1])
+        self.assertIn("Discord: Robin: on 20 of 60 days", self.sent[2])
+        self.assertIn("Robin rang\nRobin called about Book Club.", self.sent[3])
 
-    def test_questions_without_discord_are_as_before(self):
-        self.put("entry", "---\nrating: 7\n---\n\nSaw Robin.\n")
-        self.put("discord", PAGE)
-        self.assertEqual(self.answer("When did I see Robin?", "You saw Robin on the 11th.", {"what": "search", "words": ["Robin"]}),
-                         "You saw Robin on the 11th.")
-        self.assertIn("Saw Robin.", self.sent[1])
-        self.assertNotIn("messages", self.sent[1])
+    def test_telling_people_apart(self):
+        register = Register()
+        register.give("Friend", "1", "Sam", also="sam_one")
+        register.give("Friend", "2", "sam")
+        register.give("Friend", "3", "You", also="yew")
+        register.give("Server", "50", "Book Club")
+        register.give("Channel", "51", "general", "50")
+        self.save(register)
+        names = Names(self.root)
+        self.assertEqual([names.name(names.place("Friend", n)) for n in "1239"], ["Sam (sam_one)", "sam (Friend-2)", "You (yew)", "someone"])
+        self.assertEqual(names.name(names.place("Channel", "51")), "general in Book Club")
+        self.assertEqual((names.find("Sam"), names.find("sam (sam_one)")), (["Friend-1", "Friend-2"], ["Friend-1"]))
+        self.assertEqual(names.find("general in Book Club"), ["Channel-1"])
 
 
 if __name__ == "__main__":

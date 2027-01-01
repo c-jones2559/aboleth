@@ -105,8 +105,7 @@ class AskTest(unittest.TestCase):
         self.assertIn('"farewell" in entries: 1 day', self.look("search", words=["farewell"]))
         for asked in ({}, {"sources": ["spending", "discord"]}):
             day = self.look("days", dates=["2025-06-01"], **asked)
-            self.assertEqual(day.count("farewell cake"), 1)
-            self.assertNotIn("cousin", day)
+            self.assertEqual((day.count("farewell cake"), day.count("farewell cousin")), (1, 1))
 
     def test_counting_names_and_time(self):
         for day in ("2024-02-01", "2025-02-01", "2025-02-02"):
