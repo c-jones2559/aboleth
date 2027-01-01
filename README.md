@@ -651,6 +651,30 @@ The diary gets when you wrote, the name of the person or group, and how many mes
 sides, are in `chats/whatsapp.db`, apart from the diary. It isn't encrypted, but only the user aboleth runs as can open it.
 Tap a chat on the Day tab to read what was said that day. Days without a message from you don't list the chat.
 
+#### Older messages, from an iPhone backup
+
+The phone only sends a linked device part of its history, which can be about the last three years. A backup of the iPhone on a
+computer has all that's still on the phone. To see if that's worth it, scroll up in an old chat on the phone first: what
+isn't there isn't in a backup either. On Windows, with the Apple Devices app or iTunes:
+
+1. Connect the iPhone with a cable, open the app and pick the iPhone. Under General, choose to back up to this computer, leave
+   **Encrypt local backup** off, and press Back Up Now. It can need as much free space as the phone has in use.
+2. In PowerShell, this finds the one file that's needed and sends it to the server. Change the address at the end.
+
+       $f = Get-ChildItem "$env:USERPROFILE\Apple\MobileSync\Backup", "$env:APPDATA\Apple Computer\MobileSync\Backup" -Recurse -Filter 7c7fba66680ef796b916b067077cc246adacf01d -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+       scp $f.FullName you@server:aboleth/import/ChatStorage.sqlite
+
+3. On the server, in aboleth's folder, this says what would be added, and the same without `--look` adds it:
+
+       python3 whatsapp_import.py import/ChatStorage.sqlite --look
+
+4. Delete the file on the server, and the backup on the computer: it isn't encrypted and has far more in it than WhatsApp.
+
+It only adds what's missing and never changes what's there, so it can be run again. Messages from the 90 days before the backup are left to
+the linked device, because the file doesn't say which ones are set to disappear. Chats or messages deleted from the phone aren't in a backup.
+
+#### What's done with it
+
 - **Summaries use it as they do [Discord](#discord)**: how much you wrote to who, and for new days a little of what was said. People and
   groups go as stand-ins from the same list, so a contact is the same Friend-1 in both. Their phone numbers and your notes on chats
   aren't sent, but a number that someone typed in a message can be. Linking your phone doesn't get old summaries written again.
