@@ -122,6 +122,13 @@ class WhatsAppTest(unittest.TestCase):
         club = self.collector.whatsapp_talk(date(2026, 7, 15), "Book Club")
         self.assertEqual((club["messages"][0]["who"], club["account"]), ("Robin", None))
 
+    def test_someones_own_page(self):
+        self.save(("2026-07-15T12:31", ROBIN, None, "hello"), ("2026-07-16T02:00", ROBIN, ROBIN, "hi"), ("2026-07-18T14:02", CLUB, ROBIN, "all"),
+                  names={ROBIN: "Robin"})
+        self.assertEqual(self.collector.about_account("whatsapp", ROBIN), {
+            "name": "Robin", "also": ["+447700900002"], "mine": 1, "theirs": 1, "first": "2026-07-15", "last": "2026-07-15"})
+        self.assertEqual(self.collector.about_account("whatsapp", ALEX), {"name": "+447700900003", "also": []})
+
     def test_the_page_asks_for_it(self):
         self.save(("2026-07-15T12:31", ROBIN, None, "hello"), names={ROBIN: "Robin"})
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Diary(self.root), "", self.collector))

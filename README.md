@@ -67,7 +67,7 @@ Tap anything collected on the Day tab to add a note to it, such as what a paymen
 change later, such as a payment that settles for more, and its note follows it. If the line goes away, the
 note stays at the end of that list. Ask and the summaries can read notes, but the summaries don't get those on Discord or WhatsApp lines.
 
-**Stats** has three pages: Overview, Trends and [Achievements](#achievements). Tapping it goes back to the last one you had open.
+**Stats** has four pages: Overview, Trends, [Achievements](#achievements) and [Contacts](#contacts). Tapping it goes back to the last one you had open.
 
 **Overview** shows a week, month or year in the colours of its ratings: how each day went, the best and
 hardest days, goals, sleep, steps, places, spending, music and the rest. People, games and activities are
@@ -153,8 +153,13 @@ runs outside the container too. Everything but the reminder starts switched on. 
 
 ## Contacts
 
+**Contacts**, under Stats, lists everyone you've ever ticked from A to Z. Slide along the letters at the side to
+jump, or search by any name they go by. Tap someone for a page about them: how often you've ticked them, the last days
+together, how you rated those days, who else was there, and their messages on Discord and WhatsApp once those are linked.
+Messages are only counted in your own chat with them, not in groups.
+
 A contact links one of your people to their Discord and WhatsApp accounts, so that chats show the name you know
-them by. Someone who isn't on your list of people can have a nickname instead. Make one in Settings, or open a chat on the
+them by. Someone who isn't on your list of people can have a nickname instead. Start from their page, or open a chat on the
 Day tab and tap "Who is this?". They're kept in `contacts.md`, which you can also edit by hand:
 
     ## Robin

@@ -34,7 +34,7 @@ from discord_history import LOST, Closed, Discord
 from discord_history import Trouble as DiscordTrouble
 from monzo import Monzo, Trouble
 from store import Diary, dump_scalar, load_scalar, split_document
-from whatsapp import GROUP, PERSON, WhatsApp, mentions, person, title
+from whatsapp import GROUP, PERSON, UNKNOWN, WhatsApp, mentions, person, title
 from whatsapp import kind as whatsapp_kind
 
 EVERY = 600  # seconds between checks
@@ -1670,6 +1670,23 @@ class Collector:
         except sqlite3.Error:
             people = []
         return {"discord": sorted(found, key=busiest), "whatsapp": sorted(people, key=busiest)}
+
+    def about_account(self, kind, number):
+        """{mine, theirs, first, last, name, also} for the chat with one account, or None."""
+        if kind == "whatsapp":
+            names, called = self.whatsapp.names(), person({}, number)
+            about = {"name": person(names, number), "also": [called] if number in names and called != UNKNOWN else []}
+            found = self.whatsapp.between(number)
+        else:
+            with self.lock, closing(self._open()) as db:
+                known = standins.Register(self._note(db, "discord names")).known
+            stand_in = known["ids"].get(f"Friend {number}")
+            about = {"name": known["names"][stand_in], "also": known["also"].get(stand_in, [])} if stand_in else {}
+            found = self.chats.between(("Friend", number))
+        if found:
+            mine, theirs, first, last = found
+            about.update(mine=mine, theirs=theirs, first=self.day_of(first).isoformat(), last=self.day_of(last).isoformat())
+        return about or None
 
     def known_chats(self):
         """({person's id: the direct chat with them}, the ids of the groups)"""

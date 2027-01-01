@@ -13,12 +13,15 @@ What's in brackets is there for whoever reads the file. Lines this can't read ar
 This only says what chats are called. Nothing here ever ticks anyone: that's for people who were talked to for real."""
 
 import re
+from collections import Counter
 
-from store import Diary, is_list, resolver
+from stats import days_between
+from store import Diary, is_list, resolver, settler
 
 START = "# Contacts\n\nWhich accounts belong to who. See the README.\n"
 KINDS = ("discord", "whatsapp")
 LONGEST = 60
+LATEST, MOST = 5, 6  # days, and others who were there, on someone's page
 _LINK = re.compile(r"\s*[-*]\s+(\w+)\s*:\s*(\S.*?)\s*")
 _ACCOUNT = re.compile(r"([\w.+@:-]+)(?:\s+\((.*)\))?")
 
@@ -145,3 +148,41 @@ class Contacts:
             if contact["name"] == key:
                 return n
         raise ValueError("That contact has changed, so open it again.")
+
+
+def about(diary, stats, name, today, account=lambda kind, number: None):
+    """Everything someone's own page shows, or None if there's nobody by that name.
+
+    `account` is asked with a kind and an id, and gives what's known about the messages with it."""
+    groups = diary.groups()
+    people = people_in(groups)
+    key = people["key"] if people else "people"
+    item = next((item for item in (people["items"] if people else ()) if item["name"] == name), None)
+    contact = next((c for c in Contacts(diary).read() if c["name"] == name), None)
+    settle, began = settler(groups), stats.first_entry()
+    with_them, others, ratings, usual, calls = [], Counter(), [], [], {}
+    for day in days_between(began, today) if began else ():
+        facts = stats.day(day)
+        rating = facts.get("rating")
+        if rating is not None:
+            usual.append(rating)
+        if contact and name in facts.get("calls", ()):
+            calls[day] = facts["calls"][name] or 0
+        there = settle({k: v for k, v in facts.get("ticked", {}).items() if k in settle.keys}).get(key, [])
+        if name in there:
+            with_them.append([day.isoformat(), rating])
+            others.update(other for other in there if other != name)
+            if rating is not None:
+                ratings.append(rating)
+    if not (item or contact or with_them):
+        return None
+    return {
+        "name": name, "person": bool(item or with_them or contact["person"]), "contact": contact, "group": key,
+        "aliases": item["aliases"] if item else [],
+        "days": len(with_them), "first": with_them[0][0] if with_them else "", "latest": with_them[:-LATEST - 1:-1],
+        "rating": sum(ratings) / len(ratings) if len(ratings) >= 3 else None, "usual": sum(usual) / len(usual) if usual else None,
+        "others": others.most_common(MOST),
+        "calls": {"days": len(calls), "minutes": sum(calls.values()), "last": max(calls).isoformat()} if calls else None,
+        "accounts": {kind: [{**a, **(account(kind, a["id"]) or {})} for a in listed]
+                     for kind, listed in (contact["accounts"] if contact else {}).items()},
+    }
