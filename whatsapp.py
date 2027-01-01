@@ -1,10 +1,13 @@
 """Reads what was said on WhatsApp from the file that the linked device keeps (the whatsapp folder has that part).
 
-The file is chats/whatsapp.db. Nothing here writes to it, and nothing here talks to WhatsApp.
+The file is chats/whatsapp.db. Nothing here writes to it, and nothing here talks to WhatsApp. To link a phone from the
+page, Door passes on the request to the part that does.
 """
 
+import json
 import os
 import re
+import socket
 import sqlite3
 from collections import namedtuple
 from contextlib import closing
@@ -20,6 +23,25 @@ CHUNK = 2000  # how many messages to read at a time
 
 Message = namedtuple("Message", "chat at mine author text")
 Said = namedtuple("Said", "id at to by mine text files")  # the same as a message in chats.py
+
+
+class Door:
+    """The way to the linked device's own container, a socket in a folder that only the two share (whatsapp/door.go)."""
+
+    def __init__(self, folder=None):
+        self.path = Path(folder or os.environ.get("ABOLETH_DOOR") or Path(__file__).parent / "whatsapp" / "door") / "whatsapp.sock"
+
+    def say(self, word):
+        """What it answers to "look", "link" or "stop": {state, problem, code, messages}. None if it isn't running."""
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as line:
+                line.settimeout(5)
+                line.connect(str(self.path))
+                line.sendall(word.encode() + b"\n")
+                with line.makefile("rb") as answer:
+                    return json.loads(answer.read())
+        except (OSError, ValueError):
+            return None
 
 
 class WhatsApp:

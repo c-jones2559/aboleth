@@ -53,6 +53,7 @@ class DiscordTest(unittest.TestCase):
         self.messages = {"10": [], "50": []}  # everything there is, by chat or server
         self.instead = []  # (status, headers, body) to answer with first
         self.asked = []
+        self.token = TOKEN  # the one it should come with
         self.waits = []
         test = self
 
@@ -61,7 +62,7 @@ class DiscordTest(unittest.TestCase):
                 address = urllib.parse.urlsplit(self.path)
                 query = dict(urllib.parse.parse_qsl(address.query))
                 test.asked.append(address.path)
-                test.assertEqual((self.headers["Authorization"], self.headers["User-Agent"]), (TOKEN, "aboleth"))
+                test.assertEqual((self.headers["Authorization"], self.headers["User-Agent"]), (test.token, "aboleth"))
                 status, headers, body = test.instead.pop(0) if test.instead else (200, {}, test.answer(address.path, query))
                 body = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(status)
@@ -84,7 +85,7 @@ class DiscordTest(unittest.TestCase):
 
     def make(self, begin="everything"):
         collector = Collector(Diary(self.root), {"DISCORD_TOKEN": TOKEN, "ABOLETH_TZ": "Europe/London", "DISCORD_FROM": begin,
-                                                     "ABOLETH_CHATS": str(self.root.parent)})
+                                                     "ABOLETH_CHATS": str(self.root.parent), "ABOLETH_KEYS": str(self.root.parent / "keys")})
         collector.discord.stop = mock.Mock(wait=self.waits.append, is_set=lambda: False)
         collector.discord.nudge = mock.Mock(wait=self.waits.append)
         return collector
@@ -503,6 +504,42 @@ class DiscordTest(unittest.TestCase):
         self.assertEqual((headers["Cache-Control"], found["messages"][0]["text"]), ("no-store", SECRET))
         with urllib.request.urlopen(urllib.request.Request(address + "/api/offline?tz=Europe/London", headers={"Cookie": cookie})) as reply:
             self.assertNotIn(SECRET, reply.read().decode())
+
+    def test_a_new_token_from_the_page(self):
+        new, file = "another-made-up.token", self.root.parent / "keys" / "discord.json"
+        old = self.collector.discord
+        old.visit()
+        old.quiet, old.pace, self.token = 0, 3, new
+        with mock.patch.object(Discord, "start") as start, mock.patch("discord_history.PACE", 0), mock.patch.object(threading.Event, "wait", lambda event, seconds=None: self.waits.append(seconds)):
+            # Nothing changes when Discord won't have it, and the token isn't in what's said.
+            for instead, body, reason in (((401, {}, {}), {"id": ME}, "didn't accept"), ((200, {}, {"id": "9"}), {"id": "9"}, "different account"),
+                                          ((403, {}, {"code": 40002}), None, "check the account")):
+                self.instead = [instead]
+                with self.assertRaises(ValueError) as caught:
+                    self.collector.link_discord(new)
+                self.assertIn(reason, str(caught.exception))
+                self.assertNotIn(new, str(caught.exception))
+            for bad in ("", "short", "two words that are long enough", "é" * 30, None, 5, "line\nbreak" * 5):
+                self.assertRaises(ValueError, self.collector.link_discord, bad)
+            self.assertIs(self.collector.discord, old)
+            self.assertFalse(file.exists() or start.called)
+
+            old.stop, old.nudge, self.asked = threading.Event(), threading.Event(), []
+            self.assertEqual(self.collector.link_discord(f' "{new}"\n'), "")
+            self.assertEqual((self.asked, start.call_count), (["/users/@me"], 1))
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            fresh = self.collector.discord
+            self.assertEqual((fresh.token, fresh.pace, fresh.turn), (new, 3, old.turn))  # no faster than before
+            self.assertRaisesRegex(Trouble, "switched off", old.get, "/users/@me")  # and the old one asks nothing more
+            self.assertEqual(len(self.asked), 1)
+            self.assertEqual(self.make().discord.token, new)  # also after a restart
+
+            fresh.quiet = self.now + 3000  # Discord wants to be left alone, so it's saved without asking
+            self.assertIn("slow down", self.collector.link_discord(new))
+            self.assertEqual((len(self.asked), self.collector.discord.quiet), (1, self.now + 3000))
+
+            self.collector.forget_discord()
+            self.assertEqual((file.exists(), self.collector.discord.token), (False, TOKEN))  # the one in .env
 
     def test_once_a_night(self):
         discord = self.collector.discord

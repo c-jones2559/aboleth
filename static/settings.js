@@ -27,6 +27,7 @@ const choices = () => ({ hidden: [], fun_facts: true, on_this_day: true, ...serv
 const isPutAway = (section) => choices().hidden.includes(section);
 
 function enterSettings() {
+  closeLinking();
   renderHead();
   renderSettings();
   fetchSettings();
@@ -124,7 +125,7 @@ function connectionsCard({ connections, ask }) {
   card.append(list);
   const off = rows.filter((row) => !used.includes(row)).map(({ name }) => name);
   if (off.length) card.append(make("p", "hint", `Not set up: ${listed(off)}.`));
-  card.append(make("p", "hint", "Keys and passwords aren't shown here. They stay in .env on the server."));
+  card.append(make("p", "hint", "Keys and passwords are kept on the server and never shown here."));
   return card;
 }
 
@@ -310,7 +311,7 @@ function renderSettings() {
   if (!settingsPage) {
     if (!settingsProblem) nodes.push(make("p", "hint", "Getting your settings…"));
   } else {
-    nodes.push(connectionsCard(settingsPage), claudeCard(settingsPage), summariesCard(settingsPage), ...(settingsPage.contacts === null ? [] : [contactsCard(settingsPage)]), ...(settingsPage.reminder ? [reminderCard(settingsPage)] : []), pageCard(), housekeepingCard(settingsPage));
+    nodes.push(connectionsCard(settingsPage), ...(settingsPage.linking ? [linkingCard(settingsPage)] : []), claudeCard(settingsPage), summariesCard(settingsPage), ...(settingsPage.contacts === null ? [] : [contactsCard(settingsPage)]), ...(settingsPage.reminder ? [reminderCard(settingsPage)] : []), pageCard(), housekeepingCard(settingsPage));
   }
   $("settings").replaceChildren(...nodes);
   if (focused) [...document.querySelectorAll("#settings [data-name]")].find((node) => node.dataset.name === focused)?.focus({ preventScroll: true });

@@ -1,6 +1,7 @@
 // Command whatsapp is a linked device that reads your WhatsApp and saves what was said for aboleth.
 //
-// "whatsapp link" shows a QR code to scan with your phone. Without that it stays connected and saves what arrives.
+// "whatsapp link" shows a QR code to scan with your phone. Without that it stays connected and saves what arrives, and can
+// be linked from aboleth's Settings page (door.go).
 // It never sends a message, marks anything as read or shows you as online. The WhatsApp library it uses tells WhatsApp
 // that messages arrived, as every linked device has to, in the way that doesn't show as ticks for the sender.
 //
@@ -48,6 +49,14 @@ type reader struct {
 	saved  *saved
 	latest atomic.Int64  // when history last arrived
 	over   chan struct{} // WhatsApp has objected, or the device is no longer linked
+	gone   atomic.Bool   // it's the second of those
+}
+
+func newReader(device *store.Device, saved *saved, log waLog.Logger) *reader {
+	r := &reader{client: whatsmeow.NewClient(device, log), saved: saved, over: make(chan struct{}, 1)}
+	r.client.SynchronousAck = true // a message that couldn't be saved is sent again
+	r.client.AddEventHandlerWithSuccessStatus(r.handle)
+	return r
 }
 
 func main() {
@@ -78,10 +87,6 @@ func run(ctx context.Context, link bool) error {
 	if err := container.Upgrade(ctx); err != nil {
 		return fmt.Errorf("couldn't open the session folder: %w", err)
 	}
-	device, err := container.GetFirstDevice(ctx)
-	if err != nil {
-		return err
-	}
 
 	// What your phone shows under Linked devices, and a request for as much history as it will send.
 	store.SetOSInfo("aboleth", [3]uint32{1, 0, 0})
@@ -90,49 +95,45 @@ func run(ctx context.Context, link bool) error {
 	store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(10000)
 	store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = proto.Uint32(10240)
 
-	r := &reader{client: whatsmeow.NewClient(device, log), saved: saved, over: make(chan struct{}, 1)}
-	r.client.SynchronousAck = true // a message that couldn't be saved is sent again
-	r.client.AddEventHandlerWithSuccessStatus(r.handle)
-	defer r.client.Disconnect()
+	k := newKeeper(container, saved, log)
 	if link {
+		r, err := k.current(ctx)
+		if err != nil {
+			return err
+		}
+		defer r.client.Disconnect()
 		return r.link(ctx)
 	}
-	return r.stay(ctx)
+	door, err := k.open(filepath.Join(folder("ABOLETH_DOOR", "/door"), "whatsapp.sock"))
+	if err != nil { // the reading goes on without
+		fmt.Println("It can't be linked from the Settings page:", err)
+	} else {
+		defer door.Close()
+	}
+	return k.stay(ctx)
 }
 
-// stay keeps the connection open. Without one it waits instead of ending, so that Docker doesn't start it over and over.
-func (r *reader) stay(ctx context.Context) error {
-	if r.client.Store.ID == nil {
-		// Why it was unlinked is worth more than that it is.
-		if r.saved.note("problem") == "" {
-			r.saved.setNote("problem", "it isn't linked to your phone yet")
-		}
-		fmt.Println("Not linked. Stop this, and run: docker compose run --rm whatsapp link")
-		<-ctx.Done()
-		return nil
-	}
-	if err := r.connect(ctx); err != nil {
-		return err // Docker tries again, waiting longer each time
-	}
+// keep saves what arrives until it's told to end or WhatsApp objects. It says whether the device isn't linked any more.
+func (r *reader) keep(ctx context.Context) bool {
 	every := time.NewTicker(tidyEvery)
 	defer every.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return false
 		case <-r.over:
-			r.client.Disconnect()
-			<-ctx.Done()
-			return nil
+			return r.gone.Load()
 		case <-every.C:
 			r.tidy(ctx)
 		}
 	}
 }
 
+var errUnreachable = errors.New("couldn't connect to WhatsApp")
+
 func (r *reader) connect(ctx context.Context) error {
 	if err := r.client.ConnectContext(ctx); err != nil {
-		return fmt.Errorf("couldn't connect to WhatsApp: %w", err)
+		return fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	return nil
 }
@@ -141,23 +142,39 @@ func (r *reader) link(ctx context.Context) error {
 	if r.client.Store.ID != nil {
 		return errors.New("it's already linked. To link it again, remove aboleth under Linked devices on your phone first")
 	}
-	codes, err := r.client.GetQRChannel(ctx)
+	fmt.Println("On your phone, open WhatsApp > Settings > Linked devices > Link a device, and scan this. It changes every so often.")
+	if err := r.scan(ctx, ctx, func(code string) {
+		fmt.Println()
+		qrterminal.GenerateHalfBlock(code, qrterminal.L, os.Stdout)
+	}); err != nil {
+		return err
+	}
+	return r.firstHistory(ctx)
+}
+
+// scan shows one code after another until a phone has scanned one. The connection lasts as long as `ctx`, and the codes as `attempt`.
+func (r *reader) scan(ctx, attempt context.Context, show func(code string)) error {
+	codes, err := r.client.GetQRChannel(attempt)
 	if err != nil {
 		return err
 	}
 	if err := r.connect(ctx); err != nil {
 		return err
 	}
-	fmt.Println("On your phone, open WhatsApp > Settings > Linked devices > Link a device, and scan this. It changes every so often.")
-	for item := range codes {
+	for {
+		var item whatsmeow.QRChannelItem
+		select {
+		case <-attempt.Done():
+			return attempt.Err()
+		case item = <-codes:
+		}
 		switch item.Event {
 		case whatsmeow.QRChannelEventCode:
-			fmt.Println()
-			qrterminal.GenerateHalfBlock(item.Code, qrterminal.L, os.Stdout)
+			show(item.Code)
 		case whatsmeow.QRChannelSuccess.Event:
-			return r.firstHistory(ctx)
+			return nil
 		case whatsmeow.QRChannelTimeout.Event:
-			return errors.New("nobody scanned it in time. Run it again for a new one")
+			return errors.New("nobody scanned it in time. Try again for a new one")
 		case whatsmeow.QRChannelClientOutdated.Event:
 			return errors.New(outdated)
 		case whatsmeow.QRChannelEventPasskeyRequest:
@@ -168,7 +185,11 @@ func (r *reader) link(ctx context.Context) error {
 			return fmt.Errorf("WhatsApp didn't link it (%s)", item.Event)
 		}
 	}
-	return ctx.Err()
+}
+
+// settled says whether the history seems to have arrived.
+func (r *reader) settled(began time.Time) bool {
+	return time.Since(time.Unix(0, r.latest.Load())) > quiet || time.Since(began) > longest
 }
 
 // firstHistory waits for what the phone sends after linking. If it's cut short, the rest arrives on the next connection.
@@ -191,7 +212,7 @@ func (r *reader) firstHistory(ctx context.Context) error {
 			fmt.Printf("%d messages so far\n", n)
 			before = n
 		}
-		if time.Since(time.Unix(0, r.latest.Load())) > quiet || time.Since(began) > longest {
+		if r.settled(began) {
 			r.tidy(ctx)
 			fmt.Println("That seems to be all. Start the reader now, as the README says. Anything more arrives by itself.")
 			return nil
@@ -237,6 +258,7 @@ func (r *reader) handle(event any) bool {
 			err = r.saved.setNames(map[string]string{event.JID.String(): event.Name.Name})
 		}
 	case *events.LoggedOut:
+		r.gone.Store(true)
 		r.objected(fmt.Sprintf("it was unlinked (%s). Link it again if your account is fine", event.Reason))
 	case *events.TemporaryBan:
 		r.objected("WhatsApp has banned your account for a while. Unlink aboleth on your phone")

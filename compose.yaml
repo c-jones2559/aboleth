@@ -7,9 +7,10 @@ services:
       - "8721:8721"
     volumes:
       - ./diary:/diary
-      - ./keys:/keys # the connection to Monzo, kept apart from the diary
+      - ./keys:/keys # the connection to Monzo and the Discord token, kept apart from the diary
       - ./chats:/chats # what was said on Discord and WhatsApp, kept apart from the diary
       - ./link:/link:ro # the way to Claude, if you turn on the Ask tab
+      - ./whatsapp/door:/door:ro # the way to ask the part below to link your WhatsApp
     environment:
       ABOLETH_PASSWORD: "${ABOLETH_PASSWORD:-}"
       ABOLETH_LAT: "${ABOLETH_LAT:-}"
@@ -43,3 +44,4 @@ services:
     volumes:
       - ./chats:/chats
       - ./whatsapp/session:/session # the keys to the link. Whoever has them can use your WhatsApp
+      - ./whatsapp/door:/door # where aboleth's Settings page asks for a link. It can't get at the keys

@@ -9,13 +9,17 @@ and stops as soon as Discord objects. https://docs.discord.com/developers has th
 
 import http.client
 import json
+import os
+import re
 import sqlite3
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
+from pathlib import Path
 
 API = "https://discord.com/api/v10"
 PACE = 2  # seconds between requests, at the very least
@@ -53,7 +57,11 @@ class Later(Trouble):
 
 
 class Stopped(Trouble):
-    """Discord objected, so nothing more is asked until aboleth is restarted."""
+    """Discord objected, so nothing more is asked until aboleth is restarted or gets a new token."""
+
+
+class Refused(Stopped):
+    """The token isn't any good."""
 
 
 class Waiting(Trouble):
@@ -90,6 +98,44 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class Token:
+    """The token that was put in on the Settings page. It's in the keys folder, apart from the diary, and only we can read it."""
+
+    def __init__(self, folder):
+        self.path = Path(folder) / "discord.json"
+
+    def read(self):
+        try:
+            return str(json.loads(self.path.read_text(encoding="utf-8"))["token"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return ""
+
+    @staticmethod
+    def tidy(text):
+        """A token however it was pasted. What's wrong with it is said without repeating it."""
+        text = text.strip().strip("\"'").strip() if isinstance(text, str) else ""
+        if not re.fullmatch(r"[!-~]{20,300}", text):
+            raise ValueError("That doesn't look like a Discord token. It's one long word, with no spaces.")
+        return text
+
+    def save(self, token):
+        """Swaps in the new file whole."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=".saving-")  # only we can read these
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({"token": token}, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, self.path)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+
+    def forget(self):
+        self.path.unlink(missing_ok=True)
+
+
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
@@ -115,6 +161,7 @@ class Discord:
         self.load, self.save, self.zone, self.done = load, save, zone, done
         self.status = "working, starting"
         self.stop = threading.Event()
+        self.ended = False  # another one took over, so this one asks nothing more
         self.turn = threading.Lock()  # one request at a time, whoever it's for
         self.quiet = None  # when Discord said it can be asked again. That and the next are kept on disk
         self.pace = PACE  # seconds between requests, which grows each time Discord says it's too fast
@@ -165,10 +212,12 @@ class Discord:
             if left > PATIENCE:
                 raise Later(f"Discord asked to slow down, so the rest comes after {self._clock(self.quiet)}", left)
             self.stop.wait(max(self.pace, self.allowed, left))
+            if self.ended:
+                raise Trouble("it was switched off")
             try:
                 status, headers, body = self._once(path, params, *([7] if tapped else []))
             except ValueError:  # a line break or an odd letter in the token. The error would show it
-                raise Stopped("DISCORD_TOKEN has something in it that can't be part of a token") from None
+                raise Refused("the token has something in it that can't be part of one") from None
             except (OSError, http.client.HTTPException) as error:
                 raise Trouble(f"couldn't reach it ({type(error).__name__})") from None
             try:
@@ -189,7 +238,7 @@ class Discord:
                     raise Later("Discord asked for a long wait, so the rest comes later", wait)
                 continue
             if status == 401:
-                raise Stopped("Discord didn't accept DISCORD_TOKEN. Put a new one in .env, then restart aboleth")
+                raise Refused("Discord didn't accept the token. Put in a new one in Settings")
             if said.get("captcha_key") or said.get("code") == CHECK_ACCOUNT:
                 raise Stopped("Discord wants to check the account. Open Discord yourself before turning this on again")
             if status == 403 and (reply is None or said.get("code") == BLOCKED):
@@ -268,7 +317,7 @@ class Discord:
             raise Waiting("waiting for your data package, or for DISCORD_FROM in .env. The README says more")
         me = self._account("/users/@me")["id"]
         if notes.get("me", me) != me:
-            raise Stopped("DISCORD_TOKEN is for a different account than before")
+            raise Stopped("the token is for a different account than before")
         self.chats.ready(me)
         first = not self.chats.done
         chats = [c for c in self._account("/users/@me/channels") if c["type"] in (DIRECT, GROUP)]
@@ -413,6 +462,26 @@ class Discord:
             self.chats.add_page(kept, server["id"], after, asked if last else None)
             if last:
                 return
+
+    # a new token
+
+    def follow(self, old):
+        """Carry on from another one of these, so that a new token doesn't get round what Discord asked of the last."""
+        self.turn, self.quiet, self.pace, self.wanted = old.turn, old.quiet, old.pace, old.wanted
+
+    def check(self):
+        """Ask who the token is for. Refused and Stopped mean it's no use, and any other Trouble that it can't be known now."""
+        try:
+            me = self.get("/users/@me", tapped=True)["id"]
+        except Closed as error:
+            raise Trouble(f"it answered with {error}") from None
+        if self.load().get("me", me) != me:
+            raise Stopped("it's for a different account than before")
+
+    def end(self):
+        self.ended = True
+        self.stop.set()
+        self.nudge.set()
 
     # running
 

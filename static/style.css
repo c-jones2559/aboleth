@@ -539,7 +539,7 @@ body:has(:is(#ask, #settings):not([hidden])) :is(#streak, #trophies) { display: 
 .setting-card a:not(.main-button) { color: var(--mark); }
 .setting-card a.main-button { display: grid; place-items: center; margin-top: .25rem; text-decoration: none; }
 .switch-row, .choice-row, .sections summary, .connection { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 52px; padding: .4rem 0; border: 0; background: none; text-align: left; }
-.switch-row + .switch-row, .switch-row + .choice-row, .sections, .connection + .connection { border-top: 1px solid var(--line); }
+.switch-row + .switch-row, .switch-row + .choice-row, .sections, .connection + .connection, .link-form + .connection { border-top: 1px solid var(--line); }
 .switch-row .words, .choice-row .words, .sections summary .words, .connection .words { flex: 1; }
 .setting-card .words > :first-child { font-weight: 500; }
 .switch { flex: none; width: 50px; height: 30px; padding: 3px; border-radius: 15px; background: #5b5667; transition: background .15s; }
@@ -550,6 +550,14 @@ body:has(:is(#ask, #settings):not([hidden])) :is(#streak, #trophies) { display: 
 .choice-row select { flex: none; max-width: 50%; height: 44px; padding: 0 .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; }
 .field-row { display: grid; gap: .3rem; padding: .6rem 0; border-top: 1px solid var(--line); font-weight: 500; }
 .field-row input { width: 100%; min-height: 44px; padding: .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
+.link-form { padding-bottom: .6rem; }
+.link-form .main-button { width: 100%; margin-top: .4rem; }
+.link-form .main-button:disabled { opacity: .5; cursor: default; }
+.link-button { flex: none; min-height: 44px; padding: 0 .9rem; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--mark); font-weight: 600; }
+.qr { display: block; width: 100%; height: auto; max-width: 20rem; margin: .75rem auto; border-radius: 10px; }
+.qr * { stroke: none; }
+.qr rect { fill: #fff; }
+.qr path { fill: #000; }
 .button-pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6rem; }
 .sections summary { cursor: pointer; list-style: none; }
 .sections summary::-webkit-details-marker { display: none; }
