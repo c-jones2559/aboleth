@@ -117,13 +117,72 @@ function peopleList() {
 // Whether there's anything to link people to.
 const canLink = () => ACCOUNT_KINDS.some(([kind]) => accountsOf(kind).length) || contactsPage.contacts.length > 0;
 
+// ---------- the latest messages with someone ----------
+
+const previews = new Map(); // "kind/id" -> {messages, more, problem}, only in memory and never on the device
+const shownPreviews = new Set(); // the "kind/id" of those that are open
+
+// A box with the last messages, which fills itself.
+function previewBox(kind, id, ...buttons) {
+  const place = `${kind}/${id}`;
+  const box = make("div", "talk");
+  const draw = (busy) => {
+    const { messages = [], more, problem } = previews.get(place) || {};
+    const parts = [...buttons];
+    if (busy) parts.push(make("p", "hint", "Getting them…"));
+    else if (problem) parts.push(make("p", "hint", problem), plainButton("Try again", fetchMore));
+    else if (more) parts.push(plainButton("Show earlier", fetchMore));
+    else if (!messages.length) parts.push(make("p", "hint", "No messages are saved from this chat."));
+    box.replaceChildren(...parts, ...bubbles(messages));
+  };
+  async function fetchMore() {
+    const height = document.documentElement.scrollHeight;
+    draw(true);
+    const before = previews.get(place);
+    try {
+      const found = await api("/api/messages", { kind, id, skip: before?.more || 0 });
+      previews.set(place, { messages: [...found.messages, ...(before?.messages || [])], more: found.more });
+    } catch (error) {
+      previews.set(place, { ...before, problem: error.status ? error.message : "This needs a connection." });
+    }
+    draw();
+    // Earlier messages go in above, so stay with the ones that were being read.
+    if (before?.messages?.length) window.scrollBy({ top: document.documentElement.scrollHeight - height });
+  }
+  if (previews.get(place)?.messages) draw();
+  else fetchMore();
+  return box;
+}
+
+// Opens and closes a preview that comes after `button`.
+function previewOn(button, kind, id, ...buttons) {
+  const place = `${kind}/${id}`;
+  const box = make("div");
+  const show = () => {
+    const open = shownPreviews.has(place);
+    button.setAttribute("aria-expanded", String(open));
+    box.replaceChildren(...(open ? [previewBox(kind, id, ...buttons)] : []));
+  };
+  button.onclick = () => {
+    if (!shownPreviews.delete(place)) shownPreviews.add(place);
+    show();
+  };
+  show();
+  return [button, box];
+}
+
 function unlinkedList() {
   return ACCOUNT_KINDS.flatMap(([kind, title]) => {
     const left = unlinkedOn(kind);
     if (!left.length) return [];
     const card = make("section", "group");
-    card.append(make("h2", "", title), ...left.slice(0, MOST_FOUND).map((account) =>
-      contactLine(account.name, messagesTo(account.messages), () => openContact(null, kind, account))));
+    card.append(make("h2", "", title), make("p", "hint", "Tap someone to read your latest messages with them."),
+      ...left.slice(0, MOST_FOUND).flatMap((account) => {
+        const detail = [account.also[0], messagesTo(account.messages)].filter(Boolean).join(", ");
+        const link = make("button", "main-button", "Link to someone");
+        link.onclick = () => openContact(null, kind, account);
+        return previewOn(contactLine(account.name, detail), kind, account.id, link);
+      }));
     if (left.length > MOST_FOUND) card.append(make("p", "hint", `The ${MOST_FOUND} you've written to most. The rest are in the search when you link someone.`));
     return [card];
   });
@@ -166,7 +225,7 @@ function latestCard({ latest }) {
   return card;
 }
 
-function accountCard(title, { name, also = [], mine, theirs, first, last }) {
+function accountCard(kind, title, { id, name, also = [], mine, theirs, first, last }) {
   const card = make("section", "group");
   card.append(make("h2", "", title));
   const facts = make("dl", "facts");
@@ -177,6 +236,7 @@ function accountCard(title, { name, also = [], mine, theirs, first, last }) {
     factRow("First", wholeDay(first)), factRow("Last", wholeDay(last)));
   }
   card.append(facts);
+  if (first) card.append(...previewOn(plainButton("Latest messages"), kind, id));
   return card;
 }
 
@@ -190,7 +250,7 @@ function personPage() {
   if (canLink()) top.append(plainButton(contact ? "Edit" : "Link accounts", () => openContact(contact, "", null, contactOn)));
   const parts = [top, faceOf(about.name), togetherCard(about)];
   if (about.latest.length) parts.push(latestCard(about));
-  for (const [kind, title] of ACCOUNT_KINDS) parts.push(...(about.accounts[kind] || []).map((account) => accountCard(title, account)));
+  for (const [kind, title] of ACCOUNT_KINDS) parts.push(...(about.accounts[kind] || []).map((account) => accountCard(kind, title, account)));
   if (about.calls) {
     const card = make("section", "group");
     const facts = make("dl", "facts");
@@ -399,6 +459,8 @@ async function sendContact(change) {
       contactOn = change.op === "save" ? change.person || change.name.trim() : contactsPage.people.some(({ name }) => name === contactOn) ? contactOn : "";
     }
     renderContacts();
+    previews.clear();
+    shownPreviews.clear();
     talks.clear(); // these have the old names in them
     renderSettings();
     fetchPerson();

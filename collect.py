@@ -47,6 +47,7 @@ ASKED, ANSWERED = "collect-now.json", "collected-now.json"  # the request and it
 REDO_DAYS = 3  # days looked at again each time, because sleep and plans can arrive late
 MIN_KEY = 20
 TALK = 200  # messages of a conversation to show at once
+PREVIEW = 20  # messages to show at a time when finding out who someone is
 HOUR = 3600
 SLOT = 600  # seconds covered by each point of the heart rate graph
 FILES = ("sleep", "health", "heart", "music", "watching", "games", "github", "files", "places", "calendar",
@@ -1734,6 +1735,27 @@ class Collector:
             mine, theirs, first, last = found
             about.update(mine=mine, theirs=theirs, first=self.day_of(first).isoformat(), last=self.day_of(last).isoformat())
         return about or None
+
+    def latest(self, kind, number, skip=0):
+        """The last messages with one account, to see who it is. `skip` is how many of the newest the page has already."""
+        if skip < 0:
+            raise ValueError("That isn't a number of messages.")
+        with self.lock, closing(self._open()) as db:
+            register = self._names(db) if kind == "discord" else None
+            names = None if register else {**self.whatsapp.names(), **self._whatsapp_names(db)}
+
+        def called(what, who):
+            return "you" if who == self.chats.me else register.name(what, who)
+
+        if register:
+            rows = self.chats.latest(("Friend", number), skip, PREVIEW + 1)
+            found = [(m.at, m.mine, register.name("Friend", m.by), readable(m.text, called), m.files) for m in rows]
+        else:
+            rows = self.whatsapp.latest(number, skip, PREVIEW + 1)
+            found = [(m.at, bool(m.mine), person(names, m.author), mentions(names, m.text), []) for m in rows]
+        return {"messages": [{"day": self.local(at).date().isoformat(), "at": self.clock(at), "who": "" if mine else who, "mine": mine,
+                              "text": text, "files": files} for at, mine, who, text, files in found[-PREVIEW:]],
+                "more": skip + PREVIEW if len(found) > PREVIEW else None}
 
     def known_chats(self):
         """({person's id: the direct chat with them}, the ids of the groups)"""
